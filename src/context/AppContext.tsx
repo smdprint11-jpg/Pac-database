@@ -465,7 +465,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setUnits((prevUnits) => {
       let hasChanges = false;
       const nextUnits = prevUnits.map((u) => {
-        const unitMembers = members.filter((m) => m.unitId === u.id);
+        const unitMembers = members.filter(
+          (m) => m.unitId === u.id || (m.unitName && m.unitName.toLowerCase() === u.name.toLowerCase())
+        );
         const unitOfficers = officers.filter((o) => o.unitId === u.id);
         const unitActs = activities.filter(
           (a) => a.unitId === u.id || (a.organizer && a.organizer.toLowerCase() === u.name.toLowerCase())
@@ -498,7 +500,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           ? latestSpIppnu.status
           : u.spIppnuStatus;
 
-        const effectiveMembersCount = Math.max(u.membersCount, unitMembers.length);
+        const effectiveMembersCount = unitMembers.length;
         const effectiveOfficersCount = Math.max(u.officersCount, unitOfficers.length);
         const effectiveActivitiesCount = Math.max(u.activitiesCount, unitActs.length);
 
@@ -556,12 +558,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const recalculateAllUnitScores = () => {
     setUnits((prevUnits) =>
       prevUnits.map((u) => {
-        const unitMembers = members.filter((m) => m.unitId === u.id);
+        const unitMembers = members.filter(
+          (m) => m.unitId === u.id || (m.unitName && m.unitName.toLowerCase() === u.name.toLowerCase())
+        );
         const unitOfficers = officers.filter((o) => o.unitId === u.id);
         const unitActs = activities.filter((a) => a.unitId === u.id);
         const unitSps = spDocuments.filter((s) => s.unitId === u.id && s.status === 'AKTIF');
 
-        const effectiveMembersCount = Math.max(u.membersCount, unitMembers.length);
+        const effectiveMembersCount = unitMembers.length;
         const effectiveOfficersCount = Math.max(u.officersCount, unitOfficers.length);
         const effectiveActivitiesCount = Math.max(u.activitiesCount, unitActs.length);
 
@@ -840,7 +844,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       leaderIppnu: unitData.leaderIppnu,
       address: unitData.address,
       officersCount: unitData.officersCount || 0,
-      membersCount: unitData.membersCount || 0,
+      membersCount: 0,
       spIpnuStatus: unitData.spIpnuStatus,
       spIppnuStatus: unitData.spIppnuStatus,
       activitiesCount: unitData.activitiesCount || 0,
@@ -852,6 +856,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const newUnit: UnitOrganization = {
       ...unitData,
       id,
+      membersCount: 0,
       completenessScore: score,
       completenessGrade: grade,
       lastUpdated: new Date().toISOString().split('T')[0],
@@ -865,13 +870,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setUnits((prev) =>
       prev.map((u) => {
         if (u.id === id) {
-          const merged = { ...u, ...updated, lastUpdated: new Date().toISOString().split('T')[0] };
+          const targetName = (updated.name || u.name).toLowerCase();
+          const actualMembersCount = members.filter(
+            (m) => m.unitId === id || (m.unitName && m.unitName.toLowerCase() === targetName)
+          ).length;
+          const merged = {
+            ...u,
+            ...updated,
+            membersCount: actualMembersCount,
+            lastUpdated: new Date().toISOString().split('T')[0],
+          };
           const indicators = evaluateUnitIndicators({
             leaderIpnu: merged.leaderIpnu,
             leaderIppnu: merged.leaderIppnu,
             address: merged.address,
             officersCount: merged.officersCount,
-            membersCount: merged.membersCount,
+            membersCount: actualMembersCount,
             spIpnuStatus: merged.spIpnuStatus,
             spIppnuStatus: merged.spIppnuStatus,
             activitiesCount: merged.activitiesCount,
