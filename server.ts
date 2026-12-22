@@ -62,8 +62,9 @@ const BRANCH_SCOPED_KEYS = new Set([
 ]);
 
 function normalizeCanonicalRole(role?: string | null): CanonicalRole {
-  if (role === 'super_admin') return 'super_admin';
-  if (role === 'admin_pac') return 'admin_pac';
+  const clean = String(role || '').trim().toLowerCase();
+  if (clean === 'super_admin') return 'super_admin';
+  if (clean === 'admin_pac') return 'admin_pac';
   return 'operator_ranting';
 }
 
@@ -495,8 +496,8 @@ async function startServer() {
       return res.status(401).json({ ok: false, error: 'Token otorisasi tidak valid.' });
     }
     const newPassword = String(req.body?.newPassword ?? '');
-    if (newPassword.length < 8) {
-      return res.status(400).json({ ok: false, error: 'Password baru minimal 8 karakter.' });
+    if (newPassword.length < 6) {
+      return res.status(400).json({ ok: false, error: 'Password baru minimal 6 karakter.' });
     }
     const targetIdentifier = normalizeLoginIdentifier(req.body?.username);
     const users = await readUsersFromSql();
@@ -533,6 +534,137 @@ async function startServer() {
       role: 'super_admin',
       updatedAt: updatedUser.passwordUpdatedAt,
     });
+  });
+
+  // Authenticated self-service account settings update (super_admin & admin_pac)
+  app.post('/api/auth/account', async (req, res) => {
+    const session = getSessionFromReq(req);
+    if (!session) {
+      return res.status(401).json({ ok: false, error: 'Autentikasi diperlukan (401).' });
+    }
+    if (!isAdminSession(session)) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Akses ditolak (403): Hanya super_admin atau admin_pac yang dapat mengubah pengaturan akun.',
+      });
+    }
+    try {
+      const currentPassword = String(req.body?.currentPassword ?? '');
+      if (!currentPassword) {
+        return res.status(400).json({ ok: false, error: 'Kata sandi saat ini wajib diisi untuk verifikasi.' });
+      }
+      const users = await readUsersFromSql();
+      if (users.length === 0) {
+        return res.status(404).json({ ok: false, error: 'Data akun belum tersedia di server.' });
+      }
+      const idx = users.findIndex((u: any) => String(u?.id || '').trim() === session.userId);
+      if (idx === -1) {
+        return res.status(404).json({ ok: false, error: 'Akun pengguna tidak ditemukan.' });
+      }
+      const target = users[idx];
+      if (isUserAccountDisabled(target)) {
+        return res.status(403).json({ ok: false, error: 'Akun sedang dinonaktifkan.' });
+      }
+      const storedPw = getStoredPassword(target);
+      if (!verifyPassword(currentPassword, storedPw)) {
+        return res.status(401).json({ ok: false, error: 'Kata sandi saat ini tidak sesuai.' });
+      }
+
+      const updatedUser: any = { ...target };
+      let hasChanges = false;
+
+      if (req.body?.newUsername !== undefined) {
+        const cleanUsername = normalizeLoginIdentifier(req.body.newUsername);
+        if (!/^[a-z0-9._-]{3,40}$/.test(cleanUsername)) {
+          return res.status(400).json({
+            ok: false,
+            error: 'Username baru harus 3–40 karakter (huruf kecil, angka, titik, garis bawah, atau tanda hubung).',
+          });
+        }
+        const dupUser = users.some(
+          (u: any, i: number) => i !== idx && normalizeLoginIdentifier(u?.username) === cleanUsername
+        );
+        if (dupUser) {
+          return res.status(409).json({ ok: false, error: 'Username tersebut sudah digunakan akun lain.' });
+        }
+        if (cleanUsername !== normalizeLoginIdentifier(target.username)) {
+          hasChanges = true;
+        }
+        updatedUser.username = cleanUsername;
+      }
+
+      if (req.body?.newFullName !== undefined) {
+        const cleanName = String(req.body.newFullName || '').trim().slice(0, 120);
+        if (cleanName.length < 2) {
+          return res.status(400).json({ ok: false, error: 'Nama lengkap minimal 2 karakter.' });
+        }
+        if (cleanName !== String(target.fullName || '').trim()) {
+          updatedUser.fullName = cleanName;
+          hasChanges = true;
+        }
+      }
+
+      if (req.body?.newEmail !== undefined) {
+        const cleanEmail = normalizeLoginIdentifier(req.body.newEmail);
+        if (cleanEmail) {
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+            return res.status(400).json({ ok: false, error: 'Format alamat email tidak valid.' });
+          }
+          const dupEmail = users.some(
+            (u: any, i: number) => i !== idx && normalizeLoginIdentifier(u?.email) === cleanEmail
+          );
+          if (dupEmail) {
+            return res.status(409).json({ ok: false, error: 'Email tersebut sudah digunakan akun lain.' });
+          }
+        }
+        if (cleanEmail !== normalizeLoginIdentifier(target.email)) {
+          updatedUser.email = cleanEmail;
+          hasChanges = true;
+        }
+      }
+
+      const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+      let passwordChanged = false;
+      if (newPassword.length > 0) {
+        if (newPassword.length < 6) {
+          return res.status(400).json({ ok: false, error: 'Kata sandi baru minimal 6 karakter.' });
+        }
+        updatedUser.passwordHash = hashPasswordPbkdf2Node(newPassword);
+        updatedUser.passwordUpdatedAt = new Date().toISOString();
+        delete updatedUser.password;
+        delete updatedUser.password_hash;
+        passwordChanged = true;
+        hasChanges = true;
+      }
+
+      if (!hasChanges) {
+        return res.status(400).json({ ok: false, error: 'Tidak ada perubahan data akun yang disimpan.' });
+      }
+
+      const nextUsers = [...users];
+      nextUsers[idx] = updatedUser;
+      await upsertCollection('users', nextUsers);
+
+      const oldToken = extractBearer(req);
+      if (passwordChanged) {
+        for (const [tok, sess] of sessionsMap.entries()) {
+          if (sess.userId === String(target.id)) sessionsMap.delete(tok);
+        }
+      } else if (oldToken) {
+        sessionsMap.delete(oldToken);
+      }
+
+      const nextSession = createSessionForUser(updatedUser, session.impersonatedBy);
+
+      res.json({
+        ok: true,
+        token: nextSession.token,
+        expiresAt: nextSession.expiresAt,
+        user: toSafePublicUser(updatedUser),
+      });
+    } catch (error: any) {
+      res.status(500).json({ ok: false, error: error?.message || 'Gagal memperbarui pengaturan akun.' });
+    }
   });
 
   app.post('/api/auth/logout', (req, res) => {

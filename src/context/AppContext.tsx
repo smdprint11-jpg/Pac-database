@@ -97,6 +97,13 @@ interface AppContextType {
   loginWithGoogle: () => Promise<boolean>;
   quickLogin: (userId: string) => Promise<void>;
   logout: () => void;
+  updateOwnAccount: (payload: {
+    currentPassword: string;
+    newUsername?: string;
+    newFullName?: string;
+    newEmail?: string;
+    newPassword?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
   impersonatedBy: string | null;
   fetchWithAuth: (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -684,7 +691,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Server-backed Authentication (strict verification, zero client password bypass)
   const login = async (username: string, password?: string): Promise<boolean> => {
-    const cleanUser = username.trim();
+    const cleanUser = username.trim().toLowerCase();
     if (!cleanUser || !password) {
       showToast('Username dan kata sandi wajib diisi', 'error');
       return false;
@@ -819,6 +826,65 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setImpersonatedBy(null);
     refreshStateFromServer().catch(() => {});
     showToast('Anda telah berhasil keluar sistem', 'info');
+  };
+
+  const updateOwnAccount = async (payload: {
+    currentPassword: string;
+    newUsername?: string;
+    newFullName?: string;
+    newEmail?: string;
+    newPassword?: string;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await fetchWithAuth('/api/auth/account', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data?.user) {
+        const errMsg = data?.error || `Gagal memperbarui akun (HTTP ${res.status})`;
+        showToast(errMsg, 'error');
+        return { ok: false, error: errMsg };
+      }
+
+      if (data.token) {
+        activeServerSessionToken = data.token;
+      }
+
+      const updatedSafeUser: UserAccount = {
+        ...data.user,
+        scopeId: data.user.scopeId || data.user.targetUnitId,
+        targetUnitId: data.user.targetUnitId || data.user.scopeId,
+      };
+
+      isHydratingFromRemote.current = true;
+      setCurrentUser(updatedSafeUser);
+      setUsers((prev) =>
+        prev.map((u) => (u.id === updatedSafeUser.id ? { ...u, ...updatedSafeUser } : u))
+      );
+      setTimeout(() => {
+        isHydratingFromRemote.current = false;
+      }, 150);
+
+      try {
+        syncChannel?.postMessage({
+          type: 'COLLECTION_UPDATE',
+          key: 'users',
+          data: users.map((u) => (u.id === updatedSafeUser.id ? { ...u, ...updatedSafeUser } : u)),
+        });
+      } catch {
+        // ignore BroadcastChannel errors
+      }
+
+      logActivity('Pengaturan Akun', updatedSafeUser.username, 'Memperbarui kredensial/profil akun');
+      showToast('Pengaturan akun berhasil diperbarui di server!', 'success');
+      return { ok: true };
+    } catch {
+      const errMsg = 'Tidak dapat terhubung ke server untuk memperbarui akun';
+      showToast(errMsg, 'error');
+      return { ok: false, error: errMsg };
+    }
   };
 
   // Settings & CMS (with bidirectional sync to PAC Officers when slider or historicalLeaders are edited)
@@ -1841,6 +1907,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         loginWithGoogle,
         quickLogin,
         logout,
+        updateOwnAccount,
         impersonatedBy,
         fetchWithAuth,
         updateSettings,

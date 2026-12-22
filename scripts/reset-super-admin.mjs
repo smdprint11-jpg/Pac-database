@@ -38,8 +38,8 @@ async function main() {
     }
   }
 
-  if (!password || password.length < 8) {
-    console.error('Error: Password baru minimal 8 karakter.');
+  if (!password || password.length < 6) {
+    console.error('Error: Password baru minimal 6 karakter.');
     process.exit(1);
   }
 

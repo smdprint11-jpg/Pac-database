@@ -328,7 +328,7 @@ const MainApp: React.FC = () => {
               </>
             )}
           </main>
-          <Footer />
+          <Footer onNavigatePublic={handleSmoothPageChange} />
         </div>
       )}
 

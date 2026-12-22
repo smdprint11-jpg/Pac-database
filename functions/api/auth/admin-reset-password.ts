@@ -48,10 +48,10 @@ export async function onRequestPost(context: PagesContext) {
   }
 
   const newPassword = String(body?.newPassword ?? '');
-  if (newPassword.length < 8) {
+  if (newPassword.length < 6) {
     return jsonResponse(
       request,
-      { ok: false, error: 'Password baru minimal 8 karakter.' },
+      { ok: false, error: 'Password baru minimal 6 karakter.' },
       400,
       env
     );

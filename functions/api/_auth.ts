@@ -69,8 +69,9 @@ export function jsonResponse(
 }
 
 export function normalizeCanonicalRole(role?: string | null): CanonicalRole {
-  if (role === 'super_admin') return 'super_admin';
-  if (role === 'admin_pac') return 'admin_pac';
+  const clean = String(role || '').trim().toLowerCase();
+  if (clean === 'super_admin') return 'super_admin';
+  if (clean === 'admin_pac') return 'admin_pac';
   return 'operator_ranting';
 }
 

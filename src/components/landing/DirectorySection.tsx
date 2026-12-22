@@ -437,19 +437,19 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
         )}
       </div>
 
-      {/* Unit Detail Slide-Over Drawer (Portal z-[70], never occluded by sticky navbar) */}
+      {/* Unit Detail Centered Modal (Portal z-[70], never occluded by sticky navbar) */}
       {isDetailModalOpen &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[70] flex justify-end bg-[#0B2318]/45 backdrop-blur-md"
+            className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-6 bg-[#0B2318]/45 backdrop-blur-md animate-in fade-in duration-150"
             role="dialog"
             aria-modal="true"
             aria-label={liveSelectedUnit?.name || 'Detail Ranting & Komisariat'}
           >
             <div className="fixed inset-0" onClick={closeUnitDetail} aria-hidden="true" />
-            <div className="relative z-10 w-full max-w-2xl h-[100dvh] glass-surface-strong flex flex-col overflow-hidden">
-              {/* Drawer Header */}
+            <div className="relative z-10 w-full max-w-3xl max-h-[88dvh] glass-surface-strong rounded-3xl flex flex-col overflow-hidden">
+              {/* Modal Header */}
               <div className="shrink-0 flex items-center justify-between gap-3 px-5 sm:px-6 py-4 bg-white/45 backdrop-blur-md border-b border-white/70">
                 <div className="min-w-0">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-[#0F6B43]">

@@ -30,9 +30,16 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
 
   const appLogo = settings.navbarLogoUrl || settings.logoUrl;
 
+  const handleClose = React.useCallback(() => {
+    setErrorMsg('');
+    setPassword('');
+    setIsSubmitting(false);
+    onClose();
+  }, [onClose]);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') handleClose();
     };
     if (isOpen) {
       document.body.style.overflow = 'hidden';
@@ -42,7 +49,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
       document.body.style.overflow = 'unset';
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, handleClose]);
 
   if (!isOpen) return null;
 
@@ -105,29 +112,29 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/45 backdrop-blur-md overflow-y-auto animate-in fade-in duration-200"
+      className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[#0B2318]/45 backdrop-blur-md overflow-y-auto animate-in fade-in duration-200"
       role="dialog"
       aria-modal="true"
       aria-labelledby="login-modal-title"
     >
-      <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
+      <div className="fixed inset-0" onClick={handleClose} aria-hidden="true" />
 
-      <div className="relative w-full max-w-sm bg-white/75 backdrop-blur-2xl rounded-3xl shadow-[0_24px_60px_-15px_rgba(15,23,42,0.35)] border border-white/70 ring-1 ring-slate-900/5 overflow-hidden z-10 p-5 sm:p-6 transition-all duration-300">
+      <div className="relative w-full max-w-sm glass-surface-strong rounded-3xl overflow-hidden z-10 p-5 sm:p-6 transition-all duration-300">
         {/* Decorative subtle glass glow */}
         <div className="pointer-events-none absolute -top-20 -right-20 w-44 h-44 rounded-full bg-emerald-400/20 blur-2xl" />
         <div className="pointer-events-none absolute -bottom-20 -left-20 w-44 h-44 rounded-full bg-teal-400/20 blur-2xl" />
 
-        {/* Close Button */}
+        {/* Close Button (z-30 above sibling relative wrapper so clicks are never intercepted) */}
         <button
           type="button"
-          onClick={onClose}
-          className="absolute top-4 right-4 p-1.5 rounded-full bg-white/60 hover:bg-white/90 text-slate-500 hover:text-slate-800 border border-white/70 shadow-2xs transition cursor-pointer"
+          onClick={handleClose}
+          className="absolute top-4 right-4 z-30 glass-icon w-9 h-9 rounded-xl text-[#12211A] hover:scale-105 transition cursor-pointer"
           aria-label="Tutup jendela login"
         >
           <X className="w-4 h-4" />
         </button>
 
-        <div className="relative space-y-4">
+        <div className="relative z-10 space-y-4">
           {/* Compact Brand & Title */}
           <div className="flex flex-col items-center text-center space-y-2 pt-1">
             {appLogo ? (
@@ -236,11 +243,14 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
                   type="text"
                   required
                   value={username}
-                  onChange={(e) => setUsername(e.target.value)}
+                  onChange={(e) => {
+                    setUsername(e.target.value);
+                    if (errorMsg) setErrorMsg('');
+                  }}
                   placeholder={
                     loginType === 'PAC' ? 'Contoh: admin' : 'Contoh: pr_dukun atau pk_maarif'
                   }
-                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-white/80 bg-white/70 hover:bg-white/90 focus:bg-white backdrop-blur-md text-xs text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden shadow-2xs transition"
+                  className="w-full pl-9 pr-3 py-2 rounded-xl glass-input text-xs text-[#12211A] transition"
                 />
               </div>
             </div>
@@ -255,9 +265,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
                   type={showPassword ? 'text' : 'password'}
                   required
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (errorMsg) setErrorMsg('');
+                  }}
                   placeholder="Masukkan kata sandi..."
-                  className="w-full pl-9 pr-10 py-2 rounded-xl border border-white/80 bg-white/70 hover:bg-white/90 focus:bg-white backdrop-blur-md text-xs text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden shadow-2xs transition"
+                  className="w-full pl-9 pr-10 py-2 rounded-xl glass-input text-xs text-[#12211A] transition"
                 />
                 <button
                   type="button"

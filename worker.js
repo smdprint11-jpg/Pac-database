@@ -52,8 +52,9 @@ function safeDecodeParam(raw) {
 }
 
 function normalizeCanonicalRole(role) {
-  if (role === "super_admin") return "super_admin";
-  if (role === "admin_pac") return "admin_pac";
+  const clean = String(role || "").trim().toLowerCase();
+  if (clean === "super_admin") return "super_admin";
+  if (clean === "admin_pac") return "admin_pac";
   return "operator_ranting";
 }
 
@@ -716,8 +717,8 @@ export default {
         return json(request, env, { ok: false, error: "Format permintaan tidak valid." }, 400);
       }
       const newPassword = String(body?.newPassword ?? "");
-      if (newPassword.length < 8) {
-        return json(request, env, { ok: false, error: "Password baru minimal 8 karakter." }, 400);
+      if (newPassword.length < 6) {
+        return json(request, env, { ok: false, error: "Password baru minimal 6 karakter." }, 400);
       }
       const targetIdentifier = normalizeLoginIdentifier(body?.username);
       const users = await readCol(env, "users");
@@ -752,6 +753,150 @@ export default {
         role: "super_admin",
         updatedAt: updatedUser.passwordUpdatedAt,
       });
+    }
+
+    // 1c. Auth: Authenticated self-service account settings update (super_admin & admin_pac)
+    if (pathname === "/api/auth/account" && request.method === "POST") {
+      const session = await getSession(request, env);
+      if (!session) {
+        return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
+      }
+      if (!isAdmin(session)) {
+        return json(
+          request,
+          env,
+          {
+            ok: false,
+            error: "Akses ditolak (403): Hanya super_admin atau admin_pac yang dapat mengubah pengaturan akun.",
+          },
+          403
+        );
+      }
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json(request, env, { ok: false, error: "Format permintaan tidak valid." }, 400);
+      }
+      try {
+        const currentPassword = String(body?.currentPassword ?? "");
+        if (!currentPassword) {
+          return json(request, env, { ok: false, error: "Kata sandi saat ini wajib diisi untuk verifikasi." }, 400);
+        }
+        const users = await readCol(env, "users");
+        if (!Array.isArray(users) || users.length === 0) {
+          return json(request, env, { ok: false, error: "Data akun belum tersedia di server." }, 404);
+        }
+        const idx = users.findIndex((u) => String(u?.id || "").trim() === session.userId);
+        if (idx === -1) {
+          return json(request, env, { ok: false, error: "Akun pengguna tidak ditemukan." }, 404);
+        }
+        const target = users[idx];
+        if (isUserAccountDisabled(target)) {
+          return json(request, env, { ok: false, error: "Akun sedang dinonaktifkan." }, 403);
+        }
+        const storedPw = getStoredPassword(target);
+        if (!(await verifyPassword(currentPassword, storedPw))) {
+          return json(request, env, { ok: false, error: "Kata sandi saat ini tidak sesuai." }, 401);
+        }
+
+        const updatedUser = { ...target };
+        let hasChanges = false;
+
+        if (body?.newUsername !== undefined) {
+          const cleanUsername = normalizeLoginIdentifier(body.newUsername);
+          if (!/^[a-z0-9._-]{3,40}$/.test(cleanUsername)) {
+            return json(
+              request,
+              env,
+              {
+                ok: false,
+                error: "Username baru harus 3–40 karakter (huruf kecil, angka, titik, garis bawah, atau tanda hubung).",
+              },
+              400
+            );
+          }
+          const dupUser = users.some(
+            (u, i) => i !== idx && normalizeLoginIdentifier(u?.username) === cleanUsername
+          );
+          if (dupUser) {
+            return json(request, env, { ok: false, error: "Username tersebut sudah digunakan akun lain." }, 409);
+          }
+          if (cleanUsername !== normalizeLoginIdentifier(target.username)) {
+            hasChanges = true;
+          }
+          updatedUser.username = cleanUsername;
+        }
+
+        if (body?.newFullName !== undefined) {
+          const cleanName = String(body.newFullName || "").trim().slice(0, 120);
+          if (cleanName.length < 2) {
+            return json(request, env, { ok: false, error: "Nama lengkap minimal 2 karakter." }, 400);
+          }
+          if (cleanName !== String(target.fullName || "").trim()) {
+            updatedUser.fullName = cleanName;
+            hasChanges = true;
+          }
+        }
+
+        if (body?.newEmail !== undefined) {
+          const cleanEmail = normalizeLoginIdentifier(body.newEmail);
+          if (cleanEmail) {
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+              return json(request, env, { ok: false, error: "Format alamat email tidak valid." }, 400);
+            }
+            const dupEmail = users.some(
+              (u, i) => i !== idx && normalizeLoginIdentifier(u?.email) === cleanEmail
+            );
+            if (dupEmail) {
+              return json(request, env, { ok: false, error: "Email tersebut sudah digunakan akun lain." }, 409);
+            }
+          }
+          if (cleanEmail !== normalizeLoginIdentifier(target.email)) {
+            updatedUser.email = cleanEmail;
+            hasChanges = true;
+          }
+        }
+
+        const newPassword = typeof body?.newPassword === "string" ? body.newPassword : "";
+        let passwordChanged = false;
+        if (newPassword.length > 0) {
+          if (newPassword.length < 6) {
+            return json(request, env, { ok: false, error: "Kata sandi baru minimal 6 karakter." }, 400);
+          }
+          updatedUser.passwordHash = await hashPassword(newPassword);
+          updatedUser.passwordUpdatedAt = new Date().toISOString();
+          delete updatedUser.password;
+          delete updatedUser.password_hash;
+          passwordChanged = true;
+          hasChanges = true;
+        }
+
+        if (!hasChanges) {
+          return json(request, env, { ok: false, error: "Tidak ada perubahan data akun yang disimpan." }, 400);
+        }
+
+        const nextUsers = [...users];
+        nextUsers[idx] = updatedUser;
+        await writeCol(env, "users", nextUsers);
+
+        const oldToken = extractBearer(request);
+        if (passwordChanged) {
+          await revokeUserSessions(env, String(target.id));
+        } else if (oldToken) {
+          await destroySession(oldToken, env);
+        }
+        const nextSession = await createSession(env, updatedUser, session.impersonatedBy);
+
+        return json(request, env, {
+          ok: true,
+          token: nextSession.token,
+          expiresAt: nextSession.expiresAt,
+          user: toSafeUser(updatedUser),
+        });
+      } catch (err) {
+        return json(request, env, { ok: false, error: err?.message || "Gagal memperbarui akun." }, 500);
+      }
     }
 
     // 2. Auth: Logout

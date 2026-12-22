@@ -12,17 +12,20 @@ export const LOCAL_FALLBACK_IMAGES = {
 } as const;
 
 export function normalizeRole(role?: string | null): CanonicalRole {
-  if (role === 'super_admin') return 'super_admin';
-  if (role === 'admin_pac') return 'admin_pac';
+  const clean = String(role || '').trim().toLowerCase();
+  if (clean === 'super_admin') return 'super_admin';
+  if (clean === 'admin_pac') return 'admin_pac';
   return 'operator_ranting';
 }
 
 export function isSuperAdmin(user?: UserAccount | null): boolean {
-  return !!user && user.role === 'super_admin';
+  return !!user && String(user.role || '').trim().toLowerCase() === 'super_admin';
 }
 
 export function isAdminRole(user?: UserAccount | null): boolean {
-  return !!user && (user.role === 'super_admin' || user.role === 'admin_pac');
+  if (!user) return false;
+  const clean = String(user.role || '').trim().toLowerCase();
+  return clean === 'super_admin' || clean === 'admin_pac';
 }
 
 export function isBranchRole(user?: UserAccount | null): boolean {

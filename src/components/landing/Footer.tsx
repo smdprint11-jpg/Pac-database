@@ -1,5 +1,6 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
+import type { PublicPageKey } from './Navbar';
 import {
   MapPin,
   Phone,
@@ -16,24 +17,122 @@ import {
   resolveImageUrl,
 } from '../../utils/rbac';
 
-export const Footer: React.FC = () => {
+interface FooterProps {
+  onNavigatePublic?: (page: PublicPageKey, scrollSelector?: string) => void;
+}
+
+const TikTokIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="currentColor"
+    aria-hidden="true"
+    className={className}
+  >
+    <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-2.88 2.5 2.89 2.89 0 0 1-2.89-2.89 2.89 2.89 0 0 1 2.89-2.89c.28 0 .54.04.79.1V9.01a6.27 6.27 0 0 0-.79-.05 6.34 6.34 0 0 0-6.34 6.34 6.34 6.34 0 0 0 6.34 6.34 6.34 6.34 0 0 0 6.33-6.34V8.69a8.18 8.18 0 0 0 4.78 1.52V6.76a4.85 4.85 0 0 1-1.01-.07Z" />
+  </svg>
+);
+
+export const Footer: React.FC<FooterProps> = ({ onNavigatePublic }) => {
   const { settings } = useApp();
 
   const scrollToTop = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleGoHome = () => {
+    if (onNavigatePublic) {
+      onNavigatePublic('home');
+    }
+    scrollToTop();
+  };
+
+  const handleNavClick = (url: string, label: string) => {
+    const cleanUrl = String(url || '').trim().toLowerCase();
+    const cleanLabel = String(label || '').trim().toLowerCase();
+
+    if (/^https?:\/\//i.test(cleanUrl)) {
+      window.open(url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+
+    if (!onNavigatePublic) {
+      if (cleanUrl.startsWith('#')) {
+        const el = document.getElementById(cleanUrl.slice(1));
+        if (el) el.scrollIntoView({ behavior: 'smooth' });
+        else scrollToTop();
+      }
+      return;
+    }
+
+    if (cleanUrl === '#beranda' || cleanUrl === '/' || cleanLabel.includes('beranda')) {
+      onNavigatePublic('home');
+      scrollToTop();
+      return;
+    }
+    if (
+      cleanUrl === '#profil' ||
+      cleanUrl === '#profil-pac' ||
+      cleanUrl === '#tentang' ||
+      cleanLabel.includes('profil') ||
+      cleanLabel.includes('sejarah')
+    ) {
+      onNavigatePublic('profil-pac');
+      return;
+    }
+    if (cleanUrl === '#pelindung-pembina' || cleanLabel.includes('pelindung')) {
+      onNavigatePublic('pelindung-pembina');
+      return;
+    }
+    if (cleanUrl === '#pengurus' || cleanLabel.includes('pengurus')) {
+      onNavigatePublic('pengurus');
+      return;
+    }
+    if (
+      cleanUrl === '#ranting-pk' ||
+      cleanUrl === '#ranting' ||
+      cleanLabel.includes('ranting') ||
+      cleanLabel.includes('komisariat')
+    ) {
+      onNavigatePublic('home', '#ranting-pk');
+      return;
+    }
+    if (
+      cleanUrl === '#kegiatan' ||
+      cleanUrl === '#berita' ||
+      cleanLabel.includes('berita') ||
+      cleanLabel.includes('kegiatan') ||
+      cleanLabel.includes('agenda')
+    ) {
+      onNavigatePublic('berita');
+      return;
+    }
+    if (cleanUrl === '#galeri' || cleanLabel.includes('galeri')) {
+      onNavigatePublic('galeri');
+      return;
+    }
+    if (cleanUrl === '#kontak' || cleanLabel.includes('kontak')) {
+      onNavigatePublic('home', '#kontak');
+      return;
+    }
+
+    if (cleanUrl.startsWith('#')) {
+      onNavigatePublic('home', cleanUrl);
+    } else {
+      handleGoHome();
+    }
+  };
+
   const navLinks =
     settings.footerNavLinks && settings.footerNavLinks.length > 0
       ? settings.footerNavLinks
       : [
-          { id: 'fn-1', label: 'Beranda', url: '#beranda' },
+          { id: 'fn-1', label: 'Beranda Utama', url: '#beranda' },
           { id: 'fn-2', label: 'Profil & Sejarah PAC', url: '#profil' },
-          { id: 'fn-3', label: 'Kepengurusan', url: '#pengurus' },
-          { id: 'fn-4', label: 'Ranting & Komisariat', url: '#ranting-pk' },
-          { id: 'fn-5', label: 'Berita & Kegiatan', url: '#kegiatan' },
-          { id: 'fn-6', label: 'Galeri', url: '#galeri' },
-          { id: 'fn-7', label: 'Kontak', url: '#kontak' },
+          { id: 'fn-3', label: 'Struktur Kepengurusan', url: '#pengurus' },
+          { id: 'fn-4', label: 'Direktori Ranting & Komisariat', url: '#ranting-pk' },
+          { id: 'fn-5', label: 'Berita & Agenda Kegiatan', url: '#kegiatan' },
+          { id: 'fn-6', label: 'Galeri Dokumentasi', url: '#galeri' },
+          { id: 'fn-7', label: 'Pusat Kontak Sekretariat', url: '#kontak' },
         ];
 
   const address = settings.footerAddress || settings.address || settings.contactAddress;
@@ -44,15 +143,33 @@ export const Footer: React.FC = () => {
     settings.footerCopyright || '© 2026 PAC IPNU IPPNU Dukun. Hak cipta dilindungi.';
   const appLogo = settings.navbarLogoUrl || settings.logoUrl;
 
+  const instagramUrl = settings.socialLinks?.instagram || settings.instagram;
+  const facebookUrl = settings.socialLinks?.facebook || settings.facebook;
+  const youtubeUrl = settings.socialLinks?.youtube || settings.youtube;
+  const tiktokUrl =
+    settings.socialLinks?.tiktok !== undefined
+      ? settings.socialLinks.tiktok
+      : settings.tiktok !== undefined
+      ? settings.tiktok
+      : 'https://tiktok.com/@pelajarnudukun';
+  const whatsappUrl =
+    settings.socialLinks?.whatsapp ||
+    (settings.whatsapp ? `https://wa.me/${settings.whatsapp.replace(/[^0-9]/g, '')}` : '');
+
   return (
     <footer className="glass-surface border-t border-white/80 text-[#465950] pt-12 pb-8">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-8 pb-10 border-b border-white/65">
-          {/* Identity */}
+          {/* Identity (clickable to return home + scroll top) */}
           <div className="lg:col-span-5 space-y-4">
-            <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={handleGoHome}
+              className="flex items-center gap-3 text-left group cursor-pointer focus:outline-none rounded-2xl p-1 -ml-1 hover:bg-white/40 transition-colors"
+              title="Kembali ke Beranda Utama"
+            >
               {appLogo ? (
-                <span className="w-10 h-10 rounded-xl glass-icon p-1 shrink-0">
+                <span className="w-10 h-10 rounded-xl glass-icon p-1 shrink-0 group-hover:scale-105 transition-transform">
                   <img
                     src={resolveImageUrl(appLogo, LOCAL_FALLBACK_IMAGES.logo)}
                     alt={settings.siteName || 'Logo Organisasi'}
@@ -61,19 +178,19 @@ export const Footer: React.FC = () => {
                   />
                 </span>
               ) : (
-                <div className="w-10 h-10 rounded-xl glass-icon-emerald font-bold text-xs shrink-0">
+                <div className="w-10 h-10 rounded-xl glass-icon-emerald font-bold text-xs shrink-0 group-hover:scale-105 transition-transform">
                   <span>NU</span>
                 </div>
               )}
               <div>
-                <span className="text-sm font-bold text-[#12211A] block leading-tight">
+                <span className="text-sm font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors block leading-tight">
                   {settings.navbarBrandTitle || settings.siteName || 'PELAJAR NU DUKUN'}
                 </span>
                 <span className="text-xs text-[#0F6B43] font-medium block">
                   {settings.navbarBrandSubtitle || settings.organization || 'PAC IPNU IPPNU Dukun'}
                 </span>
               </div>
-            </div>
+            </button>
 
             {footerDescription && (
               <p className="text-xs text-[#465950] leading-relaxed max-w-sm">
@@ -114,14 +231,18 @@ export const Footer: React.FC = () => {
           {/* Nav Links */}
           <div className="lg:col-span-3 space-y-3">
             <h4 className="text-xs font-semibold uppercase tracking-wider text-[#12211A]">
-              Navigasi
+              Navigasi Halaman
             </h4>
             <ul className="grid grid-cols-2 sm:grid-cols-1 gap-2 text-xs">
               {navLinks.map((item) => (
                 <li key={item.id}>
                   <a
                     href={item.url}
-                    className="text-[#465950] hover:text-[#0F6B43] transition-colors"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      handleNavClick(item.url, item.label);
+                    }}
+                    className="inline-flex items-center text-left text-[#465950] hover:text-[#0F6B43] font-medium transition-colors cursor-pointer"
                   >
                     {item.label}
                   </a>
@@ -133,52 +254,68 @@ export const Footer: React.FC = () => {
           {/* Social Glass Icons */}
           <div className="lg:col-span-4 space-y-3">
             <h4 className="text-xs font-semibold uppercase tracking-wider text-[#12211A]">
-              Saluran Resmi
+              Saluran Informasi Resmi
             </h4>
             <p className="text-xs text-[#465950] leading-relaxed">
               Ikuti informasi kaderisasi, kegiatan ranting, dan pengumuman resmi organisasi.
             </p>
-            <div className="flex items-center gap-2.5">
-              {settings.socialLinks?.instagram && (
+            <div className="flex flex-wrap items-center gap-2.5">
+              {instagramUrl && (
                 <a
-                  href={settings.socialLinks.instagram}
+                  href={instagramUrl}
                   target="_blank"
                   rel="noreferrer"
                   className="w-10 h-10 rounded-xl glass-icon hover:scale-105 transition"
                   aria-label="Instagram"
+                  title="Instagram Resmi"
                 >
                   <Instagram className="w-4 h-4" />
                 </a>
               )}
-              {settings.socialLinks?.facebook && (
+              {facebookUrl && (
                 <a
-                  href={settings.socialLinks.facebook}
+                  href={facebookUrl}
                   target="_blank"
                   rel="noreferrer"
                   className="w-10 h-10 rounded-xl glass-icon hover:scale-105 transition"
                   aria-label="Facebook"
+                  title="Facebook Resmi"
                 >
                   <Facebook className="w-4 h-4" />
                 </a>
               )}
-              {settings.socialLinks?.youtube && (
+              {youtubeUrl && (
                 <a
-                  href={settings.socialLinks.youtube}
+                  href={youtubeUrl}
                   target="_blank"
                   rel="noreferrer"
                   className="w-10 h-10 rounded-xl glass-icon hover:scale-105 transition"
                   aria-label="YouTube"
+                  title="YouTube Resmi"
                 >
                   <Youtube className="w-4 h-4" />
                 </a>
               )}
-              {settings.socialLinks?.whatsapp && (
+              {tiktokUrl && (
                 <a
-                  href={settings.socialLinks.whatsapp}
+                  href={tiktokUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-10 h-10 rounded-xl glass-icon hover:scale-105 transition"
+                  aria-label="TikTok"
+                  title="TikTok Resmi"
+                >
+                  <TikTokIcon className="w-4 h-4" />
+                </a>
+              )}
+              {whatsappUrl && (
+                <a
+                  href={whatsappUrl}
                   target="_blank"
                   rel="noreferrer"
                   className="w-10 h-10 rounded-xl glass-icon hover:scale-105 transition"
                   aria-label="WhatsApp"
+                  title="WhatsApp Sekretariat"
                 >
                   <MessageCircle className="w-4 h-4" />
                 </a>

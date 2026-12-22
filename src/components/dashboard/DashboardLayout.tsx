@@ -22,6 +22,7 @@ import { UserManagementView } from './UserManagementView';
 import { WebsiteSettingsView } from './WebsiteSettingsView';
 import { DisplayOrderView } from './DisplayOrderView';
 import { ActivityLogsView } from './ActivityLogsView';
+import { AccountSettingsModal } from './AccountSettingsModal';
 import {
   LayoutDashboard,
   Users,
@@ -46,6 +47,7 @@ import {
   Trash2,
   Send,
   Plus,
+  KeyRound,
 } from 'lucide-react';
 
 interface DashboardLayoutProps {
@@ -78,6 +80,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
   const [newNotifMessage, setNewNotifMessage] = useState('');
   const [newNotifType, setNewNotifType] = useState<'info' | 'warning' | 'success'>('info');
   const [userSwitcherOpen, setUserSwitcherOpen] = useState(false);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
 
   const isAdmin = isAdminRole(currentUser);
   const isBranchUser = isBranchRole(currentUser);
@@ -311,6 +314,19 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
 
         {/* Bottom Actions inside sidebar */}
         <div className="p-3 border-t border-white/15 space-y-1.5">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setAccountModalOpen(true)}
+              className="w-full flex items-center justify-center gap-2 py-2 rounded-xl text-xs text-emerald-100/90 hover:text-white hover:bg-white/12 transition-colors cursor-pointer"
+              title="Pengaturan Akun"
+            >
+              <span className="glass-icon-dark w-7 h-7 rounded-lg">
+                <KeyRound className="w-3.5 h-3.5" />
+              </span>
+              {!sidebarCollapsed && <span className="text-[11px] font-medium">Pengaturan Akun</span>}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
@@ -660,6 +676,18 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
               )}
             </div>
 
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setAccountModalOpen(true)}
+                className="glass-icon w-9 h-9 rounded-xl hover:scale-105 transition-transform cursor-pointer"
+                title="Pengaturan Akun (Username & Sandi)"
+                aria-label="Pengaturan Akun"
+              >
+                <KeyRound className="w-4 h-4" />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onBackToLanding}
@@ -748,6 +776,19 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
             </nav>
 
             <div className="p-4 border-t border-white/15 space-y-2">
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileSidebarOpen(false);
+                    setAccountModalOpen(true);
+                  }}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white font-semibold text-xs cursor-pointer"
+                >
+                  <KeyRound className="w-4 h-4" />
+                  <span>Pengaturan Akun</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onBackToLanding}
@@ -770,6 +811,13 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
             </div>
           </div>
         </div>
+      )}
+
+      {isAdmin && (
+        <AccountSettingsModal
+          isOpen={accountModalOpen}
+          onClose={() => setAccountModalOpen(false)}
+        />
       )}
     </div>
   );

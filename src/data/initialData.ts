@@ -1393,7 +1393,7 @@ export const INITIAL_USERS: UserAccount[] = [
   {
     id: 'user-admin-1',
     username: 'admin',
-    password: 'adminpassword',
+    password: '1234567',
     fullName: 'Super Admin PAC Dukun',
     role: 'super_admin',
     email: 'admin.pac@pelajarnu.id',
