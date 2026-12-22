@@ -29,11 +29,13 @@ import {
 interface LeadershipSectionProps {
   initialDetailId?: string | null;
   onClearDetailId?: () => void;
+  onViewAll?: () => void;
 }
 
 export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
   initialDetailId,
   onClearDetailId,
+  onViewAll,
 }) => {
   const { officers, settings, fetchWithAuth } = useApp();
   const [filterOrg, setFilterOrg] = useState<'ALL' | 'IPNU' | 'IPPNU'>('ALL');
@@ -50,10 +52,16 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
       : `Masa Khidmat ${settings.period}`
     : 'Masa Khidmat 2024 - 2026';
 
-  // Filter PAC-level officers from live main PAC database
+  // Filter PAC-level officers from live main PAC database sorted by saved displayOrder
   const pacOfficers = officers
     .filter((o) => !o.unitId)
-    .sort((a, b) => (a.displayOrder ?? a.orderIndex ?? 99) - (b.displayOrder ?? b.orderIndex ?? 99));
+    .map((o, idx) => ({ o, idx }))
+    .sort((a, b) => {
+      const oa = a.o.displayOrder ?? a.o.orderIndex ?? 9999;
+      const ob = b.o.displayOrder ?? b.o.orderIndex ?? 9999;
+      return oa !== ob ? oa - ob : a.idx - b.idx;
+    })
+    .map((entry) => entry.o);
 
   const filteredOfficers = pacOfficers.filter((o) => {
     if (filterOrg === 'ALL') return true;
@@ -217,8 +225,19 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
             </p>
           </div>
 
-          {/* Org Filter Buttons */}
-          <div className="flex items-center gap-1 p-0.5 sm:p-1 bg-slate-100 rounded-xl border border-slate-200 self-start md:self-auto">
+          {/* Org Filter Buttons + View All */}
+          <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
+            {onViewAll && (
+              <button
+                type="button"
+                onClick={onViewAll}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white border border-emerald-200 text-[11px] sm:text-xs font-bold transition cursor-pointer"
+              >
+                <span>Lihat Semua</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+            <div className="flex items-center gap-1 p-0.5 sm:p-1 bg-slate-100 rounded-xl border border-slate-200">
             <button
               onClick={() => setFilterOrg('ALL')}
               className={`px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition cursor-pointer ${
@@ -249,6 +268,7 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
             >
               IPPNU ({pacOfficers.filter((o) => o.organization === 'IPPNU').length})
             </button>
+            </div>
           </div>
         </div>
 

@@ -56,7 +56,13 @@ export function getUserRoleLabel(role?: UserRole | string | null): string {
   }
 }
 
-export const ADMIN_ONLY_TABS = new Set(['supervisors', 'user-management', 'settings', 'logs']);
+export const ADMIN_ONLY_TABS = new Set([
+  'supervisors',
+  'user-management',
+  'settings',
+  'display-order',
+  'logs',
+]);
 
 export const ALLOWED_TABS = new Set([
   'dashboard',
@@ -70,8 +76,55 @@ export const ALLOWED_TABS = new Set([
   'scoring-config',
   'user-management',
   'settings',
+  'display-order',
   'logs',
 ]);
+
+export const DEFAULT_SECTION_ORDER = ['pengurus', 'rantingPk', 'kegiatan', 'galeri'] as const;
+export type OrderableSectionKey = (typeof DEFAULT_SECTION_ORDER)[number];
+
+export function normalizeSectionOrder(order?: string[] | null): OrderableSectionKey[] {
+  const allowed = new Set<string>(DEFAULT_SECTION_ORDER);
+  const result: OrderableSectionKey[] = [];
+  if (Array.isArray(order)) {
+    for (const raw of order) {
+      const key = String(raw || '').trim();
+      if (allowed.has(key) && !result.includes(key as OrderableSectionKey)) {
+        result.push(key as OrderableSectionKey);
+      }
+    }
+  }
+  for (const key of DEFAULT_SECTION_ORDER) {
+    if (!result.includes(key)) {
+      result.push(key);
+    }
+  }
+  return result;
+}
+
+export function sortByDisplayOrder<T extends { displayOrder?: number; orderIndex?: number }>(
+  items: T[]
+): T[] {
+  return [...items]
+    .map((item, idx) => ({ item, idx }))
+    .sort((a, b) => {
+      const orderA =
+        typeof a.item.displayOrder === 'number' && Number.isFinite(a.item.displayOrder)
+          ? a.item.displayOrder
+          : typeof a.item.orderIndex === 'number' && Number.isFinite(a.item.orderIndex)
+          ? a.item.orderIndex
+          : 9999;
+      const orderB =
+        typeof b.item.displayOrder === 'number' && Number.isFinite(b.item.displayOrder)
+          ? b.item.displayOrder
+          : typeof b.item.orderIndex === 'number' && Number.isFinite(b.item.orderIndex)
+          ? b.item.orderIndex
+          : 9999;
+      if (orderA !== orderB) return orderA - orderB;
+      return a.idx - b.idx;
+    })
+    .map((entry) => entry.item);
+}
 
 export function canAccessTab(user: UserAccount | null | undefined, tabId: string): boolean {
   if (!user) return false;

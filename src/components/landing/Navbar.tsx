@@ -7,11 +7,19 @@ import {
   resolveImageUrl,
 } from '../../utils/rbac';
 
+export type PublicPageKey =
+  | 'home'
+  | 'profil-pac'
+  | 'pelindung-pembina'
+  | 'pengurus'
+  | 'berita'
+  | 'galeri';
+
 interface NavbarProps {
   onOpenLogin: () => void;
   onGoToDashboard?: () => void;
-  activePublicPage?: 'home' | 'profil-pac' | 'pelindung-pembina';
-  onChangePublicPage?: (page: 'home' | 'profil-pac' | 'pelindung-pembina', href?: string) => void;
+  activePublicPage?: PublicPageKey;
+  onChangePublicPage?: (page: PublicPageKey, href?: string) => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -49,7 +57,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const handleNavClick = (
     e: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>,
     href: string,
-    targetPage?: 'home' | 'profil-pac' | 'pelindung-pembina'
+    targetPage?: PublicPageKey
   ) => {
     e.preventDefault();
     setMobileMenuOpen(false);
@@ -86,9 +94,44 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const appLogo = settings.navbarLogoUrl || settings.logoUrl;
   const navLabels = settings.navMenuLabels || {};
+  const allowedSectionOrder = ['pengurus', 'rantingPk', 'kegiatan', 'galeri'];
+  const configuredOrder: string[] = [];
+  if (Array.isArray(settings.sectionOrder)) {
+    settings.sectionOrder.forEach((k) => {
+      if (allowedSectionOrder.includes(k) && !configuredOrder.includes(k)) {
+        configuredOrder.push(k);
+      }
+    });
+  }
+  allowedSectionOrder.forEach((k) => {
+    if (!configuredOrder.includes(k)) configuredOrder.push(k);
+  });
 
-  const navLinks = [
-    { name: navLabels.beranda || 'Beranda', href: '#beranda', page: 'home' as const },
+  interface NavSubItem {
+    label: string;
+    subDesc: string;
+    href: string;
+    page: 'profil-pac' | 'pelindung-pembina';
+    icon: React.ReactNode;
+  }
+
+  interface NavLinkItem {
+    name: string;
+    href: string;
+    page?: PublicPageKey;
+    hasDropdown?: boolean;
+    subItems?: NavSubItem[];
+  }
+
+  const orderableNavMap: Record<string, NavLinkItem> = {
+    pengurus: { name: navLabels.pengurus || 'Kepengurusan', href: '#pengurus', page: 'pengurus' },
+    rantingPk: { name: navLabels.rantingPk || 'Ranting & PK', href: '#ranting-pk', page: 'home' },
+    kegiatan: { name: navLabels.kegiatan || 'Berita & Kegiatan', href: '#berita', page: 'berita' },
+    galeri: { name: navLabels.galeri || 'Galeri', href: '#galeri', page: 'galeri' },
+  };
+
+  const navLinks: NavLinkItem[] = [
+    { name: navLabels.beranda || 'Beranda', href: '#beranda', page: 'home' },
     {
       name: navLabels.profil || 'Profil PAC',
       href: '#profil',
@@ -98,23 +141,20 @@ export const Navbar: React.FC<NavbarProps> = ({
           label: navLabels.profilSubSejarah || 'Profil & Sejarah PAC',
           subDesc: 'Sejarah, Visi-Misi, Data Ketua & Pengurus Harian',
           href: '#profil-pac',
-          page: 'profil-pac' as const,
+          page: 'profil-pac',
           icon: <BookOpen className="w-3.5 h-3.5 text-emerald-600" />,
         },
         {
           label: navLabels.profilSubPelindungPembina || 'Dewan Pelindung & Pembina',
           subDesc: 'Database Dewan Pelindung & Majelis Alumni',
           href: '#pelindung-pembina',
-          page: 'pelindung-pembina' as const,
+          page: 'pelindung-pembina',
           icon: <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />,
         },
       ],
     },
-    { name: navLabels.pengurus || 'Kepengurusan', href: '#pengurus', page: 'home' as const },
-    { name: navLabels.rantingPk || 'Ranting & PK', href: '#ranting-pk', page: 'home' as const },
-    { name: navLabels.kegiatan || 'Berita & Kegiatan', href: '#kegiatan', page: 'home' as const },
-    { name: navLabels.galeri || 'Galeri', href: '#galeri', page: 'home' as const },
-    { name: navLabels.kontak || 'Kontak', href: '#kontak', page: 'home' as const },
+    ...configuredOrder.map((key) => orderableNavMap[key]).filter(Boolean),
+    { name: navLabels.kontak || 'Kontak', href: '#kontak', page: 'home' },
   ];
 
   const brandTitle = settings.navbarBrandTitle || settings.siteName || 'PELAJAR NU DUKUN';
@@ -216,12 +256,18 @@ export const Navbar: React.FC<NavbarProps> = ({
                 );
               }
 
+              const isActiveLink =
+                item.page && item.page !== 'home' && activePublicPage === item.page;
               return (
                 <a
                   key={item.name}
                   href={item.href}
                   onClick={(e) => handleNavClick(e, item.href, item.page)}
-                  className="px-3 py-1.5 rounded-lg text-sm font-medium text-slate-700 hover:text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer"
+                  className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+                    isActiveLink
+                      ? 'bg-emerald-50 text-emerald-800 font-bold'
+                      : 'text-slate-700 hover:text-emerald-700 hover:bg-emerald-50'
+                  }`}
                 >
                   {item.name}
                 </a>

@@ -88,6 +88,8 @@ export interface UnitOrganization {
   officersCount: number;
   activitiesCount: number;
   historySummary?: string;
+  orderIndex?: number;
+  displayOrder?: number;
 }
 
 export interface Member {
@@ -346,8 +348,11 @@ export interface WebsiteSettings {
     scoring?: string;
     users?: string;
     websiteSettings?: string;
+    displayOrder?: string;
     logs?: string;
   };
+  displayConfigUpdatedAt?: string;
+  displayConfigUpdatedBy?: string;
   heroCtaConfig?: {
     badgeText?: string;
     primaryBtnText?: string;

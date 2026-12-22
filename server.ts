@@ -860,6 +860,260 @@ async function startServer() {
     }
   });
 
+  // Display order & editable names/labels (GET public, POST/PUT admin only -> 403 for operator_ranting)
+  const DEFAULT_DISPLAY_ORDER = ['pengurus', 'rantingPk', 'kegiatan', 'galeri'];
+  const ALLOWED_DISPLAY_ORDER_SET = new Set(DEFAULT_DISPLAY_ORDER);
+  const ALLOWED_NAV_LABEL_KEYS = ['beranda', 'profil', 'pengurus', 'rantingPk', 'kegiatan', 'galeri', 'kontak'];
+  const ALLOWED_SECTION_TITLE_KEYS = [
+    'pengurusTitle',
+    'pengurusSubtitle',
+    'rantingPkTitle',
+    'rantingPkSubtitle',
+    'kegiatanTitle',
+    'kegiatanSubtitle',
+    'galeriTitle',
+    'galeriSubtitle',
+  ];
+  const ALLOWED_UNIT_STATUSES = new Set(['AKTIF', 'TIDAK_AKTIF', 'PERLU_PERHATIAN']);
+
+  const normalizeDisplayOrderList = (order: unknown): string[] => {
+    const out: string[] = [];
+    if (Array.isArray(order)) {
+      for (const raw of order) {
+        const key = String(raw || '').trim();
+        if (ALLOWED_DISPLAY_ORDER_SET.has(key) && !out.includes(key)) out.push(key);
+      }
+    }
+    for (const key of DEFAULT_DISPLAY_ORDER) {
+      if (!out.includes(key)) out.push(key);
+    }
+    return out;
+  };
+
+  const sortListByDisplayOrder = (items: any[]): any[] =>
+    [...items]
+      .map((item, idx) => ({ item, idx }))
+      .sort((a, b) => {
+        const oa = Number.isFinite(Number(a.item?.displayOrder ?? a.item?.orderIndex))
+          ? Number(a.item?.displayOrder ?? a.item?.orderIndex)
+          : 9999;
+        const ob = Number.isFinite(Number(b.item?.displayOrder ?? b.item?.orderIndex))
+          ? Number(b.item?.displayOrder ?? b.item?.orderIndex)
+          : 9999;
+        return oa !== ob ? oa - ob : a.idx - b.idx;
+      })
+      .map((entry) => entry.item);
+
+  const cleanDisplayText = (val: unknown, maxLen = 180): string =>
+    String(val ?? '').trim().slice(0, maxLen);
+
+  app.get('/api/display-order', async (_req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const settingsRow = await getCollectionByKey('settings');
+      const offRow = await getCollectionByKey('officers');
+      const unitsRow = await getCollectionByKey('units');
+      const settings = settingsRow?.dataJson ? JSON.parse(settingsRow.dataJson) : {};
+      const officersRaw = offRow?.dataJson ? JSON.parse(offRow.dataJson) : [];
+      const unitsRaw = unitsRow?.dataJson ? JSON.parse(unitsRow.dataJson) : [];
+
+      const pacOfficers = Array.isArray(officersRaw)
+        ? sortListByDisplayOrder(officersRaw.filter((o: any) => !getRecordScopeId(o)))
+        : [];
+      const units = Array.isArray(unitsRaw) ? sortListByDisplayOrder(unitsRaw) : [];
+
+      res.json({
+        ok: true,
+        sectionOrder: normalizeDisplayOrderList(settings.sectionOrder),
+        navMenuLabels: settings.navMenuLabels || {},
+        sectionTitles: settings.sectionTitles || {},
+        officers: pacOfficers,
+        units,
+        updatedAt: settings.displayConfigUpdatedAt || null,
+        updatedBy: settings.displayConfigUpdatedBy || null,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error?.message || 'Gagal memuat konfigurasi urutan tampil' });
+    }
+  });
+
+  const handleSaveDisplayOrderServer = async (req: express.Request, res: express.Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const session = getSessionFromReq(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Autentikasi diperlukan (401)' });
+    }
+    if (!isAdminSession(session)) {
+      return res.status(403).json({
+        error:
+          'Akses ditolak (403): Hanya super_admin atau admin_pac yang diizinkan mengubah urutan dan nama tampil.',
+      });
+    }
+    try {
+      const body = req.body;
+      if (!body || typeof body !== 'object') {
+        return res.status(400).json({ error: 'Payload JSON tidak valid' });
+      }
+      const updatedAt = new Date().toISOString();
+      const updatedBy = session.fullName || session.username || 'Admin';
+
+      const settingsRow = await getCollectionByKey('settings');
+      const offRow = await getCollectionByKey('officers');
+      const unitsRow = await getCollectionByKey('units');
+      const currentSettings = settingsRow?.dataJson ? JSON.parse(settingsRow.dataJson) : {};
+      let nextOfficers: any[] = offRow?.dataJson ? JSON.parse(offRow.dataJson) : [];
+      const currentUnits: any[] = unitsRow?.dataJson ? JSON.parse(unitsRow.dataJson) : [];
+      if (!Array.isArray(nextOfficers)) nextOfficers = [];
+
+      const nextSettings: Record<string, any> = {
+        ...currentSettings,
+        sectionOrder:
+          body.sectionOrder !== undefined
+            ? normalizeDisplayOrderList(body.sectionOrder)
+            : normalizeDisplayOrderList(currentSettings.sectionOrder),
+        navMenuLabels: { ...(currentSettings.navMenuLabels || {}) },
+        sectionTitles: { ...(currentSettings.sectionTitles || {}) },
+        displayConfigUpdatedAt: updatedAt,
+        displayConfigUpdatedBy: updatedBy,
+      };
+
+      if (body.navMenuLabels && typeof body.navMenuLabels === 'object') {
+        for (const key of ALLOWED_NAV_LABEL_KEYS) {
+          if (body.navMenuLabels[key] !== undefined) {
+            const val = cleanDisplayText(body.navMenuLabels[key], 80);
+            if (val) nextSettings.navMenuLabels[key] = val;
+          }
+        }
+      }
+      if (body.sectionTitles && typeof body.sectionTitles === 'object') {
+        for (const key of ALLOWED_SECTION_TITLE_KEYS) {
+          if (body.sectionTitles[key] !== undefined) {
+            const val = cleanDisplayText(body.sectionTitles[key], 240);
+            if (val) nextSettings.sectionTitles[key] = val;
+          }
+        }
+      }
+
+      if (Array.isArray(body.officers)) {
+        const patchMap = new Map<string, any>();
+        body.officers.forEach((entry: any, idx: number) => {
+          const id = cleanDisplayText(entry?.id, 120);
+          if (!id) return;
+          const n = Number(entry?.displayOrder ?? entry?.orderIndex);
+          const order = Number.isFinite(n) && n >= 1 ? Math.round(n) : idx + 1;
+          patchMap.set(id, { ...entry, order });
+        });
+        nextOfficers = nextOfficers.map((o: any) => {
+          if (getRecordScopeId(o)) return o;
+          const patch = patchMap.get(String(o?.id || '').trim());
+          if (!patch) return o;
+          return {
+            ...o,
+            fullName: cleanDisplayText(patch.fullName, 140) || o.fullName,
+            position: cleanDisplayText(patch.position, 140) || o.position,
+            nia: patch.nia !== undefined ? cleanDisplayText(patch.nia, 64) : o.nia,
+            displayOrder: patch.order,
+            orderIndex: patch.order,
+          };
+        });
+      }
+
+      const sortedPac = sortListByDisplayOrder(nextOfficers.filter((o: any) => !getRecordScopeId(o)));
+      if (sortedPac.length > 0) {
+        nextSettings.pacOfficersSlider = sortedPac.map((o: any) => ({
+          id: `slide-${o.id}`,
+          name: o.fullName,
+          position: o.position,
+          organization: o.organization === 'IPPNU' ? 'IPPNU' : 'IPNU',
+          photo: o.photoUrl || o.avatar || '/images/avatar-default.svg',
+          quote: o.bio || o.description || `Pengurus Harian PAC ${o.organization} Kecamatan Dukun`,
+        }));
+      }
+
+      let nextUnits = Array.isArray(currentUnits) ? [...currentUnits] : [];
+      const renamedUnits = new Map<string, string>();
+      if (Array.isArray(body.units)) {
+        const patchMap = new Map<string, any>();
+        body.units.forEach((entry: any, idx: number) => {
+          const id = cleanDisplayText(entry?.id, 120);
+          if (!id) return;
+          const n = Number(entry?.displayOrder ?? entry?.orderIndex);
+          const order = Number.isFinite(n) && n >= 1 ? Math.round(n) : idx + 1;
+          patchMap.set(id, { ...entry, order });
+        });
+        nextUnits = nextUnits.map((u: any) => {
+          const uid = String(u?.id || '').trim();
+          const patch = patchMap.get(uid);
+          if (!patch) return u;
+          const nextName = cleanDisplayText(patch.name, 140) || u.name;
+          const nextVillage =
+            patch.villageOrSchool !== undefined
+              ? cleanDisplayText(patch.villageOrSchool, 140) || u.villageOrSchool
+              : u.villageOrSchool;
+          const rawStatus = cleanDisplayText(patch.activeStatus, 32).toUpperCase();
+          const nextStatus = ALLOWED_UNIT_STATUSES.has(rawStatus) ? rawStatus : u.activeStatus;
+          if (nextName !== u.name) renamedUnits.set(uid, nextName);
+          return {
+            ...u,
+            name: nextName,
+            villageOrSchool: nextVillage,
+            activeStatus: nextStatus,
+            displayOrder: patch.order,
+            orderIndex: patch.order,
+            lastUpdated: updatedAt.split('T')[0],
+          };
+        });
+      }
+
+      const sortedUnits = sortListByDisplayOrder(nextUnits);
+
+      if (renamedUnits.size > 0) {
+        nextOfficers = nextOfficers.map((o: any) => {
+          const uid = getRecordScopeId(o);
+          return uid && renamedUnits.has(uid) ? { ...o, unitName: renamedUnits.get(uid) } : o;
+        });
+        for (const relKey of ['members', 'spDocs', 'activities']) {
+          const relRow = await getCollectionByKey(relKey);
+          const relData = relRow?.dataJson ? JSON.parse(relRow.dataJson) : null;
+          if (Array.isArray(relData)) {
+            let changed = false;
+            const nextRel = relData.map((item: any) => {
+              const uid = getRecordScopeId(item);
+              if (uid && renamedUnits.has(uid)) {
+                changed = true;
+                const newUnitName = renamedUnits.get(uid);
+                return relKey === 'activities'
+                  ? { ...item, unitName: newUnitName, organizer: newUnitName }
+                  : { ...item, unitName: newUnitName };
+              }
+              return item;
+            });
+            if (changed) await upsertCollection(relKey, nextRel);
+          }
+        }
+      }
+
+      await upsertCollection('settings', nextSettings);
+      await upsertCollection('officers', nextOfficers);
+      await upsertCollection('units', sortedUnits);
+      await syncOfficersArrayToRelational(nextOfficers);
+
+      res.json({
+        ok: true,
+        settings: nextSettings,
+        officers: nextOfficers,
+        units: sortedUnits,
+        updatedAt,
+        updatedBy,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error?.message || 'Gagal menyimpan konfigurasi urutan tampil' });
+    }
+  };
+
+  app.post('/api/display-order', handleSaveDisplayOrderServer);
+  app.put('/api/display-order', handleSaveDisplayOrderServer);
+
   app.post('/api/d1/officers', async (req, res) => {
     const session = getSessionFromReq(req);
     if (!session) return res.status(401).json({ error: 'Autentikasi diperlukan (401)' });

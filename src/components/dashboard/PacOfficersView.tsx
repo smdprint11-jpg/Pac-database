@@ -93,16 +93,24 @@ export const PacOfficersView: React.FC = () => {
     return slugifyIdentifier(recUnitKey) === slugifyIdentifier(scopeFilter);
   });
 
-  const filteredOfficers = scopedOfficers.filter((o) => {
-    const matchesSearch =
-      o.fullName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (o.nia ? o.nia.toLowerCase().includes(searchQuery.toLowerCase()) : false) ||
-      o.position.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (o.department ? o.department.toLowerCase().includes(searchQuery.toLowerCase()) : false);
+  const filteredOfficers = scopedOfficers
+    .filter((o) => {
+      const matchesSearch =
+        o.fullName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (o.nia ? o.nia.toLowerCase().includes(searchQuery.toLowerCase()) : false) ||
+        o.position.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (o.department ? o.department.toLowerCase().includes(searchQuery.toLowerCase()) : false);
 
-    const matchesOrg = orgFilter === 'ALL' || o.organization === orgFilter;
-    return matchesSearch && matchesOrg;
-  });
+      const matchesOrg = orgFilter === 'ALL' || o.organization === orgFilter;
+      return matchesSearch && matchesOrg;
+    })
+    .map((o, idx) => ({ o, idx }))
+    .sort((a, b) => {
+      const oa = a.o.displayOrder ?? a.o.orderIndex ?? 9999;
+      const ob = b.o.displayOrder ?? b.o.orderIndex ?? 9999;
+      return oa !== ob ? oa - ob : a.idx - b.idx;
+    })
+    .map((entry) => entry.o);
 
   const handleOpenAdd = () => {
     setSelectedOfficer(null);

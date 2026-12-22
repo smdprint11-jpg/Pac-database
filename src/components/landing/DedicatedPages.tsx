@@ -34,8 +34,9 @@ interface DedicatedPageProps {
 
 export const BreadcrumbBar: React.FC<{
   currentPageLabel: string;
+  sectionLabel?: string;
   onBackHome: () => void;
-}> = ({ currentPageLabel, onBackHome }) => {
+}> = ({ currentPageLabel, sectionLabel, onBackHome }) => {
   const { settings } = useApp();
   const bc = settings.breadcrumbConfig || {};
   const showBreadcrumb = bc.showBreadcrumb !== false;
@@ -59,8 +60,14 @@ export const BreadcrumbBar: React.FC<{
                   <span>{homeLabel}</span>
                 </button>
                 <span className="text-emerald-600">{separator}</span>
-                <span className="hidden sm:inline text-emerald-200">{settings.navMenuLabels?.profil || 'Profil PAC'}</span>
-                <span className="hidden sm:inline text-emerald-600">{separator}</span>
+                {sectionLabel !== '' && (
+                  <>
+                    <span className="hidden sm:inline text-emerald-200">
+                      {sectionLabel || settings.navMenuLabels?.profil || 'Profil PAC'}
+                    </span>
+                    <span className="hidden sm:inline text-emerald-600">{separator}</span>
+                  </>
+                )}
                 <span className="text-amber-300 font-bold truncate">{currentPageLabel}</span>
               </nav>
             )}

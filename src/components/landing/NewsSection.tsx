@@ -27,11 +27,13 @@ import {
 interface NewsSectionProps {
   initialDetailId?: string | null;
   onClearDetailId?: () => void;
+  onViewAll?: () => void;
 }
 
 export const NewsSection: React.FC<NewsSectionProps> = ({
   initialDetailId,
   onClearDetailId,
+  onViewAll,
 }) => {
   const { activities, settings, fetchWithAuth } = useApp();
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
@@ -165,6 +167,16 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
 
           {/* Categories Tab & Slider Controls */}
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 self-start md:self-auto">
+            {onViewAll && (
+              <button
+                type="button"
+                onClick={onViewAll}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white border border-emerald-200 text-[11px] sm:text-xs font-bold transition cursor-pointer"
+              >
+                <span>Lihat Semua</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            )}
             <div className="flex flex-wrap items-center gap-1 p-0.5 sm:p-1 bg-slate-100 rounded-xl border border-slate-200">
               {categories.map((cat) => (
                 <button

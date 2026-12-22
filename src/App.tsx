@@ -16,13 +16,20 @@ import {
   ProfilPacDedicatedPage,
   PelindungPembinaDedicatedPage,
 } from './components/landing/DedicatedPages';
+import {
+  BeritaDedicatedPage,
+  GaleriDedicatedPage,
+  PengurusDedicatedPage,
+} from './components/landing/PublicDirectoryPages';
+import type { PublicPageKey } from './components/landing/Navbar';
 import { DashboardLayout } from './components/dashboard/DashboardLayout';
 import { CheckCircle2 } from 'lucide-react';
+import { normalizeSectionOrder } from './utils/rbac';
 
 const MainApp: React.FC = () => {
   const { currentUser, settings } = useApp();
   const [viewMode, setViewMode] = useState<'landing' | 'dashboard'>('landing');
-  const [publicPage, setPublicPage] = useState<'home' | 'profil-pac' | 'pelindung-pembina'>('home');
+  const [publicPage, setPublicPage] = useState<PublicPageKey>('home');
   const [isPageTransitioning, setIsPageTransitioning] = useState(false);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   const [isLoginTransitioning, setIsLoginTransitioning] = useState(false);
@@ -31,7 +38,7 @@ const MainApp: React.FC = () => {
   const [initialNewsDetailId, setInitialNewsDetailId] = useState<string | null>(null);
 
   const handleSmoothPageChange = (
-    targetPage: 'home' | 'profil-pac' | 'pelindung-pembina',
+    targetPage: PublicPageKey,
     scrollSelector?: string
   ) => {
     if (targetPage === publicPage && !scrollSelector) {
@@ -42,6 +49,21 @@ const MainApp: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
     setTimeout(() => {
       setPublicPage(targetPage);
+      if (typeof window !== 'undefined') {
+        if (targetPage === 'berita' && !window.location.hash.startsWith('#berita/')) {
+          window.history.replaceState(null, '', '#berita');
+        } else if (targetPage === 'galeri') {
+          window.history.replaceState(null, '', '#galeri');
+        } else if (targetPage === 'pengurus' && !window.location.hash.startsWith('#pengurus/')) {
+          window.history.replaceState(null, '', '#pengurus');
+        } else if (targetPage === 'profil-pac') {
+          window.history.replaceState(null, '', '#profil-pac');
+        } else if (targetPage === 'pelindung-pembina') {
+          window.history.replaceState(null, '', '#pelindung-pembina');
+        } else if (targetPage === 'home' && !scrollSelector) {
+          window.history.replaceState(null, '', '#beranda');
+        }
+      }
       setTimeout(() => {
         setIsPageTransitioning(false);
         if (scrollSelector && scrollSelector.startsWith('#')) {
@@ -103,18 +125,27 @@ const MainApp: React.FC = () => {
       } else if (hash === '#pelindung-pembina' || path === '/pelindung-pembina') {
         setViewMode('landing');
         handleSmoothPageChange('pelindung-pembina');
+      } else if (hash === '#galeri' || path === '/galeri') {
+        setViewMode('landing');
+        setPublicPage('galeri');
       } else if (officerId) {
         setViewMode('landing');
-        setPublicPage('home');
+        setPublicPage('pengurus');
         setInitialOfficerDetailId(officerId);
+      } else if (hash === '#pengurus' || path === '/pengurus') {
+        setViewMode('landing');
+        setPublicPage('pengurus');
       } else if (unitId) {
         setViewMode('landing');
         setPublicPage('home');
         setInitialUnitDetailId(unitId);
       } else if (newsId) {
         setViewMode('landing');
-        setPublicPage('home');
+        setPublicPage('berita');
         setInitialNewsDetailId(newsId);
+      } else if (hash === '#berita' || hash === '#kegiatan' || path === '/berita' || path === '/kegiatan') {
+        setViewMode('landing');
+        setPublicPage('berita');
       }
     };
 
@@ -230,6 +261,22 @@ const MainApp: React.FC = () => {
                 onBackHome={() => handleSmoothPageChange('home')}
                 onSwitchPage={(page) => handleSmoothPageChange(page)}
               />
+            ) : publicPage === 'pengurus' ? (
+              <PengurusDedicatedPage
+                onBackHome={() => handleSmoothPageChange('home')}
+                initialDetailId={initialOfficerDetailId}
+                onClearDetailId={() => setInitialOfficerDetailId(null)}
+              />
+            ) : publicPage === 'berita' ? (
+              <BeritaDedicatedPage
+                onBackHome={() => handleSmoothPageChange('home')}
+                initialDetailId={initialNewsDetailId}
+                onClearDetailId={() => setInitialNewsDetailId(null)}
+              />
+            ) : publicPage === 'galeri' ? (
+              <GaleriDedicatedPage
+                onBackHome={() => handleSmoothPageChange('home')}
+              />
             ) : (
               <>
                 <HeroCarousel onOpenLogin={() => setIsLoginModalOpen(true)} />
@@ -237,19 +284,45 @@ const MainApp: React.FC = () => {
                 <AboutSection
                   onOpenDedicatedPage={(page) => handleSmoothPageChange(page)}
                 />
-                <LeadershipSection
-                  initialDetailId={initialOfficerDetailId}
-                  onClearDetailId={() => setInitialOfficerDetailId(null)}
-                />
-                <DirectorySection
-                  initialDetailId={initialUnitDetailId}
-                  onClearDetailId={() => setInitialUnitDetailId(null)}
-                />
-                <NewsSection
-                  initialDetailId={initialNewsDetailId}
-                  onClearDetailId={() => setInitialNewsDetailId(null)}
-                />
-                <GallerySection />
+                {normalizeSectionOrder(settings.sectionOrder).map((sectionKey) => {
+                  switch (sectionKey) {
+                    case 'pengurus':
+                      return (
+                        <LeadershipSection
+                          key="pengurus"
+                          initialDetailId={initialOfficerDetailId}
+                          onClearDetailId={() => setInitialOfficerDetailId(null)}
+                          onViewAll={() => handleSmoothPageChange('pengurus')}
+                        />
+                      );
+                    case 'rantingPk':
+                      return (
+                        <DirectorySection
+                          key="rantingPk"
+                          initialDetailId={initialUnitDetailId}
+                          onClearDetailId={() => setInitialUnitDetailId(null)}
+                        />
+                      );
+                    case 'kegiatan':
+                      return (
+                        <NewsSection
+                          key="kegiatan"
+                          initialDetailId={initialNewsDetailId}
+                          onClearDetailId={() => setInitialNewsDetailId(null)}
+                          onViewAll={() => handleSmoothPageChange('berita')}
+                        />
+                      );
+                    case 'galeri':
+                      return (
+                        <GallerySection
+                          key="galeri"
+                          onViewAll={() => handleSmoothPageChange('galeri')}
+                        />
+                      );
+                    default:
+                      return null;
+                  }
+                })}
                 <ContactSection />
               </>
             )}

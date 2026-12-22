@@ -111,17 +111,25 @@ export const BranchesDirectoryView: React.FC = () => {
       : []
     : units;
 
-  const filteredUnits = availableUnits.filter((u) => {
-    const matchesSearch =
-      u.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      u.villageOrSchool.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      u.leaderIpnu.toLowerCase().includes(searchQuery.toLowerCase());
+  const filteredUnits = availableUnits
+    .filter((u) => {
+      const matchesSearch =
+        u.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        u.villageOrSchool.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        u.leaderIpnu.toLowerCase().includes(searchQuery.toLowerCase());
 
-    const matchesType = typeFilter === 'ALL' || u.type === typeFilter;
-    const matchesStatus = statusFilter === 'ALL' || u.activeStatus === statusFilter;
+      const matchesType = typeFilter === 'ALL' || u.type === typeFilter;
+      const matchesStatus = statusFilter === 'ALL' || u.activeStatus === statusFilter;
 
-    return matchesSearch && matchesType && matchesStatus;
-  });
+      return matchesSearch && matchesType && matchesStatus;
+    })
+    .map((u, idx) => ({ u, idx }))
+    .sort((a, b) => {
+      const oa = a.u.displayOrder ?? a.u.orderIndex ?? 9999;
+      const ob = b.u.displayOrder ?? b.u.orderIndex ?? 9999;
+      return oa !== ob ? oa - ob : a.idx - b.idx;
+    })
+    .map((entry) => entry.u);
 
   const handleOpenAdd = () => {
     setSelectedUnit(null);

@@ -45,7 +45,28 @@ import {
   isSuperAdmin,
   matchesUnitScope,
   resolveImageUrl,
+  sortByDisplayOrder,
 } from '../utils/rbac';
+
+export interface DisplayOrderSavePayload {
+  sectionOrder?: string[];
+  navMenuLabels?: WebsiteSettings['navMenuLabels'];
+  sectionTitles?: WebsiteSettings['sectionTitles'];
+  officers?: Array<{
+    id: string;
+    displayOrder: number;
+    fullName: string;
+    position: string;
+    nia?: string;
+  }>;
+  units?: Array<{
+    id: string;
+    displayOrder: number;
+    name: string;
+    villageOrSchool: string;
+    activeStatus: UnitOrganization['activeStatus'];
+  }>;
+}
 
 export interface ToastMessage {
   id: string;
@@ -81,6 +102,9 @@ interface AppContextType {
 
   // Settings & CMS
   updateSettings: (newSettings: Partial<WebsiteSettings>) => void;
+  saveDisplayOrderConfig: (
+    payload: DisplayOrderSavePayload
+  ) => Promise<{ ok: boolean; error?: string; updatedAt?: string; updatedBy?: string }>;
   addSlide: (slide: Omit<HeroSlide, 'id'>) => void;
   updateSlide: (id: string, slide: Partial<HeroSlide>) => void;
   deleteSlide: (id: string) => void;
@@ -310,9 +334,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     isHydratingFromRemote.current = true;
     if (cols.settings) setSettings(cols.settings);
     if (Array.isArray(cols.slides) && cols.slides.length > 0) setSlides(cols.slides);
-    if (Array.isArray(cols.units) && cols.units.length > 0) setUnits(cols.units);
+    if (Array.isArray(cols.units) && cols.units.length > 0) {
+      setUnits(sortByDisplayOrder(cols.units as UnitOrganization[]));
+    }
     if (Array.isArray(cols.officers) && cols.officers.length > 0) {
-      setOfficers((cols.officers as Officer[]).map(normalizeOfficer));
+      setOfficers(sortByDisplayOrder((cols.officers as Officer[]).map(normalizeOfficer)));
     }
     if (Array.isArray(cols.members)) {
       if (cols.members.length > 0 || currentUser) {
@@ -905,6 +931,61 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     logActivity('Perbarui Pengaturan Web', 'Website CMS', 'Memperbarui konfigurasi utama');
     showToast('Pengaturan website berhasil diperbarui & disinkronkan', 'success');
+  };
+
+  const saveDisplayOrderConfig = async (
+    payload: DisplayOrderSavePayload
+  ): Promise<{ ok: boolean; error?: string; updatedAt?: string; updatedBy?: string }> => {
+    try {
+      const res = await fetchWithAuth('/api/display-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        const errMsg = data?.error || `Gagal menyimpan perubahan (HTTP ${res.status})`;
+        showToast(errMsg, 'error');
+        return { ok: false, error: errMsg };
+      }
+
+      isHydratingFromRemote.current = true;
+      if (data.settings) setSettings(data.settings);
+      if (Array.isArray(data.officers)) {
+        setOfficers(sortByDisplayOrder((data.officers as Officer[]).map(normalizeOfficer)));
+      }
+      if (Array.isArray(data.units)) {
+        setUnits(sortByDisplayOrder(data.units as UnitOrganization[]));
+      }
+      setTimeout(() => {
+        isHydratingFromRemote.current = false;
+      }, 150);
+
+      // Broadcast updated collections to other tabs immediately
+      try {
+        if (data.settings) syncChannel?.postMessage({ type: 'COLLECTION_UPDATE', key: 'settings', data: data.settings });
+        if (Array.isArray(data.officers)) syncChannel?.postMessage({ type: 'COLLECTION_UPDATE', key: 'officers', data: data.officers });
+        if (Array.isArray(data.units)) syncChannel?.postMessage({ type: 'COLLECTION_UPDATE', key: 'units', data: data.units });
+      } catch {
+        // ignore BroadcastChannel errors
+      }
+
+      logActivity(
+        'Urutan & Nama Tampil',
+        'Konfigurasi Publik & Direktori',
+        'Menyimpan urutan menu/bagian, pengurus PAC, dan ranting/PK ke KV/D1'
+      );
+      showToast('Urutan & nama tampil berhasil disimpan ke server!', 'success');
+      return {
+        ok: true,
+        updatedAt: data.updatedAt,
+        updatedBy: data.updatedBy,
+      };
+    } catch (err: any) {
+      const errMsg = err?.message || 'Tidak dapat terhubung ke server untuk menyimpan urutan tampil';
+      showToast(errMsg, 'error');
+      return { ok: false, error: errMsg };
+    }
   };
 
   const addSlide = (slide: Omit<HeroSlide, 'id'>) => {
@@ -1763,6 +1844,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         impersonatedBy,
         fetchWithAuth,
         updateSettings,
+        saveDisplayOrderConfig,
         addSlide,
         updateSlide,
         deleteSlide,

@@ -20,6 +20,7 @@ import { ActivitiesView } from './ActivitiesView';
 import { SupervisorsView } from './SupervisorsView';
 import { UserManagementView } from './UserManagementView';
 import { WebsiteSettingsView } from './WebsiteSettingsView';
+import { DisplayOrderView } from './DisplayOrderView';
 import { ActivityLogsView } from './ActivityLogsView';
 import {
   LayoutDashboard,
@@ -33,6 +34,7 @@ import {
   ShieldCheck,
   Bell,
   Settings,
+  ArrowUpDown,
   Clock,
   LogOut,
   ChevronLeft,
@@ -182,6 +184,12 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
       allowed: isAdmin,
     },
     {
+      id: 'display-order',
+      label: menuLabels.displayOrder || 'Urutan & Nama Tampil',
+      icon: <ArrowUpDown className="w-4 h-4" />,
+      allowed: isAdmin,
+    },
+    {
       id: 'logs',
       label: menuLabels.logs || 'Log Aktivitas',
       icon: <Clock className="w-4 h-4" />,
@@ -227,6 +235,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
         return isAdmin ? <UserManagementView /> : <BranchOverview onNavigateTab={handleSelectTab} />;
       case 'settings':
         return isAdmin ? <WebsiteSettingsView /> : <BranchOverview onNavigateTab={handleSelectTab} />;
+      case 'display-order':
+        return isAdmin ? <DisplayOrderView /> : <BranchOverview onNavigateTab={handleSelectTab} />;
       case 'logs':
         return isAdmin ? <ActivityLogsView /> : <BranchOverview onNavigateTab={handleSelectTab} />;
       default:
