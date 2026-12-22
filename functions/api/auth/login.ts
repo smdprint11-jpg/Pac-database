@@ -1,4 +1,4 @@
-import { PagesContext } from '../types.ts';
+import type { PagesContext } from '../_types';
 import {
   buildCorsHeaders,
   createSession,
@@ -8,7 +8,7 @@ import {
   hashPasswordPbkdf2,
   toSafePublicUser,
   verifyPassword,
-} from '../_auth.ts';
+} from '../_auth';
 
 export async function onRequestOptions(context: PagesContext) {
   return new Response(null, { status: 204, headers: buildCorsHeaders(context.request, context.env) });

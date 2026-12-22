@@ -111,9 +111,52 @@ function toSafePublicUser(user: any) {
   };
 }
 
+function slugifyId(value?: string | null): string {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
 function getRecordScopeId(record: any): string {
   if (!record || typeof record !== 'object') return '';
-  return String(record.unitId || record.ranting_id || record.targetUnitId || '').trim();
+  return String(
+    record.unitId || record.ranting_id || record.unit_id || record.targetUnitId || ''
+  ).trim();
+}
+
+function normalizeSpDocServer(doc: any): any {
+  if (!doc || typeof doc !== 'object') return doc;
+  const uid = getRecordScopeId(doc);
+  return {
+    ...doc,
+    unitId: uid,
+    ranting_id: uid,
+    unit_id: uid,
+    unitName: doc.unitName || doc.unit_name || '',
+    spNumber: doc.spNumber || doc.nomor_sp || '',
+    validFrom: doc.validFrom || doc.issueDate || doc.tanggal_terbit || doc.legalizationDate || '',
+    validUntil: doc.validUntil || doc.expiryDate || doc.berlaku_hingga || '',
+    legalizationDate: doc.legalizationDate || doc.issueDate || doc.tanggal_terbit || '',
+    fileUrl: doc.fileUrl || doc.file_url || '',
+    fileName: doc.fileName || doc.file_name || '',
+    verificationNotes: doc.verificationNotes || doc.verification_notes || '',
+  };
+}
+
+function matchesUnitServer(record: any, unit: any): boolean {
+  if (!record || !unit) return false;
+  const rId = getRecordScopeId(record);
+  const uId = String(unit.id || '').trim();
+  if (rId && uId && (rId.toLowerCase() === uId.toLowerCase() || slugifyId(rId) === slugifyId(uId))) {
+    return true;
+  }
+  const rName = String(record.unitName || record.unit_name || record.organizer || '').trim().toLowerCase();
+  const uName = String(unit.name || '').trim().toLowerCase();
+  return !!rName && !!uName && (rName === uName || slugifyId(rName) === slugifyId(uName));
 }
 
 function extractBearer(req: express.Request): string | null {
@@ -662,21 +705,158 @@ async function startServer() {
   app.get('/api/officers/:id', async (req, res) => {
     try {
       const rawId = decodeURIComponent(req.params.id || '').trim();
-      const normNia = rawId.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const lowerId = rawId.toLowerCase();
+      const normNia = lowerId.replace(/[^a-z0-9]/g, '');
+      const slug = slugifyId(rawId);
       const session = getSessionFromReq(req);
-      const officers = await getAllOfficersFromSql();
-      const matched = officers.find(
-        (o: any) =>
-          String(o?.id || '').toLowerCase() === rawId.toLowerCase() ||
-          (normNia && String(o?.nia || '').toLowerCase().replace(/[^a-z0-9]/g, '') === normNia)
-      );
+
+      const offColRow = await getCollectionByKey('officers');
+      const colOfficers = offColRow?.dataJson ? JSON.parse(offColRow.dataJson) : [];
+      const sqlOfficers = await getAllOfficersFromSql();
+      const pool = Array.isArray(colOfficers) && colOfficers.length > 0 ? colOfficers : sqlOfficers;
+
+      const matched = pool.find((o: any) => {
+        const oId = String(o?.id || '').trim();
+        const oName = String(o?.fullName || o?.full_name || '').trim();
+        return (
+          oId.toLowerCase() === lowerId ||
+          (slug && slugifyId(oId) === slug) ||
+          (normNia && String(o?.nia || '').toLowerCase().replace(/[^a-z0-9]/g, '') === normNia) ||
+          oName.toLowerCase() === lowerId ||
+          (slug && oName && slugifyId(oName) === slug)
+        );
+      });
       if (!matched) return res.status(404).json({ error: 'Pengurus tidak ditemukan' });
-      if (matched.unitId && session && !isAdminSession(session) && matched.unitId !== session.scopeId) {
+      const unitScope = getRecordScopeId(matched);
+      if (unitScope && session && !isAdminSession(session) && unitScope !== session.scopeId) {
         return res.status(403).json({ error: 'Akses ditolak (403)' });
       }
       res.json({ officer: matched });
     } catch (error: any) {
       res.status(500).json({ error: error.message || 'Gagal memuat detail pengurus' });
+    }
+  });
+
+  app.get('/api/units/:id', async (req, res) => {
+    try {
+      const rawId = decodeURIComponent(req.params.id || '').trim();
+      const lowerId = rawId.toLowerCase();
+      const slug = slugifyId(rawId);
+      const session = getSessionFromReq(req);
+
+      const unitsRow = await getCollectionByKey('units');
+      const units = unitsRow?.dataJson ? JSON.parse(unitsRow.dataJson) : [];
+      const unit = Array.isArray(units)
+        ? units.find((u: any) => {
+            const uId = String(u?.id || '').trim();
+            const uName = String(u?.name || '').trim();
+            const uVillage = String(u?.villageOrSchool || '').trim();
+            return (
+              uId.toLowerCase() === lowerId ||
+              (slug && slugifyId(uId) === slug) ||
+              uName.toLowerCase() === lowerId ||
+              (slug && slugifyId(uName) === slug) ||
+              uVillage.toLowerCase() === lowerId
+            );
+          })
+        : null;
+
+      if (!unit) return res.status(404).json({ error: 'Ranting/PK tidak ditemukan' });
+      if (session && !isAdminSession(session)) {
+        if (!session.scopeId || (String(unit.id) !== session.scopeId && slugifyId(unit.id) !== slugifyId(session.scopeId))) {
+          return res.status(403).json({
+            error: 'Akses ditolak (403): Operator ranting hanya dapat mengakses detail dan SP milik rantingnya sendiri.',
+          });
+        }
+      }
+
+      const offRow = await getCollectionByKey('officers');
+      const spRow = await getCollectionByKey('spDocs');
+      const actRow = await getCollectionByKey('activities');
+      const officersRaw = offRow?.dataJson ? JSON.parse(offRow.dataJson) : [];
+      const spRaw = spRow?.dataJson ? JSON.parse(spRow.dataJson) : [];
+      const actRaw = actRow?.dataJson ? JSON.parse(actRow.dataJson) : [];
+
+      const officers = Array.isArray(officersRaw) ? officersRaw.filter((o: any) => matchesUnitServer(o, unit)) : [];
+      const spDocs = Array.isArray(spRaw) ? spRaw.filter((s: any) => matchesUnitServer(s, unit)).map(normalizeSpDocServer) : [];
+      const activities = Array.isArray(actRaw)
+        ? actRaw.filter((a: any) => matchesUnitServer(a, unit) && (session ? true : !a?.publicationStatus || a.publicationStatus === 'PUBLISHED'))
+        : [];
+
+      res.json({ unit, officers, spDocs, activities });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Gagal memuat detail unit' });
+    }
+  });
+
+  app.get('/api/sp', async (req, res) => {
+    try {
+      const session = getSessionFromReq(req);
+      const requestedScope = String(
+        req.query.ranting_id || req.query.unit_id || req.query.unitId || ''
+      ).trim();
+
+      if (session && !isAdminSession(session)) {
+        if (!session.scopeId) return res.status(403).json({ error: 'Akses ditolak (403)' });
+        if (
+          requestedScope &&
+          requestedScope.toLowerCase() !== session.scopeId.toLowerCase() &&
+          slugifyId(requestedScope) !== slugifyId(session.scopeId)
+        ) {
+          return res.status(403).json({
+            error: 'Akses ditolak (403): Tidak diizinkan mengakses dokumen SP milik ranting lain.',
+          });
+        }
+      }
+
+      const spRow = await getCollectionByKey('spDocs');
+      const docsRaw = spRow?.dataJson ? JSON.parse(spRow.dataJson) : [];
+      const docs = Array.isArray(docsRaw) ? docsRaw.map(normalizeSpDocServer) : [];
+      const targetScope = session && !isAdminSession(session) ? session.scopeId : requestedScope;
+      const results = targetScope
+        ? docs.filter(
+            (d: any) =>
+              getRecordScopeId(d).toLowerCase() === targetScope.toLowerCase() ||
+              slugifyId(getRecordScopeId(d)) === slugifyId(targetScope)
+          )
+        : docs;
+      res.json({ results });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Gagal memuat dokumen SP' });
+    }
+  });
+
+  app.get('/api/activities/:id', async (req, res) => {
+    try {
+      const rawId = decodeURIComponent(req.params.id || '').trim();
+      const lowerId = rawId.toLowerCase();
+      const slug = slugifyId(rawId);
+      const session = getSessionFromReq(req);
+
+      const actRow = await getCollectionByKey('activities');
+      const acts = actRow?.dataJson ? JSON.parse(actRow.dataJson) : [];
+      const matched = Array.isArray(acts)
+        ? acts.find((a: any) => {
+            const aId = String(a?.id || '').trim();
+            const aTitle = String(a?.title || '').trim();
+            return (
+              aId.toLowerCase() === lowerId ||
+              (slug && slugifyId(aId) === slug) ||
+              aTitle.toLowerCase() === lowerId ||
+              (slug && slugifyId(aTitle) === slug)
+            );
+          })
+        : null;
+      if (!matched) return res.status(404).json({ error: 'Berita/kegiatan tidak ditemukan' });
+      if (matched.publicationStatus === 'DRAFT') {
+        const scopeId = getRecordScopeId(matched);
+        if (!session || (!isAdminSession(session) && scopeId !== session.scopeId)) {
+          return res.status(403).json({ error: 'Akses ditolak (403)' });
+        }
+      }
+      res.json({ activity: matched });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Gagal memuat detail kegiatan' });
     }
   });
 

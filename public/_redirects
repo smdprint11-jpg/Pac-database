@@ -1,6 +1,3 @@
-# Cloudflare Pages Routing:
-# Keep API requests handled by Pages Functions / Worker and serve SPA index.html for client routes.
-/api/* /api/:splat 200
-/images/* /images/:splat 200
-/assets/* /assets/:splat 200
+# Cloudflare Pages SPA fallback routing.
+# Existing static assets (/images/*, /assets/*) and Pages Functions (/api/*) are served directly.
 /* /index.html 200

@@ -3,7 +3,15 @@ import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { SpDocument, SpStatus, OrganizationType } from '../../types';
-import { getUserScopeId, isAdminRole, isBranchRole } from '../../utils/rbac';
+import {
+  getRecordUnitKey,
+  getUserScopeId,
+  isAdminRole,
+  isBranchRole,
+  isSafeFileUrl,
+  matchesUnitScope,
+  slugifyIdentifier,
+} from '../../utils/rbac';
 import {
   FileText,
   Upload,
@@ -63,9 +71,20 @@ export const SpDocumentsView: React.FC = () => {
     fileUrl: '',
   });
 
+  const scopedUnit = targetUnitId
+    ? units.find((u) => slugifyIdentifier(u.id) === slugifyIdentifier(targetUnitId))
+    : undefined;
+
+  const isDocInUserScope = (doc: SpDocument) => {
+    if (!isBranchUser) return true;
+    if (!targetUnitId) return false;
+    if (scopedUnit) return matchesUnitScope(doc, scopedUnit);
+    return slugifyIdentifier(getRecordUnitKey(doc)) === slugifyIdentifier(targetUnitId);
+  };
+
   const availableDocs = isBranchUser
     ? targetUnitId
-      ? spDocuments.filter((d) => d.unitId === targetUnitId)
+      ? spDocuments.filter(isDocInUserScope)
       : []
     : spDocuments;
 
@@ -246,8 +265,12 @@ export const SpDocumentsView: React.FC = () => {
                     <span className="text-slate-700 truncate max-w-[170px]">{doc.secretaryName || '-'}</span>
                   </div>
                   <div className="flex justify-between">
+                    <span className="text-slate-400">Tanggal Terbit:</span>
+                    <span className="font-mono text-slate-800">{doc.validFrom || doc.legalizationDate || '-'}</span>
+                  </div>
+                  <div className="flex justify-between">
                     <span className="text-slate-400">Masa Berlaku:</span>
-                    <span className="font-mono text-slate-800">{doc.validUntil}</span>
+                    <span className="font-mono text-slate-800">{doc.validUntil || '-'}</span>
                   </div>
                 </div>
 
@@ -442,7 +465,7 @@ export const SpDocumentsView: React.FC = () => {
       </Modal>
 
       {/* View Document Modal */}
-      {selectedSp && !isVerifyModalOpen && (
+      {selectedSp && !isVerifyModalOpen && isDocInUserScope(selectedSp) && (
         <Modal
           isOpen={!!selectedSp}
           onClose={() => setSelectedSp(null)}
@@ -459,7 +482,7 @@ export const SpDocumentsView: React.FC = () => {
               <div className="flex justify-between">
                 <span className="text-slate-500">Masa Berlaku:</span>
                 <span className="font-mono text-slate-900">
-                  {selectedSp.validFrom} s/d {selectedSp.validUntil}
+                  {selectedSp.validFrom || selectedSp.legalizationDate || '-'} s/d {selectedSp.validUntil || '-'}
                 </span>
               </div>
               <div className="flex justify-between">
@@ -479,18 +502,24 @@ export const SpDocumentsView: React.FC = () => {
             <div className="p-6 bg-slate-100 rounded-2xl border border-slate-200 text-center space-y-3">
               <FileText className="w-12 h-12 text-emerald-600 mx-auto" />
               <div>
-                <strong className="block text-sm text-slate-900">{selectedSp.fileName}</strong>
-                <span className="text-xs text-slate-500">{selectedSp.fileSize || '1.4 MB'} • Dokumen Terenkripsi</span>
+                <strong className="block text-sm text-slate-900">{selectedSp.fileName || 'Berkas Dokumen SP'}</strong>
+                <span className="text-xs text-slate-500">{selectedSp.fileSize || '-'} • Dokumen Terarsip</span>
               </div>
-              <a
-                href={selectedSp.fileUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold"
-              >
-                <Download className="w-4 h-4" />
-                <span>Unduh / Pratinjau PDF</span>
-              </a>
+              {isSafeFileUrl(selectedSp.fileUrl) ? (
+                <a
+                  href={selectedSp.fileUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Unduh / Pratinjau PDF</span>
+                </a>
+              ) : (
+                <div className="inline-block px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium">
+                  Berkas lampiran belum diunggah
+                </div>
+              )}
             </div>
 
             <button

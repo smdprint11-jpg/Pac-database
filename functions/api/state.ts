@@ -1,4 +1,5 @@
-import { ADMIN_ONLY_KEYS, BRANCH_SCOPED_KEYS, PagesContext, STATE_KEYS } from './types.ts';
+import { ADMIN_ONLY_KEYS, BRANCH_SCOPED_KEYS, STATE_KEYS } from './_types';
+import type { PagesContext } from './_types';
 import {
   buildCorsHeaders,
   ensureD1Tables,
@@ -12,7 +13,7 @@ import {
   mergeBranchScopedCollection,
   readCollection,
   writeCollection,
-} from './_auth.ts';
+} from './_auth';
 
 async function syncOfficersToD1(env: PagesContext['env'], officersData: unknown) {
   const d1 = getD1(env);

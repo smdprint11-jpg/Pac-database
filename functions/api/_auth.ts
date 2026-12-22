@@ -1,4 +1,5 @@
-import { CloudflareD1Database, CloudflareKVNamespace, Env, SESSION_TTL_SECONDS } from './types.ts';
+import { SESSION_TTL_SECONDS } from './_types';
+import type { CloudflareD1Database, CloudflareKVNamespace, Env } from './_types';
 
 export type CanonicalRole = 'super_admin' | 'admin_pac' | 'operator_ranting';
 
@@ -18,11 +19,19 @@ export interface ServerSession {
 }
 
 export function getKv(env: Env): CloudflareKVNamespace | undefined {
-  return env.PAC_KV || env.SETTINGS_KV;
+  return env?.SETTINGS_KV || env?.PAC_KV;
 }
 
 export function getD1(env: Env): CloudflareD1Database | undefined {
-  return env.PAC_D1 || env.DB;
+  return env?.DB || env?.PAC_D1;
+}
+
+export function safeDecodeParam(raw: unknown): string {
+  try {
+    return decodeURIComponent(String(raw ?? '')).trim();
+  } catch {
+    return String(raw ?? '').trim();
+  }
 }
 
 export function buildCorsHeaders(request: Request, env?: Env): Record<string, string> {
@@ -377,9 +386,69 @@ export async function destroySession(token: string | null, env: Env): Promise<vo
   }
 }
 
+export function slugifyId(value?: string | null): string {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
 export function getRecordScopeId(record: any): string {
   if (!record || typeof record !== 'object') return '';
-  return String(record.unitId || record.ranting_id || record.targetUnitId || '').trim();
+  return String(
+    record.unitId || record.ranting_id || record.unit_id || record.targetUnitId || ''
+  ).trim();
+}
+
+export function normalizeSpDoc(doc: any): any {
+  if (!doc || typeof doc !== 'object') return doc;
+  const uid = getRecordScopeId(doc);
+  return {
+    ...doc,
+    unitId: uid,
+    ranting_id: uid,
+    unit_id: uid,
+    unitName: doc.unitName || doc.unit_name || '',
+    spNumber: doc.spNumber || doc.nomor_sp || '',
+    validFrom: doc.validFrom || doc.issueDate || doc.tanggal_terbit || doc.legalizationDate || '',
+    validUntil: doc.validUntil || doc.expiryDate || doc.berlaku_hingga || '',
+    legalizationDate: doc.legalizationDate || doc.issueDate || doc.tanggal_terbit || '',
+    fileUrl: doc.fileUrl || doc.file_url || '',
+    fileName: doc.fileName || doc.file_name || '',
+    verificationNotes: doc.verificationNotes || doc.verification_notes || '',
+  };
+}
+
+export function mapD1OfficerRow(row: any): any {
+  if (!row || typeof row !== 'object') return row;
+  const uid = String(row.unitId || row.unit_id || row.ranting_id || '').trim();
+  const photo = row.photoUrl || row.photo_url || row.avatar || '';
+  const bio = row.bio || row.description || '';
+  const order = row.orderIndex ?? row.order_index ?? row.displayOrder ?? 1;
+  return {
+    ...row,
+    id: String(row.id || ''),
+    fullName: row.fullName || row.full_name || '',
+    nia: row.nia || '',
+    position: row.position || 'Pengurus',
+    department: row.department || 'Pengurus Harian',
+    organization: row.organization || 'IPNU',
+    phone: row.phone || '',
+    email: row.email || '',
+    photoUrl: photo,
+    avatar: photo,
+    period: row.period || '',
+    status: row.status || 'Aktif',
+    unitId: uid || undefined,
+    unitName: row.unitName || row.unit_name || undefined,
+    orderIndex: Number(order) || 1,
+    displayOrder: Number(order) || 1,
+    bio,
+    description: bio,
+  };
 }
 
 export function filterCollectionBySession(

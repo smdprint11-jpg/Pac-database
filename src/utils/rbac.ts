@@ -90,18 +90,70 @@ export function normalizeNiaKey(nia?: string | null): string {
     .replace(/[^a-z0-9]/g, '');
 }
 
+export function slugifyIdentifier(value?: string | null): string {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export function getRecordUnitKey(record: any): string {
+  if (!record || typeof record !== 'object') return '';
+  return String(
+    record.unitId || record.ranting_id || record.unit_id || record.targetUnitId || ''
+  ).trim();
+}
+
+export function matchesUnitScope(
+  record: any,
+  unit: { id?: string; name?: string; villageOrSchool?: string } | null | undefined
+): boolean {
+  if (!record || !unit) return false;
+  const recordUnitId = getRecordUnitKey(record);
+  const unitId = String(unit.id || '').trim();
+  const recordSlug = slugifyIdentifier(recordUnitId);
+  const unitSlug = slugifyIdentifier(unitId);
+
+  if (recordUnitId && unitId) {
+    if (recordUnitId.toLowerCase() === unitId.toLowerCase()) return true;
+    if (recordSlug && unitSlug && recordSlug === unitSlug) return true;
+  }
+
+  const recordUnitName = String(record.unitName || record.unit_name || record.organizer || '')
+    .trim()
+    .toLowerCase();
+  const unitName = String(unit.name || '').trim().toLowerCase();
+  const unitVillage = String(unit.villageOrSchool || '').trim().toLowerCase();
+
+  if (recordUnitName && unitName && recordUnitName === unitName) return true;
+  if (recordUnitName && unitName && slugifyIdentifier(recordUnitName) === slugifyIdentifier(unitName)) {
+    return true;
+  }
+  if (!recordUnitId && recordUnitName && unitVillage && recordUnitName.includes(unitVillage)) {
+    return true;
+  }
+  return false;
+}
+
 export function findOfficerByIdentifier(
   officers: Officer[],
   identifier?: string | null
 ): Officer | undefined {
-  const raw = String(identifier || '').trim();
+  const raw = decodeURIComponent(String(identifier || '')).trim();
   if (!raw) return undefined;
   const lower = raw.toLowerCase();
   const normalizedNia = normalizeNiaKey(raw);
+  const slug = slugifyIdentifier(raw);
   return officers.find((o) => {
-    if (o.id === raw || o.id.toLowerCase() === lower) return true;
+    const oId = String(o.id || '').trim();
+    if (oId === raw || oId.toLowerCase() === lower) return true;
+    if (slug && slugifyIdentifier(oId) === slug) return true;
     if (normalizedNia && normalizeNiaKey(o.nia) === normalizedNia) return true;
     if (o.fullName && o.fullName.trim().toLowerCase() === lower) return true;
+    if (slug && o.fullName && slugifyIdentifier(o.fullName) === slug) return true;
     return false;
   });
 }
@@ -110,16 +162,46 @@ export function findUnitByIdentifier(
   units: UnitOrganization[],
   identifier?: string | null
 ): UnitOrganization | undefined {
-  const raw = String(identifier || '').trim();
+  const raw = decodeURIComponent(String(identifier || '')).trim();
   if (!raw) return undefined;
   const lower = raw.toLowerCase();
-  return units.find(
-    (u) =>
-      u.id === raw ||
-      u.id.toLowerCase() === lower ||
-      u.name.trim().toLowerCase() === lower ||
-      u.villageOrSchool.trim().toLowerCase() === lower
-  );
+  const slug = slugifyIdentifier(raw);
+  return units.find((u) => {
+    const uId = String(u.id || '').trim();
+    if (uId === raw || uId.toLowerCase() === lower) return true;
+    if (slug && slugifyIdentifier(uId) === slug) return true;
+    if (u.name.trim().toLowerCase() === lower) return true;
+    if (slug && slugifyIdentifier(u.name) === slug) return true;
+    if (u.villageOrSchool.trim().toLowerCase() === lower) return true;
+    if (slug && slugifyIdentifier(u.villageOrSchool) === slug) return true;
+    return false;
+  });
+}
+
+export function findActivityByIdentifier<T extends { id?: string; title?: string }>(
+  activities: T[],
+  identifier?: string | null
+): T | undefined {
+  const raw = decodeURIComponent(String(identifier || '')).trim();
+  if (!raw) return undefined;
+  const lower = raw.toLowerCase();
+  const slug = slugifyIdentifier(raw);
+  return activities.find((a) => {
+    const aId = String(a.id || '').trim();
+    if (aId === raw || aId.toLowerCase() === lower) return true;
+    if (slug && slugifyIdentifier(aId) === slug) return true;
+    if (a.title && a.title.trim().toLowerCase() === lower) return true;
+    if (slug && a.title && slugifyIdentifier(a.title) === slug) return true;
+    return false;
+  });
+}
+
+export function isSafeFileUrl(url?: string | null): boolean {
+  const trimmed = String(url || '').trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('data:application/pdf') || trimmed.startsWith('data:image/')) return true;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
+  return /^https?:\/\//i.test(trimmed);
 }
 
 export function getOfficerFallbackAvatar(organization?: string | null): string {
@@ -135,7 +217,9 @@ export function resolveImageUrl(
   const trimmed = String(url || '').trim();
   if (!trimmed) return fallback;
   if (trimmed.includes('images.unsplash.com')) return fallback;
-  if (trimmed.startsWith('data:image/') || trimmed.startsWith('/')) return trimmed;
+  if (trimmed.startsWith('data:image/') || (trimmed.startsWith('/') && !trimmed.startsWith('//'))) {
+    return trimmed;
+  }
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
   return fallback;
 }
@@ -149,3 +233,4 @@ export function handleImageError(
   img.dataset.fallbackApplied = '1';
   img.src = fallback;
 }
+

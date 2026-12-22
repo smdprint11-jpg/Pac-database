@@ -18,7 +18,7 @@ import {
   MessageCircle,
 } from 'lucide-react';
 
-import { getUserScopeId } from '../../utils/rbac';
+import { getUserScopeId, matchesUnitScope } from '../../utils/rbac';
 
 interface BranchOverviewProps {
   onNavigateTab: (tab: string) => void;
@@ -45,10 +45,10 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
     );
   }
 
-  const unitMembers = members.filter((m) => m.unitId === unit.id);
-  const unitOfficers = officers.filter((o) => o.unitId === unit.id);
-  const unitSps = spDocuments.filter((s) => s.unitId === unit.id);
-  const unitActs = activities.filter((a) => a.unitId === unit.id);
+  const unitMembers = members.filter((m) => matchesUnitScope(m, unit));
+  const unitOfficers = officers.filter((o) => matchesUnitScope(o, unit));
+  const unitSps = spDocuments.filter((s) => matchesUnitScope(s, unit));
+  const unitActs = activities.filter((a) => matchesUnitScope(a, unit));
 
   const indicators = evaluateUnitIndicators({
     leaderIpnu: unit.leaderIpnu,

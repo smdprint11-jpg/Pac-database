@@ -1,4 +1,5 @@
-import { ADMIN_ONLY_KEYS, BRANCH_SCOPED_KEYS, PagesContext } from '../types.ts';
+import { ADMIN_ONLY_KEYS, BRANCH_SCOPED_KEYS } from '../_types';
+import type { PagesContext } from '../_types';
 import {
   buildCorsHeaders,
   filterCollectionBySession,
@@ -10,7 +11,7 @@ import {
   mergeBranchScopedCollection,
   readCollection,
   writeCollection,
-} from '../_auth.ts';
+} from '../_auth';
 
 export async function onRequestOptions(context: PagesContext<'key'>) {
   return new Response(null, { status: 204, headers: buildCorsHeaders(context.request, context.env) });

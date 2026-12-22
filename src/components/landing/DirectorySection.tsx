@@ -2,8 +2,18 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { getGradeBadgeColor, getActiveStatusBadge } from '../../utils/scoring';
-import { findUnitByIdentifier } from '../../utils/rbac';
-import { UnitOrganization } from '../../types';
+import {
+  findUnitByIdentifier,
+  getOfficerFallbackAvatar,
+  getUserScopeId,
+  handleImageError,
+  isBranchRole,
+  isSafeFileUrl,
+  matchesUnitScope,
+  resolveImageUrl,
+  slugifyIdentifier,
+} from '../../utils/rbac';
+import { Officer, SpDocument, UnitOrganization } from '../../types';
 import {
   Search,
   Building2,
@@ -21,19 +31,129 @@ import {
   ChevronLeft,
   Play,
   Pause,
+  Loader2,
+  ShieldAlert,
 } from 'lucide-react';
 
-export const DirectorySection: React.FC = () => {
-  const { units, settings } = useApp();
+interface DirectorySectionProps {
+  initialDetailId?: string | null;
+  onClearDetailId?: () => void;
+}
+
+export const DirectorySection: React.FC<DirectorySectionProps> = ({
+  initialDetailId,
+  onClearDetailId,
+}) => {
+  const { units, officers, spDocuments, settings, currentUser, fetchWithAuth } = useApp();
+  const isBranchUser = isBranchRole(currentUser);
+  const operatorScopeId = getUserScopeId(currentUser);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState<'ALL' | 'RANTING' | 'KOMISARIAT'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'AKTIF' | 'PERLU_PERHATIAN'>('ALL');
   const [selectedUnit, setSelectedUnit] = useState<UnitOrganization | null>(null);
-  const liveSelectedUnit = selectedUnit
+  const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
+  const [isDetailLoading, setIsDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [remoteDetail, setRemoteDetail] = useState<{
+    unit?: UnitOrganization;
+    officers?: Officer[];
+    spDocs?: SpDocument[];
+  } | null>(null);
+
+  const openUnitDetail = async (unitOrIdentifier: UnitOrganization | string) => {
+    const key =
+      typeof unitOrIdentifier === 'string'
+        ? unitOrIdentifier
+        : unitOrIdentifier.id || unitOrIdentifier.name;
+    const localMatch =
+      typeof unitOrIdentifier === 'string'
+        ? findUnitByIdentifier(units, key)
+        : findUnitByIdentifier(units, unitOrIdentifier.id) ||
+          findUnitByIdentifier(units, unitOrIdentifier.name) ||
+          unitOrIdentifier;
+
+    setSelectedUnit(localMatch || null);
+    setRemoteDetail(null);
+    setDetailError(null);
+    setIsDetailModalOpen(true);
+
+    if (isBranchUser && localMatch && operatorScopeId && localMatch.id !== operatorScopeId) {
+      setSelectedUnit(null);
+      setIsDetailLoading(false);
+      setDetailError('Akses ditolak (403): Akun operator ranting hanya dapat membuka detail dan dokumen SP milik rantingnya sendiri.');
+      return;
+    }
+
+    setIsDetailLoading(true);
+    if (typeof window !== 'undefined' && key) {
+      const slugKey = slugifyIdentifier(key) || encodeURIComponent(key);
+      if (window.location.hash !== `#ranting/${slugKey}`) {
+        window.history.replaceState(null, '', `#ranting/${slugKey}`);
+      }
+    }
+
+    try {
+      const res = await fetchWithAuth(`/api/units/${encodeURIComponent(key)}`);
+      if (res.status === 403) {
+        setSelectedUnit(null);
+        setRemoteDetail(null);
+        setDetailError('Akses ditolak (403): Anda tidak memiliki izin melihat detail & SP milik ranting ini.');
+      } else if (res.ok) {
+        const data = await res.json();
+        setRemoteDetail({
+          unit: data?.unit,
+          officers: Array.isArray(data?.officers) ? data.officers : undefined,
+          spDocs: Array.isArray(data?.spDocs) ? data.spDocs : undefined,
+        });
+      } else if (!localMatch) {
+        setDetailError('Data ranting/komisariat tidak ditemukan.');
+      }
+    } catch {
+      if (!localMatch) {
+        setDetailError('Gagal memuat detail pangkalan dari server.');
+      }
+    } finally {
+      setIsDetailLoading(false);
+    }
+  };
+
+  const closeUnitDetail = () => {
+    setIsDetailModalOpen(false);
+    setSelectedUnit(null);
+    setRemoteDetail(null);
+    setDetailError(null);
+    if (onClearDetailId) onClearDetailId();
+    if (typeof window !== 'undefined' && window.location.hash.startsWith('#ranting/')) {
+      window.history.replaceState(null, '', '#ranting-pk');
+    }
+  };
+
+  useEffect(() => {
+    if (initialDetailId) {
+      openUnitDetail(initialDetailId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialDetailId]);
+
+  const liveSelectedUnit = remoteDetail?.unit
+    ? remoteDetail.unit
+    : selectedUnit
     ? findUnitByIdentifier(units, selectedUnit.id) ||
       findUnitByIdentifier(units, selectedUnit.name) ||
       selectedUnit
     : null;
+
+  const liveUnitOfficers = liveSelectedUnit
+    ? remoteDetail?.officers && remoteDetail.officers.length > 0
+      ? remoteDetail.officers
+      : officers.filter((o) => matchesUnitScope(o, liveSelectedUnit))
+    : [];
+
+  const liveUnitSps = liveSelectedUnit
+    ? remoteDetail?.spDocs && remoteDetail.spDocs.length > 0
+      ? remoteDetail.spDocs
+      : spDocuments.filter((s) => matchesUnitScope(s, liveSelectedUnit))
+    : [];
 
   const filteredUnits = units.filter((u) => {
     const matchesSearch =
@@ -208,7 +328,7 @@ export const DirectorySection: React.FC = () => {
             return (
               <div
                 key={unit.id}
-                onClick={() => setSelectedUnit(unit)}
+                onClick={() => openUnitDetail(unit)}
                 className="bg-white rounded-xl sm:rounded-2xl border border-slate-200/80 hover:border-emerald-300 p-2.5 sm:p-5 shadow-xs hover:shadow-xl transition-all duration-300 flex flex-col justify-between group cursor-pointer"
               >
                 <div>
@@ -339,92 +459,256 @@ export const DirectorySection: React.FC = () => {
         )}
       </div>
 
-      {/* Unit Detail Modal */}
-      {liveSelectedUnit && (
+      {/* Unit Detail Modal (Profil, Pengurus & Riwayat Dokumen SP) */}
+      {isDetailModalOpen && (
         <Modal
-          isOpen={!!liveSelectedUnit}
-          onClose={() => setSelectedUnit(null)}
-          title={liveSelectedUnit.name}
-          subtitle={`Detail Informasi ${liveSelectedUnit.type} • Wilayah ${liveSelectedUnit.villageOrSchool}`}
-          maxWidth="2xl"
+          isOpen={isDetailModalOpen}
+          onClose={closeUnitDetail}
+          title={liveSelectedUnit?.name || 'Detail Ranting & Komisariat'}
+          subtitle={
+            liveSelectedUnit
+              ? `Detail Informasi ${liveSelectedUnit.type} • Wilayah ${liveSelectedUnit.villageOrSchool}`
+              : 'Memeriksa akses & sinkronisasi data'
+          }
+          maxWidth="4xl"
         >
-          <div className="space-y-6">
-            {/* Top Stat Ribbon */}
-            <div className="p-4 bg-emerald-50 rounded-2xl border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <span className="text-xs font-semibold text-emerald-800 uppercase tracking-wider block">
-                  Indeks Kelengkapan Administrasi
-                </span>
-                <div className="flex items-baseline gap-2 mt-0.5">
-                  <span className="text-2xl font-extrabold text-emerald-950">
-                    {liveSelectedUnit.completenessScore}%
-                  </span>
-                  <span className="text-xs font-bold text-emerald-700">
-                    ({liveSelectedUnit.completenessGrade})
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <span className={`px-3 py-1 rounded-full text-xs font-bold ${getActiveStatusBadge(liveSelectedUnit.activeStatus).bg} ${getActiveStatusBadge(liveSelectedUnit.activeStatus).text}`}>
-                  {getActiveStatusBadge(liveSelectedUnit.activeStatus).label}
-                </span>
-              </div>
+          {isDetailLoading && !liveSelectedUnit ? (
+            <div className="py-10 text-center space-y-2 text-slate-500">
+              <Loader2 className="w-7 h-7 animate-spin text-emerald-600 mx-auto" />
+              <p className="text-xs font-semibold">Memuat detail unit dan dokumen SP...</p>
             </div>
-
-            {/* Info details */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-              <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
-                <span className="text-slate-500 font-medium block">Pimpinan IPNU</span>
-                <span className="font-bold text-slate-900 text-sm block mt-0.5">
-                  {liveSelectedUnit.leaderIpnu || '-'}
-                </span>
-                <span className="text-[11px] text-slate-500 mt-1 block">
-                  SP IPNU: {liveSelectedUnit.spIpnuStatus} ({liveSelectedUnit.spIpnuNumber || 'Belum ada'})
-                </span>
+          ) : detailError && !liveSelectedUnit ? (
+            <div className="py-8 text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-red-100 text-red-700 flex items-center justify-center mx-auto">
+                <ShieldAlert className="w-6 h-6" />
               </div>
-
-              <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
-                <span className="text-slate-500 font-medium block">Pimpinan IPPNU</span>
-                <span className="font-bold text-slate-900 text-sm block mt-0.5">
-                  {liveSelectedUnit.leaderIppnu || '-'}
-                </span>
-                <span className="text-[11px] text-slate-500 mt-1 block">
-                  SP IPPNU: {liveSelectedUnit.spIppnuStatus} ({liveSelectedUnit.spIppnuNumber || 'Belum ada'})
-                </span>
-              </div>
-
-              <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
-                <span className="text-slate-500 font-medium block">Alamat Sekretariat</span>
-                <span className="font-medium text-slate-800 block mt-0.5">
-                  {liveSelectedUnit.address || 'Belum diisi'}
-                </span>
-              </div>
-
-              <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
-                <span className="text-slate-500 font-medium block">Statistik Anggota & Agenda</span>
-                <span className="font-medium text-slate-800 block mt-0.5">
-                  {liveSelectedUnit.membersCount} Anggota Terdata • {liveSelectedUnit.activitiesCount} Kegiatan
-                </span>
-              </div>
-            </div>
-
-            {liveSelectedUnit.statusNotes && (
-              <div className="p-3.5 bg-amber-50 rounded-xl border border-amber-200 text-amber-900 text-xs">
-                <span className="font-bold block mb-0.5">Catatan Evaluasi / Pendampingan PAC:</span>
-                <p>{liveSelectedUnit.statusNotes}</p>
-              </div>
-            )}
-
-            <div className="flex gap-3">
+              <p className="text-xs font-semibold text-slate-800 max-w-md mx-auto">{detailError}</p>
               <button
-                onClick={() => setSelectedUnit(null)}
-                className="flex-1 py-2.5 rounded-xl border border-slate-300 font-semibold text-xs text-slate-700 hover:bg-slate-100 transition"
+                type="button"
+                onClick={closeUnitDetail}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
               >
                 Tutup
               </button>
             </div>
-          </div>
+          ) : liveSelectedUnit ? (
+            <div className="space-y-5">
+              {isDetailLoading && (
+                <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-lg border border-emerald-100">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Menyinkronkan data pengurus & dokumen SP...</span>
+                </div>
+              )}
+
+              {/* Top Stat Ribbon */}
+              <div className="p-4 bg-emerald-50 rounded-2xl border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span className="text-xs font-semibold text-emerald-800 uppercase tracking-wider block">
+                    Indeks Kelengkapan Administrasi
+                  </span>
+                  <div className="flex items-baseline gap-2 mt-0.5">
+                    <span className="text-2xl font-extrabold text-emerald-950">
+                      {liveSelectedUnit.completenessScore}%
+                    </span>
+                    <span className="text-xs font-bold text-emerald-700">
+                      ({liveSelectedUnit.completenessGrade})
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`px-3 py-1 rounded-full text-xs font-bold ${getActiveStatusBadge(liveSelectedUnit.activeStatus).bg} ${getActiveStatusBadge(liveSelectedUnit.activeStatus).text}`}
+                  >
+                    {getActiveStatusBadge(liveSelectedUnit.activeStatus).label}
+                  </span>
+                </div>
+              </div>
+
+              {/* Profil & Statistik */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
+                  <span className="text-slate-500 font-medium block">Pimpinan IPNU</span>
+                  <span className="font-bold text-slate-900 text-sm block mt-0.5">
+                    {liveSelectedUnit.leaderIpnu || '-'}
+                  </span>
+                  <span className="text-[11px] text-slate-500 mt-1 block">
+                    SP IPNU: {liveSelectedUnit.spIpnuStatus} ({liveSelectedUnit.spIpnuNumber || 'Belum ada'})
+                  </span>
+                </div>
+
+                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
+                  <span className="text-slate-500 font-medium block">Pimpinan IPPNU</span>
+                  <span className="font-bold text-slate-900 text-sm block mt-0.5">
+                    {liveSelectedUnit.leaderIppnu || '-'}
+                  </span>
+                  <span className="text-[11px] text-slate-500 mt-1 block">
+                    SP IPPNU: {liveSelectedUnit.spIppnuStatus} ({liveSelectedUnit.spIppnuNumber || 'Belum ada'})
+                  </span>
+                </div>
+
+                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
+                  <span className="text-slate-500 font-medium block">Alamat Sekretariat</span>
+                  <span className="font-medium text-slate-800 block mt-0.5">
+                    {liveSelectedUnit.address || 'Belum diisi'}
+                  </span>
+                  {(liveSelectedUnit.phoneLeader || liveSelectedUnit.email) && (
+                    <div className="mt-1.5 flex flex-wrap gap-3 text-[11px] text-emerald-700">
+                      {liveSelectedUnit.phoneLeader && (
+                        <span className="inline-flex items-center gap-1 font-mono">
+                          <Phone className="w-3 h-3" /> {liveSelectedUnit.phoneLeader}
+                        </span>
+                      )}
+                      {liveSelectedUnit.email && (
+                        <span className="inline-flex items-center gap-1 font-mono">
+                          <Mail className="w-3 h-3" /> {liveSelectedUnit.email}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
+                  <span className="text-slate-500 font-medium block">Statistik Anggota & Agenda</span>
+                  <span className="font-bold text-slate-900 block mt-0.5">
+                    {liveSelectedUnit.membersCount} Anggota Terdata • {liveSelectedUnit.activitiesCount} Kegiatan
+                  </span>
+                  <span className="text-[11px] text-slate-500 block mt-1">
+                    Terakhir diperbarui: {liveSelectedUnit.lastUpdated}
+                  </span>
+                </div>
+              </div>
+
+              {/* Kepengurusan Unit */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <h4 className="font-bold text-slate-900 flex items-center gap-1.5">
+                    <Users className="w-4 h-4 text-emerald-600" />
+                    <span>Susunan Pengurus Unit ({liveUnitOfficers.length})</span>
+                  </h4>
+                </div>
+                {liveUnitOfficers.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {liveUnitOfficers.map((off) => (
+                      <div
+                        key={off.id}
+                        className="p-2.5 rounded-xl bg-white border border-slate-200 flex items-center gap-2.5 text-xs"
+                      >
+                        <img
+                          src={resolveImageUrl(off.photoUrl || off.avatar, getOfficerFallbackAvatar(off.organization))}
+                          alt={off.fullName}
+                          onError={(e) => handleImageError(e, getOfficerFallbackAvatar(off.organization))}
+                          className="w-9 h-9 rounded-lg object-cover border border-emerald-200 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 truncate">{off.fullName}</div>
+                          <div className="text-[11px] text-emerald-700 truncate">
+                            {off.position} • {off.organization}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500">
+                    Data detail pengurus belum diinput oleh pangkalan ini (Ketua tercatat di profil di atas).
+                  </div>
+                )}
+              </div>
+
+              {/* Daftar & Riwayat Dokumen SP */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <h4 className="font-bold text-slate-900 flex items-center gap-1.5">
+                    <FileText className="w-4 h-4 text-emerald-600" />
+                    <span>Riwayat Dokumen SP ({liveUnitSps.length} Dokumen)</span>
+                  </h4>
+                </div>
+                {liveUnitSps.length > 0 ? (
+                  <div className="space-y-2">
+                    {liveUnitSps.map((doc) => {
+                      const canPreview = isSafeFileUrl(doc.fileUrl);
+                      const statusClass =
+                        doc.status === 'AKTIF'
+                          ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                          : doc.status === 'MENUNGGU_VERIFIKASI'
+                          ? 'bg-amber-100 text-amber-800 border-amber-200'
+                          : 'bg-red-100 text-red-800 border-red-200';
+                      return (
+                        <div
+                          key={doc.id}
+                          className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                        >
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono font-bold text-slate-900 break-all">
+                                {doc.spNumber}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-bold text-slate-700">
+                                {doc.organization}
+                              </span>
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusClass}`}>
+                                {doc.status}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 flex items-center gap-2 flex-wrap">
+                              <span className="inline-flex items-center gap-1">
+                                <Calendar className="w-3 h-3" />
+                                Terbit: {doc.validFrom || doc.legalizationDate || '-'} • Berlaku s/d: {doc.validUntil || '-'}
+                              </span>
+                            </div>
+                            {doc.verificationNotes && (
+                              <p className="text-[11px] text-slate-600 italic">{doc.verificationNotes}</p>
+                            )}
+                          </div>
+                          {canPreview ? (
+                            <a
+                              href={doc.fileUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shrink-0 self-start sm:self-center"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              <span>Pratinjau SP</span>
+                            </a>
+                          ) : (
+                            <span className="text-[10px] text-slate-400 italic shrink-0">
+                              Berkas belum dilampirkan
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500">
+                    Belum ada arsip dokumen SP yang terhubung ke unit ini.
+                  </div>
+                )}
+              </div>
+
+              {liveSelectedUnit.statusNotes && (
+                <div className="p-3.5 bg-amber-50 rounded-xl border border-amber-200 text-amber-900 text-xs">
+                  <span className="font-bold block mb-0.5">Catatan Evaluasi / Pendampingan PAC:</span>
+                  <p>{liveSelectedUnit.statusNotes}</p>
+                </div>
+              )}
+
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={closeUnitDetail}
+                  className="flex-1 py-2.5 rounded-xl border border-slate-300 font-semibold text-xs text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="py-8 text-center text-xs text-slate-500">
+              Data ranting/komisariat tidak tersedia.
+            </div>
+          )}
         </Modal>
       )}
     </section>

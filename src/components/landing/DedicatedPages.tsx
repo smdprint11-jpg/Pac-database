@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { LeadershipSection } from './LeadershipSection';
+import { Modal } from '../common/Modal';
 import {
   getOfficerFallbackAvatar,
   handleImageError,
@@ -87,6 +88,20 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
   onSwitchPage,
 }) => {
   const { settings, officers } = useApp();
+  const [selectedLeader, setSelectedLeader] = useState<{
+    fullName: string;
+    organization: 'IPNU' | 'IPPNU';
+    roleTitle: string;
+    status: string;
+    nia?: string;
+    period: string;
+    originUnit?: string;
+    phone?: string;
+    email?: string;
+    photo: string;
+    quote?: string;
+    achievements?: string[];
+  } | null>(null);
   const historicalLeaders = settings.historicalLeaders || [];
   const titles = settings.sectionTitles || {};
   const cleanPeriod = settings.period
@@ -307,7 +322,44 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
               return (
                 <div
                   key={chair.id}
-                  className={`rounded-2xl p-3 sm:p-5 border transition-all duration-300 flex flex-row gap-3 sm:gap-5 ${
+                  role="button"
+                  tabIndex={0}
+                  onClick={() =>
+                    setSelectedLeader({
+                      fullName: chair.fullName,
+                      organization: chair.organization,
+                      roleTitle: chair.roleTitle,
+                      status: 'Aktif',
+                      nia: chair.nia,
+                      period: chair.period,
+                      originUnit: chair.originUnit,
+                      phone: chair.phone,
+                      email: chair.email,
+                      photo: chair.photo,
+                      quote: chair.quote,
+                      achievements: chair.achievements,
+                    })
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedLeader({
+                        fullName: chair.fullName,
+                        organization: chair.organization,
+                        roleTitle: chair.roleTitle,
+                        status: 'Aktif',
+                        nia: chair.nia,
+                        period: chair.period,
+                        originUnit: chair.originUnit,
+                        phone: chair.phone,
+                        email: chair.email,
+                        photo: chair.photo,
+                        quote: chair.quote,
+                        achievements: chair.achievements,
+                      });
+                    }
+                  }}
+                  className={`rounded-2xl p-3 sm:p-5 border transition-all duration-300 flex flex-row gap-3 sm:gap-5 cursor-pointer hover:shadow-md hover:ring-2 hover:ring-emerald-400/50 ${
                     isIpnu
                       ? 'bg-gradient-to-br from-emerald-50/80 via-white to-slate-50 border-emerald-300 shadow-xs'
                       : 'bg-gradient-to-br from-amber-50/70 via-white to-emerald-50/40 border-amber-300 shadow-xs'
@@ -389,11 +441,13 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
                     </div>
 
                     {waUrl && (
-                      <div className="pt-1 flex justify-end">
+                      <div className="pt-1 flex items-center justify-between gap-2">
+                        <span className="text-[10px] sm:text-xs font-bold text-emerald-700">Detail ›</span>
                         <a
                           href={waUrl}
                           target="_blank"
                           rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
                           className="inline-flex items-center gap-1 px-2.5 py-1 sm:px-3.5 sm:py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] sm:text-xs font-bold shadow-xs transition"
                         >
                           <MessageCircle className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
@@ -424,7 +478,44 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
                 {historicalLeaders.map((leader) => (
                   <div
                     key={leader.id}
-                    className={`rounded-xl sm:rounded-2xl p-2.5 sm:p-3.5 border transition-all ${
+                    role="button"
+                    tabIndex={0}
+                    onClick={() =>
+                      setSelectedLeader({
+                        fullName: leader.name,
+                        organization: leader.organization,
+                        roleTitle: `Ketua PAC ${leader.organization} Dukun`,
+                        status: leader.status,
+                        period: leader.period,
+                        originUnit: leader.originUnit,
+                        photo: resolveImageUrl(
+                          leader.photo,
+                          getOfficerFallbackAvatar(leader.organization)
+                        ),
+                        quote: leader.visionOrQuote,
+                        achievements: leader.achievements,
+                      })
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedLeader({
+                          fullName: leader.name,
+                          organization: leader.organization,
+                          roleTitle: `Ketua PAC ${leader.organization} Dukun`,
+                          status: leader.status,
+                          period: leader.period,
+                          originUnit: leader.originUnit,
+                          photo: resolveImageUrl(
+                            leader.photo,
+                            getOfficerFallbackAvatar(leader.organization)
+                          ),
+                          quote: leader.visionOrQuote,
+                          achievements: leader.achievements,
+                        });
+                      }
+                    }}
+                    className={`rounded-xl sm:rounded-2xl p-2.5 sm:p-3.5 border transition-all cursor-pointer hover:shadow-md hover:border-emerald-400 ${
                       leader.status === 'Aktif'
                         ? 'bg-emerald-50/60 border-emerald-300 shadow-2xs'
                         : 'bg-slate-50/70 border-slate-200/80 hover:bg-white'
@@ -492,6 +583,117 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
 
       {/* Section 3: Data Pengurus Harian PAC (Reuses LeadershipSection with 4-photo smooth slider) */}
       <LeadershipSection />
+
+      {/* Leader Detail Modal */}
+      {selectedLeader && (
+        <Modal
+          isOpen={!!selectedLeader}
+          onClose={() => setSelectedLeader(null)}
+          title={selectedLeader.fullName}
+          subtitle={`${selectedLeader.roleTitle} • ${selectedLeader.organization}`}
+          maxWidth="lg"
+        >
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row gap-4 items-center sm:items-start">
+              <img
+                src={selectedLeader.photo}
+                alt={selectedLeader.fullName}
+                onError={(e) =>
+                  handleImageError(e, getOfficerFallbackAvatar(selectedLeader.organization))
+                }
+                className="w-28 h-36 rounded-2xl object-cover border-2 border-emerald-200 shadow-sm shrink-0"
+              />
+              <div className="space-y-2 text-xs flex-1 w-full">
+                <div className="flex flex-wrap gap-1.5">
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      selectedLeader.organization === 'IPNU'
+                        ? 'bg-emerald-700 text-white'
+                        : 'bg-amber-500 text-slate-950'
+                    }`}
+                  >
+                    {selectedLeader.organization}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                    {selectedLeader.status}
+                  </span>
+                </div>
+                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Periode:</span>
+                    <strong className="text-slate-900 text-right">{selectedLeader.period}</strong>
+                  </div>
+                  {selectedLeader.nia && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">NIA:</span>
+                      <span className="font-mono font-bold text-emerald-700">{selectedLeader.nia}</span>
+                    </div>
+                  )}
+                  {selectedLeader.originUnit && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Asal Pangkalan:</span>
+                      <span className="font-semibold text-slate-800">{selectedLeader.originUnit}</span>
+                    </div>
+                  )}
+                  {selectedLeader.phone && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Kontak:</span>
+                      <span className="font-mono text-slate-800">{selectedLeader.phone}</span>
+                    </div>
+                  )}
+                  {selectedLeader.email && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Email:</span>
+                      <span className="font-mono text-slate-800 truncate">{selectedLeader.email}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {selectedLeader.quote && (
+              <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs text-slate-700 italic leading-relaxed">
+                &ldquo;{selectedLeader.quote}&rdquo;
+              </div>
+            )}
+
+            {selectedLeader.achievements && selectedLeader.achievements.length > 0 && (
+              <div className="space-y-1.5">
+                <h4 className="text-xs font-bold text-slate-800">Capaian / Program Utama</h4>
+                <ul className="space-y-1 text-xs text-slate-600">
+                  {selectedLeader.achievements.map((item, idx) => (
+                    <li key={idx} className="flex items-start gap-2">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              {selectedLeader.phone && (
+                <a
+                  href={`https://wa.me/${selectedLeader.phone.replace(/[^0-9]/g, '').replace(/^0/, '62')}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>Hubungi WA</span>
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedLeader(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 };

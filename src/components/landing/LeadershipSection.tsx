@@ -10,6 +10,12 @@ import {
   Sparkles,
   Play,
   Pause,
+  Loader2,
+  AlertCircle,
+  MessageCircle,
+  IdCard,
+  Calendar,
+  Building2,
 } from 'lucide-react';
 import { Officer, PacOfficerSlide } from '../../types';
 import {
@@ -17,12 +23,25 @@ import {
   getOfficerFallbackAvatar,
   handleImageError,
   resolveImageUrl,
+  slugifyIdentifier,
 } from '../../utils/rbac';
 
-export const LeadershipSection: React.FC = () => {
-  const { officers, settings } = useApp();
+interface LeadershipSectionProps {
+  initialDetailId?: string | null;
+  onClearDetailId?: () => void;
+}
+
+export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
+  initialDetailId,
+  onClearDetailId,
+}) => {
+  const { officers, settings, fetchWithAuth } = useApp();
   const [filterOrg, setFilterOrg] = useState<'ALL' | 'IPNU' | 'IPPNU'>('ALL');
   const [selectedOfficer, setSelectedOfficer] = useState<Officer | null>(null);
+  const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
+  const [isDetailLoading, setIsDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [fetchedOfficer, setFetchedOfficer] = useState<Officer | null>(null);
 
   // Normalize period text so "Masa Khidmat" is NEVER duplicated
   const formattedPeriod = settings.period
@@ -58,7 +77,75 @@ export const LeadershipSection: React.FC = () => {
     };
   });
 
-  const liveSelectedOfficer = selectedOfficer
+  const openOfficerDetail = async (officerOrIdentifier: Officer | string) => {
+    const key =
+      typeof officerOrIdentifier === 'string'
+        ? officerOrIdentifier
+        : officerOrIdentifier.id || officerOrIdentifier.nia || officerOrIdentifier.fullName;
+    const localMatch =
+      typeof officerOrIdentifier === 'string'
+        ? findOfficerByIdentifier(officers, key)
+        : findOfficerByIdentifier(officers, officerOrIdentifier.id) ||
+          findOfficerByIdentifier(officers, officerOrIdentifier.nia) ||
+          officerOrIdentifier;
+
+    setSelectedOfficer(localMatch || null);
+    setFetchedOfficer(null);
+    setDetailError(null);
+    setIsDetailModalOpen(true);
+    setIsDetailLoading(true);
+
+    if (typeof window !== 'undefined' && key) {
+      const slugKey = slugifyIdentifier(key) || encodeURIComponent(key);
+      if (window.location.hash !== `#pengurus/${slugKey}`) {
+        window.history.replaceState(null, '', `#pengurus/${slugKey}`);
+      }
+    }
+
+    try {
+      const res = await fetchWithAuth(`/api/officers/${encodeURIComponent(key)}`);
+      if (res.status === 403) {
+        setFetchedOfficer(null);
+        setSelectedOfficer(null);
+        setDetailError('Akses ditolak (403): Anda tidak memiliki izin melihat detail pengurus ini.');
+      } else if (res.ok) {
+        const data = await res.json();
+        if (data?.officer) {
+          setFetchedOfficer(data.officer as Officer);
+        }
+      } else if (!localMatch) {
+        setDetailError('Data pengurus tidak ditemukan atau telah diperbarui.');
+      }
+    } catch {
+      if (!localMatch) {
+        setDetailError('Gagal memuat detail pengurus dari server. Silakan coba beberapa saat lagi.');
+      }
+    } finally {
+      setIsDetailLoading(false);
+    }
+  };
+
+  const closeOfficerDetail = () => {
+    setIsDetailModalOpen(false);
+    setSelectedOfficer(null);
+    setFetchedOfficer(null);
+    setDetailError(null);
+    if (onClearDetailId) onClearDetailId();
+    if (typeof window !== 'undefined' && window.location.hash.startsWith('#pengurus/')) {
+      window.history.replaceState(null, '', '#pengurus');
+    }
+  };
+
+  useEffect(() => {
+    if (initialDetailId) {
+      openOfficerDetail(initialDetailId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialDetailId]);
+
+  const liveSelectedOfficer = fetchedOfficer
+    ? fetchedOfficer
+    : selectedOfficer
     ? findOfficerByIdentifier(officers, selectedOfficer.id) ||
       findOfficerByIdentifier(officers, selectedOfficer.nia) ||
       selectedOfficer
@@ -242,7 +329,7 @@ export const LeadershipSection: React.FC = () => {
                   {pacSlides.map((slideItem, sIdx) => (
                     <div
                       key={`${slideItem.id}-${sIdx}`}
-                      onClick={() => setSelectedOfficer(slideItem.rawOfficer)}
+                      onClick={() => openOfficerDetail(slideItem.rawOfficer)}
                       className="w-1/2 sm:w-1/4 shrink-0 px-1 sm:px-2 cursor-pointer"
                     >
                       <div className="h-full bg-white/10 backdrop-blur-md rounded-xl sm:rounded-2xl border border-white/20 p-2 sm:p-4 flex flex-col justify-between hover:bg-white/15 transition duration-300 shadow-lg">
@@ -373,7 +460,7 @@ export const LeadershipSection: React.FC = () => {
                     className="w-1/2 sm:w-1/2 lg:w-1/4 shrink-0 px-1 sm:px-2"
                   >
                     <div
-                      onClick={() => setSelectedOfficer(officer)}
+                      onClick={() => openOfficerDetail(officer)}
                       className="h-full bg-white rounded-xl sm:rounded-2xl border border-slate-200/80 p-2.5 sm:p-4 shadow-2xs hover:shadow-md transition-all duration-300 flex flex-col justify-between group cursor-pointer border-t-4 border-t-emerald-600"
                     >
                       <div className="space-y-1.5 sm:space-y-2.5">
@@ -438,18 +525,44 @@ export const LeadershipSection: React.FC = () => {
         </div>
       </div>
 
-      {/* Officer Detail Modal (resolved consistently by ID/NIA) */}
-      {liveSelectedOfficer && (
+      {/* Officer Detail Modal (resolved consistently by ID/NIA/slug with loading + fallback) */}
+      {isDetailModalOpen && (
         <Modal
-          isOpen={!!liveSelectedOfficer}
-          onClose={() => setSelectedOfficer(null)}
+          isOpen={isDetailModalOpen}
+          onClose={closeOfficerDetail}
           title="Profil Pengurus Harian PAC"
-          subtitle={formattedPeriod}
+          subtitle={liveSelectedOfficer?.period || formattedPeriod}
           maxWidth="md"
         >
-          <div className="space-y-4">
-            <div className="flex items-center gap-4 p-4 rounded-2xl bg-emerald-50/70 border border-emerald-100">
-              {liveSelectedOfficer.photoUrl || liveSelectedOfficer.avatar ? (
+          {isDetailLoading && !liveSelectedOfficer ? (
+            <div className="py-10 text-center space-y-2 text-slate-500">
+              <Loader2 className="w-7 h-7 animate-spin text-emerald-600 mx-auto" />
+              <p className="text-xs font-semibold">Memuat detail pengurus...</p>
+            </div>
+          ) : detailError && !liveSelectedOfficer ? (
+            <div className="py-8 text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
+                <AlertCircle className="w-6 h-6" />
+              </div>
+              <p className="text-xs font-semibold text-slate-700 max-w-xs mx-auto">{detailError}</p>
+              <button
+                type="button"
+                onClick={closeOfficerDetail}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          ) : liveSelectedOfficer ? (
+            <div className="space-y-4">
+              {isDetailLoading && (
+                <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-lg border border-emerald-100">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Menyinkronkan data terbaru...</span>
+                </div>
+              )}
+
+              <div className="flex items-center gap-4 p-4 rounded-2xl bg-emerald-50/70 border border-emerald-100">
                 <img
                   src={resolveImageUrl(
                     liveSelectedOfficer.photoUrl || liveSelectedOfficer.avatar,
@@ -459,54 +572,112 @@ export const LeadershipSection: React.FC = () => {
                   onError={(e) =>
                     handleImageError(e, getOfficerFallbackAvatar(liveSelectedOfficer.organization))
                   }
-                  className="w-16 h-16 rounded-2xl object-cover border-2 border-emerald-600 shadow-md shrink-0"
+                  className="w-16 h-20 rounded-2xl object-cover border-2 border-emerald-600 shadow-md shrink-0 bg-white"
                 />
-              ) : (
-                <div className="w-16 h-16 rounded-2xl bg-emerald-600 text-white font-bold text-xl flex items-center justify-center shrink-0 shadow-md">
-                  {liveSelectedOfficer.fullName.charAt(0)}
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                    <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-200 text-emerald-900 uppercase">
+                      {liveSelectedOfficer.organization}
+                    </span>
+                    <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-white text-slate-700 border border-slate-200">
+                      {liveSelectedOfficer.status || 'Aktif'}
+                    </span>
+                  </div>
+                  <h3 className="font-extrabold text-slate-900 text-base leading-snug">
+                    {liveSelectedOfficer.fullName}
+                  </h3>
+                  <p className="text-xs text-emerald-800 font-semibold">{liveSelectedOfficer.position}</p>
                 </div>
-              )}
-
-              <div>
-                <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-200 text-emerald-900 uppercase mb-1">
-                  {liveSelectedOfficer.organization}
-                </span>
-                <h3 className="font-extrabold text-slate-900 text-base leading-snug">
-                  {liveSelectedOfficer.fullName}
-                </h3>
-                <p className="text-xs text-emerald-800 font-semibold">{liveSelectedOfficer.position}</p>
-                {liveSelectedOfficer.nia && (
-                  <p className="text-[11px] font-mono text-slate-500 mt-0.5">
-                    NIA: {liveSelectedOfficer.nia}
-                  </p>
-                )}
               </div>
-            </div>
 
-            {(liveSelectedOfficer.bio || liveSelectedOfficer.description) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex items-start gap-2">
+                  <IdCard className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <span className="text-[10px] text-slate-500 block">Nomor Induk Anggota (NIA)</span>
+                    <span className="font-mono font-bold text-slate-900 break-all">
+                      {liveSelectedOfficer.nia || 'Belum tercatat'}
+                    </span>
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex items-start gap-2">
+                  <Calendar className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <span className="text-[10px] text-slate-500 block">Masa Khidmat / Periode</span>
+                    <span className="font-bold text-slate-900">
+                      {liveSelectedOfficer.period || formattedPeriod}
+                    </span>
+                  </div>
+                </div>
+                <div className="sm:col-span-2 p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex items-start gap-2">
+                  <Building2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <span className="text-[10px] text-slate-500 block">Departemen / Tingkat</span>
+                    <span className="font-semibold text-slate-900">
+                      {liveSelectedOfficer.department || 'Pengurus Harian'} •{' '}
+                      {liveSelectedOfficer.unitName || 'PAC Kecamatan Dukun'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
               <div className="space-y-1">
-                <span className="text-xs font-bold text-slate-700">Profil & Dedikasi:</span>
+                <span className="text-xs font-bold text-slate-700">Profil, Tugas & Dedikasi:</span>
                 <p className="text-xs text-slate-600 leading-relaxed bg-slate-50 p-3 rounded-xl border border-slate-100">
-                  {liveSelectedOfficer.bio || liveSelectedOfficer.description}
+                  {liveSelectedOfficer.bio ||
+                    liveSelectedOfficer.description ||
+                    'Belum ada catatan bio atau uraian tugas khusus untuk pengurus ini.'}
                 </p>
               </div>
-            )}
 
-            <div className="space-y-2 pt-2 border-t border-slate-100 text-xs text-slate-600">
-              {liveSelectedOfficer.phone && (
-                <div className="flex items-center gap-2">
-                  <Phone className="w-4 h-4 text-emerald-600" />
-                  <span className="font-mono">{liveSelectedOfficer.phone}</span>
-                </div>
-              )}
-              {liveSelectedOfficer.email && (
-                <div className="flex items-center gap-2">
-                  <Mail className="w-4 h-4 text-emerald-600" />
-                  <span className="font-mono">{liveSelectedOfficer.email}</span>
-                </div>
-              )}
+              <div className="space-y-2 pt-2 border-t border-slate-100 text-xs text-slate-600">
+                {liveSelectedOfficer.phone && (
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Phone className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="font-mono truncate">{liveSelectedOfficer.phone}</span>
+                    </div>
+                    <a
+                      href={`https://wa.me/${liveSelectedOfficer.phone
+                        .replace(/[^0-9]/g, '')
+                        .replace(/^0/, '62')}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shrink-0"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>WhatsApp</span>
+                    </a>
+                  </div>
+                )}
+                {liveSelectedOfficer.email && (
+                  <a
+                    href={`mailto:${liveSelectedOfficer.email}`}
+                    className="flex items-center gap-2 text-slate-700 hover:text-emerald-700"
+                  >
+                    <Mail className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span className="font-mono truncate">{liveSelectedOfficer.email}</span>
+                  </a>
+                )}
+                {!liveSelectedOfficer.phone && !liveSelectedOfficer.email && (
+                  <p className="text-[11px] text-slate-400 italic">Kontak pengurus belum ditambahkan.</p>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={closeOfficerDetail}
+                className="w-full py-2.5 rounded-xl border border-slate-300 font-semibold text-xs text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+              >
+                Tutup Profil
+              </button>
             </div>
-          </div>
+          ) : (
+            <div className="py-8 text-center text-xs text-slate-500">
+              Data pengurus belum tersedia.
+            </div>
+          )}
         </Modal>
       )}
     </section>

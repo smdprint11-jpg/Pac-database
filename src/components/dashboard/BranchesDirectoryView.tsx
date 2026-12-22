@@ -6,11 +6,14 @@ import { UnitOrganization, UnitType, ActiveStatus } from '../../types';
 import { getGradeBadgeColor, getActiveStatusBadge } from '../../utils/scoring';
 import {
   findUnitByIdentifier,
+  getOfficerFallbackAvatar,
   getUserScopeId,
   handleImageError,
   isAdminRole,
   isBranchRole,
+  isSafeFileUrl,
   LOCAL_FALLBACK_IMAGES,
+  matchesUnitScope,
   resolveImageUrl,
 } from '../../utils/rbac';
 import {
@@ -57,8 +60,8 @@ export const BranchesDirectoryView: React.FC = () => {
   const pacWaNumber = rawPacPhone.startsWith('0') ? '62' + rawPacPhone.slice(1) : rawPacPhone;
 
   const buildWaConfirmationUrl = (unit: UnitOrganization) => {
-    const unitMembersCount = members.filter((m) => m.unitId === unit.id).length;
-    const unitOfficersCount = officers.filter((o) => o.unitId === unit.id).length || unit.officersCount;
+    const unitMembersCount = members.filter((m) => matchesUnitScope(m, unit)).length;
+    const unitOfficersCount = officers.filter((o) => matchesUnitScope(o, unit)).length || unit.officersCount;
     const text = encodeURIComponent(
       `Assalamu'alaikum Wr. Wb.\nKepada Yth. Admin Sekretariat *PAC IPNU IPPNU Kecamatan Dukun*,\n\nKami dari pimpinan pangkalan *${unit.name}* (${unit.villageOrSchool}) mengonfirmasi telah selesai mengisi dan memperbarui data di Sistem Database Organisasi:\n• Ketua IPNU: ${unit.leaderIpnu || '-'}\n• Ketua IPPNU: ${unit.leaderIppnu || '-'}\n• Total Anggota Terdata: ${unitMembersCount} Kader\n• Total Pengurus: ${unitOfficersCount} Orang\n• Status SP: ${unit.spIpnuStatus === 'AKTIF' ? 'SP Sah & Aktif' : unit.spIpnuStatus}\n• Indeks Kelengkapan: *${unit.completenessScore}% (${unit.completenessGrade})*\n\nMohon kiranya dilakukan pengecekan dan verifikasi. Terima kasih.\n*Belajar, Berjuang, Bertaqwa!*`
     );
@@ -195,26 +198,16 @@ export const BranchesDirectoryView: React.FC = () => {
 
   // Associated records for active detail unit
   const activeMembers = liveSelectedUnit
-    ? members.filter(
-        (m) =>
-          m.unitId === liveSelectedUnit.id ||
-          (m.unitName && m.unitName.toLowerCase() === liveSelectedUnit.name.toLowerCase())
-      )
+    ? members.filter((m) => matchesUnitScope(m, liveSelectedUnit))
     : [];
   const activeOfficers = liveSelectedUnit
-    ? officers.filter(
-        (o) =>
-          o.unitId === liveSelectedUnit.id ||
-          (o.unitName && o.unitName.toLowerCase() === liveSelectedUnit.name.toLowerCase())
-      )
+    ? officers.filter((o) => matchesUnitScope(o, liveSelectedUnit))
     : [];
-  const activeSps = liveSelectedUnit ? spDocuments.filter((s) => s.unitId === liveSelectedUnit.id) : [];
+  const activeSps = liveSelectedUnit
+    ? spDocuments.filter((s) => matchesUnitScope(s, liveSelectedUnit))
+    : [];
   const activeActs = liveSelectedUnit
-    ? activities.filter(
-        (a) =>
-          a.unitId === liveSelectedUnit.id ||
-          (a.organizer && a.organizer.toLowerCase() === liveSelectedUnit.name.toLowerCase())
-      )
+    ? activities.filter((a) => matchesUnitScope(a, liveSelectedUnit))
     : [];
   const activeLogs = liveSelectedUnit ? logs.filter((l) => l.target.includes(liveSelectedUnit.name) || l.target.includes(liveSelectedUnit.id)) : [];
 
@@ -533,15 +526,29 @@ export const BranchesDirectoryView: React.FC = () => {
                     <span className="text-emerald-700">Mandat Sah</span>
                   </div>
                   {activeOfficers.length > 0 ? (
-                    activeOfficers.map((off) => (
-                      <div key={off.id} className="p-2.5 flex items-center justify-between bg-white">
-                        <div>
-                          <span className="font-bold text-slate-900">{off.fullName}</span>
-                          <span className="text-slate-500 ml-2">({off.position} - {off.organization})</span>
+                    activeOfficers.map((off) => {
+                      const fallbackAvatar = getOfficerFallbackAvatar(off.organization);
+                      return (
+                        <div key={off.id} className="p-2.5 flex items-center justify-between gap-2 bg-white">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <img
+                              src={resolveImageUrl(off.photoUrl || off.avatar, fallbackAvatar)}
+                              alt={off.fullName}
+                              onError={(e) => handleImageError(e, fallbackAvatar)}
+                              className="w-8 h-8 rounded-full object-cover border border-emerald-200 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className="font-bold text-slate-900 truncate">{off.fullName}</div>
+                              <div className="text-[11px] text-slate-500 truncate">
+                                {off.position} • {off.organization}
+                                {off.phone ? ` • ${off.phone}` : ''}
+                              </div>
+                            </div>
+                          </div>
+                          <span className="text-[11px] font-mono text-emerald-700 shrink-0">{off.nia || '-'}</span>
                         </div>
-                        <span className="text-[11px] font-mono text-emerald-700">{off.nia}</span>
-                      </div>
-                    ))
+                      );
+                    })
                   ) : (
                     <div className="p-3 text-slate-500 text-[11px] italic text-center">
                       Daftar lengkap anggota susunan pengurus sesuai SK/SP PC IPNU IPPNU Kabupaten Gresik.
@@ -590,25 +597,111 @@ export const BranchesDirectoryView: React.FC = () => {
 
             {/* Tab 4: Data SP */}
             {activeDetailTab === 'sp' && (
-              <div className="space-y-3 text-xs">
-                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center">
-                  <div>
-                    <strong className="block text-slate-900">SP IPNU: {liveSelectedUnit.spIpnuNumber || 'Belum Terbit'}</strong>
-                    <span className="text-slate-500">Status: {liveSelectedUnit.spIpnuStatus}</span>
+              <div className="space-y-4 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center gap-2">
+                    <div className="min-w-0">
+                      <strong className="block text-slate-900 truncate">
+                        SP IPNU: {liveSelectedUnit.spIpnuNumber || 'Belum Terbit'}
+                      </strong>
+                      <span className="text-slate-500">Status: {liveSelectedUnit.spIpnuStatus}</span>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-md bg-emerald-100 text-emerald-800 font-bold shrink-0">
+                      {liveSelectedUnit.spIpnuStatus}
+                    </span>
                   </div>
-                  <span className="px-2.5 py-1 rounded-md bg-emerald-100 text-emerald-800 font-bold">
-                    {liveSelectedUnit.spIpnuStatus}
-                  </span>
+
+                  <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center gap-2">
+                    <div className="min-w-0">
+                      <strong className="block text-slate-900 truncate">
+                        SP IPPNU: {liveSelectedUnit.spIppnuNumber || 'Belum Terbit'}
+                      </strong>
+                      <span className="text-slate-500">Status: {liveSelectedUnit.spIppnuStatus}</span>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-md bg-emerald-100 text-emerald-800 font-bold shrink-0">
+                      {liveSelectedUnit.spIppnuStatus}
+                    </span>
+                  </div>
                 </div>
 
-                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center">
-                  <div>
-                    <strong className="block text-slate-900">SP IPPNU: {liveSelectedUnit.spIppnuNumber || 'Belum Terbit'}</strong>
-                    <span className="text-slate-500">Status: {liveSelectedUnit.spIppnuStatus}</span>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                      <FileText className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Riwayat Dokumen SP ({activeSps.length} Dokumen)</span>
+                    </span>
                   </div>
-                  <span className="px-2.5 py-1 rounded-md bg-emerald-100 text-emerald-800 font-bold">
-                    {liveSelectedUnit.spIppnuStatus}
-                  </span>
+
+                  {activeSps.length > 0 ? (
+                    <div className="space-y-2.5">
+                      {activeSps.map((sp) => {
+                        const hasSafeLink = isSafeFileUrl(sp.fileUrl);
+                        const statusBadge =
+                          sp.status === 'AKTIF'
+                            ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                            : sp.status === 'MENUNGGU_VERIFIKASI'
+                            ? 'bg-amber-100 text-amber-800 border-amber-200'
+                            : 'bg-red-100 text-red-800 border-red-200';
+                        return (
+                          <div
+                            key={sp.id}
+                            className="p-3.5 bg-white rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          >
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[10px]">
+                                  {sp.organization}
+                                </span>
+                                <span className={`px-2 py-0.5 rounded-full border font-bold text-[10px] ${statusBadge}`}>
+                                  {sp.status}
+                                </span>
+                              </div>
+                              <div className="font-mono font-bold text-slate-900 break-all">
+                                {sp.spNumber || 'Nomor SP belum tercatat'}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                Terbit: {sp.validFrom || sp.legalizationDate || '-'} • Berlaku s/d:{' '}
+                                <span className="font-mono text-slate-700">{sp.validUntil || '-'}</span>
+                              </div>
+                              {(sp.leaderName || sp.secretaryName) && (
+                                <div className="text-[11px] text-slate-600">
+                                  Ketua: <strong>{sp.leaderName || '-'}</strong>
+                                  {sp.secretaryName ? ` • Sekretaris: ${sp.secretaryName}` : ''}
+                                </div>
+                              )}
+                              {sp.verificationNotes && (
+                                <div className="text-[11px] text-amber-800 bg-amber-50 px-2 py-1 rounded-lg border border-amber-200">
+                                  Catatan: {sp.verificationNotes}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="shrink-0">
+                              {hasSafeLink ? (
+                                <a
+                                  href={sp.fileUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] transition"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                  <span>Pratinjau SP</span>
+                                </a>
+                              ) : (
+                                <span className="inline-block px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-[10px] font-medium">
+                                  {sp.fileName ? `${sp.fileName} (tautan belum tersedia)` : 'Berkas belum dilampirkan'}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="p-5 bg-slate-50 rounded-xl border border-slate-200 text-center text-slate-500">
+                      Belum ada dokumen SP yang terhubung ke pangkalan ini.
+                    </div>
+                  )}
                 </div>
               </div>
             )}

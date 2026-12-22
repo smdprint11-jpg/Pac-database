@@ -1,15 +1,21 @@
-name = "pelajar-nu-dukun"
-pages_build_output_dir = "dist"
+# Selaras dengan wrangler.jsonc untuk deployment Cloudflare Worker (npx wrangler deploy)
+name = "pac-database"
+main = "worker.js"
 compatibility_date = "2026-01-01"
 
-# Cloudflare KV Namespace Binding (Penyimpanan Cepat Key-Value untuk Koleksi State & CMS)
-[[kv_namespaces]]
-binding = "PAC_KV"
-id = "pac_ipnu_ippnu_dukun_kv_namespace_id"
-preview_id = "pac_ipnu_ippnu_dukun_kv_preview_id"
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
 
-# Cloudflare D1 Database Binding (Database SQL Serverless untuk Pengurus, Ranting/PK, Anggota & State)
+# Cloudflare KV Namespace Binding (State, CMS & Sesi Server)
+[[kv_namespaces]]
+binding = "SETTINGS_KV"
+id = "e7d196acabb342718e78aafa2a7d262c"
+
+# Cloudflare D1 Database Binding (Database SQL Pengurus, Sesi & Backup State)
 [[d1_databases]]
-binding = "PAC_D1"
-database_name = "db_pelajar_nu_dukun"
-database_id = "pac_ipnu_ippnu_dukun_d1_database_id"
+binding = "DB"
+database_name = "WEB_MAIN_DB"
+database_id = "e0aaa909-77ef-46a5-8770-ee2de595182d"

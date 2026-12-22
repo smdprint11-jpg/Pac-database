@@ -1,4 +1,4 @@
-import { PagesContext } from '../types.ts';
+import type { PagesContext } from '../_types';
 import {
   buildCorsHeaders,
   ensureD1Tables,
@@ -6,7 +6,7 @@ import {
   getSession,
   isAdminSession,
   jsonResponse,
-} from '../_auth.ts';
+} from '../_auth';
 
 export async function onRequestOptions(context: PagesContext) {
   return new Response(null, { status: 204, headers: buildCorsHeaders(context.request, context.env) });

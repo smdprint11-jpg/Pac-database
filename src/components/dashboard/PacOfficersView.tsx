@@ -3,7 +3,16 @@ import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { Officer, OrganizationType } from '../../types';
-import { getUserScopeId, isBranchRole } from '../../utils/rbac';
+import {
+  getOfficerFallbackAvatar,
+  getRecordUnitKey,
+  getUserScopeId,
+  handleImageError,
+  isBranchRole,
+  LOCAL_FALLBACK_IMAGES,
+  resolveImageUrl,
+  slugifyIdentifier,
+} from '../../utils/rbac';
 import {
   Users,
   UserPlus,
@@ -75,12 +84,13 @@ export const PacOfficersView: React.FC = () => {
   });
 
   const scopedOfficers = officers.filter((o) => {
+    const recUnitKey = getRecordUnitKey(o);
     if (isBranchUser) {
-      return !!targetUnitId && o.unitId === targetUnitId;
+      return !!targetUnitId && slugifyIdentifier(recUnitKey) === slugifyIdentifier(targetUnitId);
     }
-    if (scopeFilter === 'PAC') return !o.unitId;
+    if (scopeFilter === 'PAC') return !recUnitKey;
     if (scopeFilter === 'ALL_UNITS') return true;
-    return o.unitId === scopeFilter;
+    return slugifyIdentifier(recUnitKey) === slugifyIdentifier(scopeFilter);
   });
 
   const filteredOfficers = scopedOfficers.filter((o) => {
@@ -330,11 +340,11 @@ export const PacOfficersView: React.FC = () => {
               onChange={(e) => setScopeFilter(e.target.value)}
               className="px-3 py-2 rounded-xl border border-emerald-300 text-xs font-bold bg-emerald-50/60 text-emerald-900 focus:outline-hidden"
             >
-              <option value="PAC">Tingkat PAC Kecamatan ({officers.filter((o) => !o.unitId).length})</option>
+              <option value="PAC">Tingkat PAC Kecamatan ({officers.filter((o) => !getRecordUnitKey(o)).length})</option>
               <option value="ALL_UNITS">Semua Pengurus PAC + Ranting/PK ({officers.length})</option>
               {units.map((u) => (
                 <option key={u.id} value={u.id}>
-                  {u.name} ({officers.filter((o) => o.unitId === u.id).length})
+                  {u.name} ({officers.filter((o) => slugifyIdentifier(getRecordUnitKey(o)) === slugifyIdentifier(u.id)).length})
                 </option>
               ))}
             </select>
@@ -381,13 +391,12 @@ export const PacOfficersView: React.FC = () => {
                     <td className="py-3 px-4 text-center text-slate-400 font-mono">{idx + 1}</td>
                     <td className="py-3 px-4">
                       <div className="font-bold text-slate-900 flex items-center gap-2.5">
-                        {photoSrc ? (
-                          <img src={photoSrc} alt="" className="w-8 h-8 rounded-full object-cover border border-emerald-200 shrink-0" />
-                        ) : (
-                          <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-xs shrink-0">
-                            {officer.fullName.charAt(0)}
-                          </div>
-                        )}
+                        <img
+                          src={resolveImageUrl(photoSrc, getOfficerFallbackAvatar(officer.organization))}
+                          alt={officer.fullName}
+                          onError={(e) => handleImageError(e, getOfficerFallbackAvatar(officer.organization))}
+                          className="w-8 h-8 rounded-full object-cover border border-emerald-200 shrink-0"
+                        />
                         <div>
                           <div>{officer.fullName}</div>
                           <div className="text-[11px] font-mono text-emerald-700">{officer.nia || '-'}</div>
@@ -563,8 +572,9 @@ export const PacOfficersView: React.FC = () => {
                 {formData.photoUrl ? (
                   <>
                     <img
-                      src={formData.photoUrl}
+                      src={resolveImageUrl(formData.photoUrl, getOfficerFallbackAvatar(formData.organization))}
                       alt="Pratinjau"
+                      onError={(e) => handleImageError(e, getOfficerFallbackAvatar(formData.organization))}
                       className="w-full h-full object-cover"
                     />
                     <button
@@ -694,8 +704,9 @@ export const PacOfficersView: React.FC = () => {
                   className="group relative aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100 hover:border-emerald-500 cursor-pointer shadow-xs transition"
                 >
                   <img
-                    src={photo.url}
+                    src={resolveImageUrl(photo.url, LOCAL_FALLBACK_IMAGES.activity)}
                     alt={photo.title}
+                    onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
                     className="w-full h-full object-cover group-hover:scale-105 transition"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition p-2 flex flex-col justify-end text-white">

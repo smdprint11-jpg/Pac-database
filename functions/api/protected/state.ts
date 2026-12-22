@@ -1,6 +1,6 @@
-import { PagesContext } from '../types.ts';
-import { buildCorsHeaders, getSession, jsonResponse } from '../_auth.ts';
-import { onRequestGet as stateGet, onRequestPost as statePost } from '../state.ts';
+import type { PagesContext } from '../_types';
+import { buildCorsHeaders, getSession, jsonResponse } from '../_auth';
+import { onRequestGet as stateGet, onRequestPost as statePost } from '../state';
 
 export async function onRequestOptions(context: PagesContext) {
   return new Response(null, { status: 204, headers: buildCorsHeaders(context.request, context.env) });

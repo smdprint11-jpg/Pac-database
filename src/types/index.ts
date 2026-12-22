@@ -172,6 +172,8 @@ export interface Alumni {
 export interface SpDocument {
   id: string;
   unitId: string;
+  ranting_id?: string;
+  unit_id?: string;
   unitName: string;
   unitType: UnitType;
   organization: OrganizationType;

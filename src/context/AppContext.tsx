@@ -41,7 +41,9 @@ import {
 import {
   LOCAL_FALLBACK_IMAGES,
   getOfficerFallbackAvatar,
+  getRecordUnitKey,
   isSuperAdmin,
+  matchesUnitScope,
   resolveImageUrl,
 } from '../utils/rbac';
 
@@ -75,6 +77,7 @@ interface AppContextType {
   quickLogin: (userId: string) => Promise<void>;
   logout: () => void;
   impersonatedBy: string | null;
+  fetchWithAuth: (url: string, init?: RequestInit) => Promise<Response>;
 
   // Settings & CMS
   updateSettings: (newSettings: Partial<WebsiteSettings>) => void;
@@ -257,6 +260,25 @@ function normalizeAlumni(a: Alumni): Alumni {
   };
 }
 
+function normalizeSpDocument(doc: SpDocument): SpDocument {
+  const anyDoc = doc as any;
+  const uid = getRecordUnitKey(anyDoc);
+  return {
+    ...doc,
+    unitId: uid,
+    ranting_id: uid,
+    unit_id: uid,
+    unitName: doc.unitName || anyDoc.unit_name || '',
+    spNumber: doc.spNumber || anyDoc.nomor_sp || '',
+    validFrom: doc.validFrom || doc.issueDate || anyDoc.tanggal_terbit || doc.legalizationDate || '',
+    validUntil: doc.validUntil || doc.expiryDate || anyDoc.berlaku_hingga || '',
+    legalizationDate: doc.legalizationDate || doc.issueDate || anyDoc.tanggal_terbit || '',
+    fileUrl: doc.fileUrl || anyDoc.file_url || '',
+    fileName: doc.fileName || anyDoc.file_name || '',
+    verificationNotes: doc.verificationNotes || anyDoc.verification_notes || '',
+  };
+}
+
 export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [settings, setSettings] = useState<WebsiteSettings>(INITIAL_SETTINGS);
   const [slides, setSlides] = useState<HeroSlide[]>(INITIAL_SLIDES);
@@ -267,7 +289,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     INITIAL_SUPERVISORS.map(normalizeSupervisor)
   );
   const [alumni, setAlumni] = useState<Alumni[]>(() => INITIAL_ALUMNI.map(normalizeAlumni));
-  const [spDocuments, setSpDocuments] = useState<SpDocument[]>(INITIAL_SP_DOCUMENTS);
+  const [spDocuments, setSpDocuments] = useState<SpDocument[]>(() =>
+    INITIAL_SP_DOCUMENTS.map(normalizeSpDocument)
+  );
   const [activities, setActivities] = useState<Activity[]>(() =>
     INITIAL_ACTIVITIES.map(normalizeActivity)
   );
@@ -290,8 +314,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (Array.isArray(cols.officers) && cols.officers.length > 0) {
       setOfficers((cols.officers as Officer[]).map(normalizeOfficer));
     }
-    if (Array.isArray(cols.members) && cols.members.length > 0) {
-      setMembers((cols.members as Member[]).map(normalizeMember));
+    if (Array.isArray(cols.members)) {
+      if (cols.members.length > 0 || currentUser) {
+        setMembers((cols.members as Member[]).map(normalizeMember));
+      }
     }
     if (Array.isArray(cols.supervisors) && cols.supervisors.length > 0) {
       setSupervisors((cols.supervisors as Supervisor[]).map(normalizeSupervisor));
@@ -299,7 +325,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (Array.isArray(cols.alumni) && cols.alumni.length > 0) {
       setAlumni((cols.alumni as Alumni[]).map(normalizeAlumni));
     }
-    if (Array.isArray(cols.spDocs) && cols.spDocs.length > 0) setSpDocuments(cols.spDocs);
+    if (Array.isArray(cols.spDocs)) {
+      setSpDocuments((cols.spDocs as SpDocument[]).map(normalizeSpDocument));
+    }
     if (Array.isArray(cols.activities) && cols.activities.length > 0) {
       setActivities((cols.activities as Activity[]).map(normalizeActivity));
     }
@@ -312,6 +340,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       isHydratingFromRemote.current = false;
       hasInitializedFromApi.current = true;
     }, 150);
+  };
+
+  const fetchWithAuth = (url: string, init?: RequestInit) => {
+    const authHeaders = getAuthHeaders();
+    const mergedHeaders = {
+      ...authHeaders,
+      ...(init?.headers ? (init.headers as Record<string, string>) : {}),
+    };
+    return fetch(url, { ...init, headers: mergedHeaders });
   };
 
   const refreshStateFromServer = async () => {
@@ -429,7 +466,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             setAlumni((data as Alumni[]).map(normalizeAlumni));
             break;
           case 'spDocs':
-            setSpDocuments(data);
+            setSpDocuments((data as SpDocument[]).map(normalizeSpDocument));
             break;
           case 'activities':
             setActivities((data as Activity[]).map(normalizeActivity));
@@ -489,14 +526,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setUnits((prevUnits) => {
       let hasChanges = false;
       const nextUnits = prevUnits.map((u) => {
-        const unitMembers = members.filter(
-          (m) => m.unitId === u.id || (m.unitName && m.unitName.toLowerCase() === u.name.toLowerCase())
-        );
-        const unitOfficers = officers.filter((o) => o.unitId === u.id);
-        const unitActs = activities.filter(
-          (a) => a.unitId === u.id || (a.organizer && a.organizer.toLowerCase() === u.name.toLowerCase())
-        );
-        const unitSps = spDocuments.filter((s) => s.unitId === u.id);
+        const unitMembers = members.filter((m) => matchesUnitScope(m, u));
+        const unitOfficers = officers.filter((o) => matchesUnitScope(o, u));
+        const unitActs = activities.filter((a) => matchesUnitScope(a, u));
+        const unitSps = spDocuments.filter((s) => matchesUnitScope(s, u));
         const activeSpIpnu = unitSps.find((s) => s.organization === 'IPNU' && s.status === 'AKTIF');
         const activeSpIppnu = unitSps.find((s) => s.organization === 'IPPNU' && s.status === 'AKTIF');
         const latestSpIpnu = unitSps.find((s) => s.organization === 'IPNU');
@@ -1318,11 +1351,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // SP Documents
   const addSpDocument = (docData: Omit<SpDocument, 'id' | 'submittedAt'>) => {
-    const newDoc: SpDocument = {
+    const newDoc: SpDocument = normalizeSpDocument({
       ...docData,
       id: 'sp-' + Date.now(),
       submittedAt: new Date().toISOString().split('T')[0],
-    };
+    });
     setSpDocuments((prev) => [newDoc, ...prev]);
 
     // Immediately sync SP status and leader name to unit
@@ -1728,6 +1761,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         quickLogin,
         logout,
         impersonatedBy,
+        fetchWithAuth,
         updateSettings,
         addSlide,
         updateSlide,

@@ -2,7 +2,13 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { CompletenessWeights, OrganizationType } from '../../types';
 import { getGradeBadgeColor, getActiveStatusBadge } from '../../utils/scoring';
-import { getUserScopeId, isAdminRole, isBranchRole } from '../../utils/rbac';
+import {
+  getRecordUnitKey,
+  getUserScopeId,
+  isAdminRole,
+  isBranchRole,
+  slugifyIdentifier,
+} from '../../utils/rbac';
 import { Modal } from '../common/Modal';
 import {
   Award,
@@ -44,7 +50,9 @@ export const ScoringConfigView: React.FC<ScoringConfigViewProps> = ({ onNavigate
     : units;
   const scopedSpDocs = isBranchUser
     ? targetUnitId
-      ? spDocuments.filter((d) => d.unitId === targetUnitId)
+      ? spDocuments.filter(
+          (d) => slugifyIdentifier(getRecordUnitKey(d)) === slugifyIdentifier(targetUnitId)
+        )
       : []
     : spDocuments;
 

@@ -1,5 +1,5 @@
-import { PagesContext } from '../types.ts';
-import { buildCorsHeaders, destroySession, extractBearerToken, jsonResponse } from '../_auth.ts';
+import type { PagesContext } from '../_types';
+import { buildCorsHeaders, destroySession, extractBearerToken, jsonResponse } from '../_auth';
 
 export async function onRequestOptions(context: PagesContext) {
   return new Response(null, { status: 204, headers: buildCorsHeaders(context.request, context.env) });

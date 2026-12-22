@@ -26,6 +26,9 @@ const MainApp: React.FC = () => {
   const [isPageTransitioning, setIsPageTransitioning] = useState(false);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   const [isLoginTransitioning, setIsLoginTransitioning] = useState(false);
+  const [initialOfficerDetailId, setInitialOfficerDetailId] = useState<string | null>(null);
+  const [initialUnitDetailId, setInitialUnitDetailId] = useState<string | null>(null);
+  const [initialNewsDetailId, setInitialNewsDetailId] = useState<string | null>(null);
 
   const handleSmoothPageChange = (
     targetPage: 'home' | 'profil-pac' | 'pelindung-pembina',
@@ -53,28 +56,75 @@ const MainApp: React.FC = () => {
     }, 220);
   };
 
-  // If URL has hash #dashboard / #login / #profil-pac / #pelindung-pembina
+  // Support both pathname (/pengurus/:id, /ranting/:id, /kegiatan/:id, /profil-pac, /pelindung-pembina)
+  // and hash (#pengurus/:id, #ranting/:id, #kegiatan/:id, #profil-pac, #pelindung-pembina, #login, #dashboard)
   useEffect(() => {
-    const handleHash = () => {
-      const hash = window.location.hash;
-      if (hash === '#login') {
+    const parseDeepLink = () => {
+      const hash = window.location.hash || '';
+      const path = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+
+      const extractParam = (value: string, prefix: string) => {
+        if (!value.startsWith(prefix)) return null;
+        const raw = value.slice(prefix.length).split(/[?#]/)[0].trim();
+        if (!raw) return null;
+        try {
+          return decodeURIComponent(raw);
+        } catch {
+          return raw;
+        }
+      };
+
+      const officerId =
+        extractParam(hash, '#pengurus/') || extractParam(path, '/pengurus/');
+      const unitId =
+        extractParam(hash, '#ranting/') ||
+        extractParam(path, '/ranting/') ||
+        extractParam(hash, '#komisariat/') ||
+        extractParam(path, '/komisariat/');
+      const newsId =
+        extractParam(hash, '#kegiatan/') ||
+        extractParam(path, '/kegiatan/') ||
+        extractParam(hash, '#berita/') ||
+        extractParam(path, '/berita/');
+
+      if (hash === '#login' || path === '/login') {
         setIsLoginModalOpen(true);
-      } else if ((hash === '#dashboard' || hash === '#admin' || hash === '#settings') && currentUser) {
+      } else if (
+        (hash === '#dashboard' || hash === '#admin' || hash === '#settings' || path === '/dashboard') &&
+        currentUser
+      ) {
         setViewMode('dashboard');
-      } else if (hash === '#dashboard' || hash === '#admin' || hash === '#settings') {
+      } else if (hash === '#dashboard' || hash === '#admin' || hash === '#settings' || path === '/dashboard') {
         setViewMode('landing');
         setIsLoginModalOpen(true);
-      } else if (hash === '#profil-pac') {
+      } else if (hash === '#profil-pac' || path === '/profil-pac') {
         setViewMode('landing');
         handleSmoothPageChange('profil-pac');
-      } else if (hash === '#pelindung-pembina') {
+      } else if (hash === '#pelindung-pembina' || path === '/pelindung-pembina') {
         setViewMode('landing');
         handleSmoothPageChange('pelindung-pembina');
+      } else if (officerId) {
+        setViewMode('landing');
+        setPublicPage('home');
+        setInitialOfficerDetailId(officerId);
+      } else if (unitId) {
+        setViewMode('landing');
+        setPublicPage('home');
+        setInitialUnitDetailId(unitId);
+      } else if (newsId) {
+        setViewMode('landing');
+        setPublicPage('home');
+        setInitialNewsDetailId(newsId);
       }
     };
-    handleHash();
-    window.addEventListener('hashchange', handleHash);
-    return () => window.removeEventListener('hashchange', handleHash);
+
+    parseDeepLink();
+    window.addEventListener('hashchange', parseDeepLink);
+    window.addEventListener('popstate', parseDeepLink);
+    return () => {
+      window.removeEventListener('hashchange', parseDeepLink);
+      window.removeEventListener('popstate', parseDeepLink);
+    };
   }, [currentUser]);
 
   // If user logs out, go back to landing
@@ -187,9 +237,18 @@ const MainApp: React.FC = () => {
                 <AboutSection
                   onOpenDedicatedPage={(page) => handleSmoothPageChange(page)}
                 />
-                <LeadershipSection />
-                <DirectorySection />
-                <NewsSection />
+                <LeadershipSection
+                  initialDetailId={initialOfficerDetailId}
+                  onClearDetailId={() => setInitialOfficerDetailId(null)}
+                />
+                <DirectorySection
+                  initialDetailId={initialUnitDetailId}
+                  onClearDetailId={() => setInitialUnitDetailId(null)}
+                />
+                <NewsSection
+                  initialDetailId={initialNewsDetailId}
+                  onClearDetailId={() => setInitialNewsDetailId(null)}
+                />
                 <GallerySection />
                 <ContactSection />
               </>

@@ -36,11 +36,19 @@ const BRANCH_SCOPED_KEYS = new Set([
 ]);
 
 function getKv(env) {
-  return env.SETTINGS_KV || env.PAC_KV;
+  return env?.SETTINGS_KV || env?.PAC_KV;
 }
 
 function getD1(env) {
-  return env.DB || env.PAC_D1;
+  return env?.DB || env?.PAC_D1;
+}
+
+function safeDecodeParam(raw) {
+  try {
+    return decodeURIComponent(String(raw || "")).trim();
+  } catch {
+    return String(raw || "").trim();
+  }
 }
 
 function normalizeCanonicalRole(role) {
@@ -145,9 +153,124 @@ function extractBearer(request) {
   return null;
 }
 
+function slugifyId(value) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 function getRecordScopeId(record) {
   if (!record || typeof record !== "object") return "";
-  return String(record.unitId || record.ranting_id || record.targetUnitId || "").trim();
+  return String(record.unitId || record.ranting_id || record.unit_id || record.targetUnitId || "").trim();
+}
+
+function normalizeSpDoc(doc) {
+  if (!doc || typeof doc !== "object") return doc;
+  const uid = getRecordScopeId(doc);
+  return {
+    ...doc,
+    unitId: uid,
+    ranting_id: uid,
+    unit_id: uid,
+    unitName: doc.unitName || doc.unit_name || "",
+    spNumber: doc.spNumber || doc.nomor_sp || "",
+    validFrom: doc.validFrom || doc.issueDate || doc.tanggal_terbit || doc.legalizationDate || "",
+    validUntil: doc.validUntil || doc.expiryDate || doc.berlaku_hingga || "",
+    legalizationDate: doc.legalizationDate || doc.issueDate || doc.tanggal_terbit || "",
+    fileUrl: doc.fileUrl || doc.file_url || "",
+    fileName: doc.fileName || doc.file_name || "",
+    verificationNotes: doc.verificationNotes || doc.verification_notes || "",
+  };
+}
+
+function mapD1OfficerRow(row) {
+  if (!row || typeof row !== "object") return row;
+  const uid = String(row.unitId || row.unit_id || row.ranting_id || "").trim();
+  const photo = row.photoUrl || row.photo_url || row.avatar || "";
+  const bio = row.bio || row.description || "";
+  const order = row.orderIndex ?? row.order_index ?? row.displayOrder ?? 1;
+  return {
+    ...row,
+    id: String(row.id || ""),
+    fullName: row.fullName || row.full_name || "",
+    nia: row.nia || "",
+    position: row.position || "Pengurus",
+    department: row.department || "Pengurus Harian",
+    organization: row.organization || "IPNU",
+    phone: row.phone || "",
+    email: row.email || "",
+    photoUrl: photo,
+    avatar: photo,
+    period: row.period || "",
+    status: row.status || "Aktif",
+    unitId: uid || undefined,
+    unitName: row.unitName || row.unit_name || undefined,
+    orderIndex: Number(order) || 1,
+    displayOrder: Number(order) || 1,
+    bio,
+    description: bio,
+  };
+}
+
+function matchesUnit(record, unit) {
+  if (!record || !unit) return false;
+  const rId = getRecordScopeId(record);
+  const uId = String(unit.id || "").trim();
+  if (rId && uId && (rId.toLowerCase() === uId.toLowerCase() || slugifyId(rId) === slugifyId(uId))) {
+    return true;
+  }
+  const rName = String(record.unitName || record.unit_name || record.organizer || "").trim().toLowerCase();
+  const uName = String(unit.name || "").trim().toLowerCase();
+  return !!rName && !!uName && (rName === uName || slugifyId(rName) === slugifyId(uName));
+}
+
+async function ensureD1Tables(env) {
+  const d1 = getD1(env);
+  if (!d1) return;
+  await d1
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS app_state_collections (
+        collection_key TEXT PRIMARY KEY,
+        data_json TEXT NOT NULL,
+        updated_at TEXT DEFAULT (datetime('now'))
+      )`
+    )
+    .run();
+  await d1
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS pac_officers (
+        id TEXT PRIMARY KEY,
+        full_name TEXT NOT NULL,
+        nia TEXT,
+        position TEXT NOT NULL,
+        department TEXT,
+        organization TEXT NOT NULL,
+        phone TEXT,
+        email TEXT,
+        photo_url TEXT,
+        period TEXT,
+        status TEXT DEFAULT 'Aktif',
+        unit_id TEXT,
+        unit_name TEXT,
+        order_index INTEGER DEFAULT 1,
+        bio TEXT,
+        updated_at TEXT DEFAULT (datetime('now'))
+      )`
+    )
+    .run();
+  await d1
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS app_sessions (
+        token TEXT PRIMARY KEY,
+        session_json TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      )`
+    )
+    .run();
 }
 
 async function readCol(env, key) {
@@ -243,26 +366,75 @@ async function createSession(env, user, impersonatedBy) {
       expirationTtl: SESSION_TTL_SECONDS,
     });
   }
+  const d1 = getD1(env);
+  if (d1) {
+    try {
+      await ensureD1Tables(env);
+      await d1
+        .prepare("INSERT OR REPLACE INTO app_sessions (token, session_json, expires_at) VALUES (?, ?, ?)")
+        .bind(token, JSON.stringify(session), expiresAt)
+        .run();
+    } catch {
+      // KV session remains active
+    }
+  }
   return session;
+}
+
+async function destroySession(token, env) {
+  if (!token) return;
+  const kv = getKv(env);
+  if (kv) {
+    try {
+      await kv.delete(`session:${token}`);
+    } catch {
+      // ignore
+    }
+  }
+  const d1 = getD1(env);
+  if (d1) {
+    try {
+      await d1.prepare("DELETE FROM app_sessions WHERE token = ?").bind(token).run();
+    } catch {
+      // ignore
+    }
+  }
 }
 
 async function getSession(request, env) {
   const token = extractBearer(request);
   if (!token) return null;
+  let session = null;
   const kv = getKv(env);
-  if (!kv) return null;
-  try {
-    const raw = await kv.get(`session:${token}`);
-    if (!raw) return null;
-    const session = JSON.parse(raw);
-    if (!session?.expiresAt || new Date(session.expiresAt).getTime() <= Date.now()) {
-      await kv.delete(`session:${token}`);
-      return null;
+  if (kv) {
+    try {
+      const raw = await kv.get(`session:${token}`);
+      if (raw) session = JSON.parse(raw);
+    } catch {
+      session = null;
     }
-    return session;
-  } catch {
+  }
+  if (!session) {
+    const d1 = getD1(env);
+    if (d1) {
+      try {
+        await ensureD1Tables(env);
+        const row = await d1
+          .prepare("SELECT session_json FROM app_sessions WHERE token = ?")
+          .bind(token)
+          .first();
+        if (row?.session_json) session = JSON.parse(row.session_json);
+      } catch {
+        session = null;
+      }
+    }
+  }
+  if (!session) return null;
+  if (!session?.expiresAt || new Date(session.expiresAt).getTime() <= Date.now()) {
+    await destroySession(token, env);
     return null;
   }
+  return session;
 }
 
 function filterCollection(key, data, session) {
@@ -356,6 +528,8 @@ export default {
       return new Response(null, { status: 204, headers: buildCorsHeaders(request, env) });
     }
 
+    try {
+
     // 1. Auth: Login
     if (pathname === "/api/auth/login" && request.method === "POST") {
       try {
@@ -414,8 +588,7 @@ export default {
     // 2. Auth: Logout
     if (pathname === "/api/auth/logout" && request.method === "POST") {
       const token = extractBearer(request);
-      const kv = getKv(env);
-      if (token && kv) await kv.delete(`session:${token}`);
+      await destroySession(token, env);
       return json(request, env, { ok: true });
     }
 
@@ -476,24 +649,154 @@ export default {
       return json(request, env, { success: true, user: toSafeUser({ ...session, id: session.userId }) });
     }
 
-    // 6. Officer detail lookup by ID or NIA
+    // 6. Officer detail lookup by ID, NIA, or slug (with D1 fallback)
     if (pathname.startsWith("/api/officers/") && request.method === "GET") {
-      const rawId = decodeURIComponent(pathname.replace("/api/officers/", "")).trim();
-      const normNia = rawId.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const rawId = safeDecodeParam(pathname.replace("/api/officers/", ""));
+      if (!rawId) return json(request, env, { error: "ID/NIA tidak valid" }, 400);
+      const lowerId = rawId.toLowerCase();
+      const normNia = lowerId.replace(/[^a-z0-9]/g, "");
+      const slug = slugifyId(rawId);
       const session = await getSession(request, env);
       const officers = await readCol(env, "officers");
-      const matched = Array.isArray(officers)
-        ? officers.find(
-            (o) =>
-              String(o?.id || "").toLowerCase() === rawId.toLowerCase() ||
-              (normNia && String(o?.nia || "").toLowerCase().replace(/[^a-z0-9]/g, "") === normNia)
-          )
+      let matched = Array.isArray(officers)
+        ? officers.find((o) => {
+            const oId = String(o?.id || "").trim();
+            const oName = String(o?.fullName || o?.full_name || "").trim();
+            return (
+              oId.toLowerCase() === lowerId ||
+              (slug && slugifyId(oId) === slug) ||
+              (normNia && String(o?.nia || "").toLowerCase().replace(/[^a-z0-9]/g, "") === normNia) ||
+              oName.toLowerCase() === lowerId ||
+              (slug && oName && slugifyId(oName) === slug)
+            );
+          })
         : null;
+      if (!matched) {
+        const d1 = getD1(env);
+        if (d1) {
+          try {
+            await ensureD1Tables(env);
+            const rows = await d1.prepare("SELECT * FROM pac_officers").all();
+            matched = (rows?.results || []).find((row) => {
+              const mapped = mapD1OfficerRow(row);
+              return (
+                mapped.id.toLowerCase() === lowerId ||
+                (slug && slugifyId(mapped.id) === slug) ||
+                (normNia && String(mapped.nia || "").toLowerCase().replace(/[^a-z0-9]/g, "") === normNia) ||
+                (mapped.fullName && mapped.fullName.toLowerCase() === lowerId) ||
+                (slug && mapped.fullName && slugifyId(mapped.fullName) === slug)
+              );
+            });
+          } catch {
+            matched = null;
+          }
+        }
+      }
       if (!matched) return json(request, env, { error: "Pengurus tidak ditemukan" }, 404);
-      if (matched.unitId && session && !isAdmin(session) && matched.unitId !== session.scopeId) {
+      const normalized = mapD1OfficerRow(matched);
+      const unitScope = getRecordScopeId(normalized);
+      if (
+        unitScope &&
+        session &&
+        !isAdmin(session) &&
+        unitScope.toLowerCase() !== String(session.scopeId || "").toLowerCase() &&
+        slugifyId(unitScope) !== slugifyId(session.scopeId)
+      ) {
         return json(request, env, { error: "Akses ditolak (403)" }, 403);
       }
-      return json(request, env, { officer: matched });
+      return json(request, env, { officer: normalized });
+    }
+
+    // 6b. Unit detail (with synced officers, SP docs, and activities)
+    if (pathname.startsWith("/api/units/") && request.method === "GET") {
+      const rawId = safeDecodeParam(pathname.replace("/api/units/", ""));
+      if (!rawId) return json(request, env, { error: "ID unit tidak valid" }, 400);
+      const lowerId = rawId.toLowerCase();
+      const slug = slugifyId(rawId);
+      const session = await getSession(request, env);
+      const units = await readCol(env, "units");
+      const unit = Array.isArray(units)
+        ? units.find((u) => {
+            const uId = String(u?.id || "").trim();
+            const uName = String(u?.name || "").trim();
+            const uVillage = String(u?.villageOrSchool || "").trim();
+            return (
+              uId.toLowerCase() === lowerId ||
+              (slug && slugifyId(uId) === slug) ||
+              uName.toLowerCase() === lowerId ||
+              (slug && slugifyId(uName) === slug) ||
+              uVillage.toLowerCase() === lowerId
+            );
+          })
+        : null;
+      if (!unit) return json(request, env, { error: "Ranting/PK tidak ditemukan" }, 404);
+      if (session && !isAdmin(session)) {
+        if (!session.scopeId || (String(unit.id) !== session.scopeId && slugifyId(unit.id) !== slugifyId(session.scopeId))) {
+          return json(request, env, { error: "Akses ditolak (403): Hanya dapat melihat detail & SP milik ranting sendiri." }, 403);
+        }
+      }
+      const officersRaw = await readCol(env, "officers");
+      const spRaw = await readCol(env, "spDocs");
+      const actsRaw = await readCol(env, "activities");
+      const officers = Array.isArray(officersRaw)
+        ? officersRaw.filter((o) => matchesUnit(o, unit)).map(mapD1OfficerRow)
+        : [];
+      const spDocs = Array.isArray(spRaw) ? spRaw.filter((s) => matchesUnit(s, unit)).map(normalizeSpDoc) : [];
+      const activities = Array.isArray(actsRaw)
+        ? actsRaw.filter((a) => matchesUnit(a, unit) && (session ? true : !a?.publicationStatus || a.publicationStatus === "PUBLISHED"))
+        : [];
+      return json(request, env, { unit, officers, spDocs, activities });
+    }
+
+    // 6c. SP documents list (normalized ranting_id/unit_id/unitId + 403 cross-ranting guard)
+    if (pathname === "/api/sp" && request.method === "GET") {
+      const session = await getSession(request, env);
+      const requestedScope = String(
+        url.searchParams.get("ranting_id") || url.searchParams.get("unit_id") || url.searchParams.get("unitId") || ""
+      ).trim();
+      if (session && !isAdmin(session)) {
+        if (!session.scopeId) return json(request, env, { error: "Akses ditolak (403)" }, 403);
+        if (requestedScope && requestedScope.toLowerCase() !== session.scopeId.toLowerCase() && slugifyId(requestedScope) !== slugifyId(session.scopeId)) {
+          return json(request, env, { error: "Akses ditolak (403): Tidak diizinkan mengakses SP ranting lain." }, 403);
+        }
+      }
+      const rawDocs = await readCol(env, "spDocs");
+      const docs = Array.isArray(rawDocs) ? rawDocs.map(normalizeSpDoc) : [];
+      const targetScope = session && !isAdmin(session) ? session.scopeId : requestedScope;
+      const results = targetScope
+        ? docs.filter((d) => getRecordScopeId(d).toLowerCase() === targetScope.toLowerCase() || slugifyId(getRecordScopeId(d)) === slugifyId(targetScope))
+        : docs;
+      return json(request, env, { results });
+    }
+
+    // 6d. Activity / News detail lookup by ID or slug
+    if (pathname.startsWith("/api/activities/") && request.method === "GET") {
+      const rawId = safeDecodeParam(pathname.replace("/api/activities/", ""));
+      if (!rawId) return json(request, env, { error: "ID kegiatan/berita tidak valid" }, 400);
+      const lowerId = rawId.toLowerCase();
+      const slug = slugifyId(rawId);
+      const session = await getSession(request, env);
+      const acts = await readCol(env, "activities");
+      const matched = Array.isArray(acts)
+        ? acts.find((a) => {
+            const aId = String(a?.id || "").trim();
+            const aTitle = String(a?.title || "").trim();
+            return (
+              aId.toLowerCase() === lowerId ||
+              (slug && slugifyId(aId) === slug) ||
+              aTitle.toLowerCase() === lowerId ||
+              (slug && slugifyId(aTitle) === slug)
+            );
+          })
+        : null;
+      if (!matched) return json(request, env, { error: "Berita/kegiatan tidak ditemukan" }, 404);
+      if (matched.publicationStatus === "DRAFT") {
+        const scopeId = getRecordScopeId(matched);
+        if (!session || (!isAdmin(session) && scopeId !== session.scopeId)) {
+          return json(request, env, { error: "Akses ditolak (403)" }, 403);
+        }
+      }
+      return json(request, env, { activity: matched });
     }
 
     // 7. Reset state (super_admin ONLY)
@@ -606,10 +909,19 @@ export default {
     }
 
     // 10. Serve static assets & safe SPA fallback
+    if (!env?.ASSETS || typeof env.ASSETS.fetch !== "function") {
+      return json(request, env, { error: "Binding ASSETS belum terkonfigurasi" }, 500);
+    }
     const assetRes = await env.ASSETS.fetch(request);
     if (assetRes.status === 404 && request.method === "GET" && !pathname.includes(".")) {
       return env.ASSETS.fetch(new Request(new URL("/index.html", url.origin), request));
     }
     return assetRes;
+    } catch (err) {
+      if (pathname.startsWith("/api/")) {
+        return json(request, env, { error: err?.message || "Internal server error" }, 500);
+      }
+      return new Response("Internal Server Error", { status: 500 });
+    }
   },
 };
