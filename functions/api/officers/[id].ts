@@ -1,11 +1,13 @@
 import type { PagesContext } from '../_types';
 import {
   buildCorsHeaders,
+  canSessionAccessTab,
   ensureD1Tables,
   getD1,
   getRecordScopeId,
   getSession,
   isAdminSession,
+  isSessionReadOnly,
   jsonResponse,
   mapD1OfficerRow,
   readCollection,
@@ -90,6 +92,18 @@ export async function onRequestDelete(context: PagesContext<'id'>) {
   const session = await getSession(request, env);
   if (!session) {
     return jsonResponse(request, { error: 'Autentikasi diperlukan (401)' }, 401, env);
+  }
+  if (
+    isSessionReadOnly(session) ||
+    !canSessionAccessTab(session, 'pac-officers') ||
+    session.permissions?.canDelete === false
+  ) {
+    return jsonResponse(
+      request,
+      { error: 'Akses ditolak (403): Akun Anda tidak memiliki izin menghapus pengurus.' },
+      403,
+      env
+    );
   }
 
   try {

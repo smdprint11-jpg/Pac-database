@@ -3,9 +3,11 @@ import { useApp } from '../../context/AppContext';
 import {
   canAccessTab,
   getUserRoleLabel,
+  hasCustomAccessRestrictions,
   isAdminRole,
   isBranchRole,
   isSuperAdmin,
+  isUserReadOnly,
   LOCAL_FALLBACK_IMAGES,
   handleImageError,
 } from '../../utils/rbac';
@@ -48,6 +50,7 @@ import {
   Send,
   Plus,
   KeyRound,
+  ShieldAlert,
 } from 'lucide-react';
 
 interface DashboardLayoutProps {
@@ -128,7 +131,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
       id: 'dashboard',
       label: menuLabels.overview || 'Dashboard Utama',
       icon: <LayoutDashboard className="w-4 h-4" />,
-      allowed: true,
     },
     {
       id: 'pac-officers',
@@ -136,69 +138,58 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
         ? 'Pengurus Unit'
         : menuLabels.pacOfficers || 'Pengurus PAC',
       icon: <UserCheck className="w-4 h-4" />,
-      allowed: true,
     },
     {
       id: 'branches',
       label: isBranchUser ? 'Profil Organisasi' : menuLabels.branches || 'Ranting & PK',
       icon: <Building2 className="w-4 h-4" />,
-      allowed: true,
     },
     {
       id: 'members',
       label: menuLabels.members || 'Database Anggota',
       icon: <Users className="w-4 h-4" />,
-      allowed: true,
     },
     {
       id: 'supervisors',
       label: menuLabels.supervisors || 'Pelindung & Pembina',
       icon: <Award className="w-4 h-4" />,
-      allowed: isAdmin,
     },
     {
       id: 'sp',
       label: menuLabels.spDocuments || 'Dokumen & Upload SP',
       icon: <FileText className="w-4 h-4" />,
-      allowed: true,
     },
     {
       id: 'activities',
       label: menuLabels.activities || 'Berita & Kegiatan',
       icon: <Calendar className="w-4 h-4" />,
-      allowed: true,
     },
     {
       id: 'scoring-config',
       label: menuLabels.scoring || 'Statistik & Penilaian',
       icon: <BarChart3 className="w-4 h-4" />,
-      allowed: true,
     },
     {
       id: 'user-management',
       label: menuLabels.users || 'Manajemen User',
       icon: <ShieldCheck className="w-4 h-4" />,
-      allowed: isAdmin,
     },
     {
       id: 'settings',
       label: menuLabels.websiteSettings || 'Pengaturan Website',
       icon: <Settings className="w-4 h-4" />,
-      allowed: isAdmin,
     },
     {
       id: 'display-order',
       label: menuLabels.displayOrder || 'Urutan & Nama Tampil',
       icon: <ArrowUpDown className="w-4 h-4" />,
-      allowed: isAdmin,
     },
     {
       id: 'logs',
       label: menuLabels.logs || 'Log Aktivitas',
       icon: <Clock className="w-4 h-4" />,
-      allowed: isAdmin,
     },
-  ].filter((item) => item.allowed);
+  ].filter((item) => canAccessTab(currentUser, item.id));
 
   const handleSelectTab = (tabId: string) => {
     if (!canAccessTab(currentUser, tabId)) {
@@ -713,7 +704,54 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
 
         {/* Scrollable Workspace Body */}
         <main className="flex-1 p-3 sm:p-5 lg:p-6 overflow-y-auto">
-          <div className="max-w-7xl mx-auto">{renderActiveView()}</div>
+          <div className="max-w-7xl mx-auto">
+            {hasCustomAccessRestrictions(currentUser) && (
+              <div className="mb-4 p-3.5 rounded-2xl glass-tint border border-amber-300/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#12211A]">
+                <div className="flex items-start sm:items-center gap-2.5">
+                  <span className="glass-icon w-8 h-8 rounded-xl text-amber-700 shrink-0">
+                    <ShieldAlert className="w-4 h-4" />
+                  </span>
+                  <div>
+                    <div className="font-bold text-[#12211A]">
+                      {isUserReadOnly(currentUser)
+                        ? 'Mode Baca Saja Aktif (Dibatasi oleh Super Admin)'
+                        : 'Pembatasan Akses Akun Aktif'}
+                    </div>
+                    <p className="text-[11px] text-[#465950] mt-0.5">
+                      {currentUser?.accessNotes
+                        ? currentUser.accessNotes
+                        : isUserReadOnly(currentUser)
+                        ? 'Anda dapat memantau dan melihat data sesuai izin, namun penambahan, edit, dan hapus data dinonaktifkan.'
+                        : 'Sebagian menu atau aksi CRUD dibatasi sesuai kebijakan Super Admin.'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5 shrink-0">
+                  {currentUser?.permissions?.readOnly && (
+                    <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200 font-bold text-[10px]">
+                      READ-ONLY
+                    </span>
+                  )}
+                  {!currentUser?.permissions?.readOnly && currentUser?.permissions?.canCreate === false && (
+                    <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200 font-semibold text-[10px]">
+                      Tanpa Tambah
+                    </span>
+                  )}
+                  {!currentUser?.permissions?.readOnly && currentUser?.permissions?.canEdit === false && (
+                    <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200 font-semibold text-[10px]">
+                      Tanpa Edit
+                    </span>
+                  )}
+                  {!currentUser?.permissions?.readOnly && currentUser?.permissions?.canDelete === false && (
+                    <span className="px-2 py-0.5 rounded-md bg-red-100 text-red-700 border border-red-200 font-semibold text-[10px]">
+                      Tanpa Hapus
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+            {renderActiveView()}
+          </div>
         </main>
       </div>
 

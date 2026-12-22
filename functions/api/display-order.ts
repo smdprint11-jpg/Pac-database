@@ -1,11 +1,13 @@
 import type { PagesContext } from './_types';
 import {
   buildCorsHeaders,
+  canSessionAccessTab,
   ensureD1Tables,
   getD1,
   getRecordScopeId,
   getSession,
   isAdminSession,
+  isSessionReadOnly,
   jsonResponse,
   mapD1OfficerRow,
   readCollection,
@@ -16,6 +18,14 @@ const DEFAULT_SECTION_ORDER = ['pengurus', 'rantingPk', 'kegiatan', 'galeri'];
 const ALLOWED_SECTION_SET = new Set(DEFAULT_SECTION_ORDER);
 const ALLOWED_NAV_KEYS = ['beranda', 'profil', 'pengurus', 'rantingPk', 'kegiatan', 'galeri', 'kontak'];
 const ALLOWED_TITLE_KEYS = [
+  'profilTitle',
+  'profilSubtitle',
+  'ketuaTitle',
+  'ketuaSubtitle',
+  'pelindungTitle',
+  'pelindungSubtitle',
+  'pembinaTitle',
+  'pembinaSubtitle',
   'pengurusTitle',
   'pengurusSubtitle',
   'rantingPkTitle',
@@ -24,8 +34,99 @@ const ALLOWED_TITLE_KEYS = [
   'kegiatanSubtitle',
   'galeriTitle',
   'galeriSubtitle',
+  'kontakTitle',
+  'kontakSubtitle',
 ];
 const ALLOWED_UNIT_STATUS = new Set(['AKTIF', 'TIDAK_AKTIF', 'PERLU_PERHATIAN']);
+const ALLOWED_CARD_SIZES = new Set(['sm', 'md', 'lg']);
+const ALLOWED_CARD_ASPECTS = new Set(['3/4', '1/1', '4/3']);
+const ALLOWED_HERO_HEIGHTS = new Set(['compact', 'normal', 'tall']);
+const ALLOWED_VISIBILITY_KEYS = [
+  'hero',
+  'quickStats',
+  'profil',
+  'ketuaEstafet',
+  'pelindungPembina',
+  'pengurus',
+  'rantingPk',
+  'kegiatan',
+  'galeri',
+  'kontak',
+];
+
+function sanitizeLandingLayout(input: unknown, existing: Record<string, any> = {}): Record<string, any> {
+  const prev = existing && typeof existing === 'object' ? existing : {};
+  if (!input || typeof input !== 'object') return prev;
+  const raw = input as Record<string, any>;
+  const out: Record<string, any> = { ...prev };
+
+  if (raw.heroBadgeOverride !== undefined) out.heroBadgeOverride = cleanText(raw.heroBadgeOverride, 80);
+  if (raw.heroTitleOverride !== undefined) out.heroTitleOverride = cleanText(raw.heroTitleOverride, 180);
+  if (raw.heroDescriptionOverride !== undefined) out.heroDescriptionOverride = cleanText(raw.heroDescriptionOverride, 400);
+  if (raw.heroOfficerSectionTitle !== undefined) out.heroOfficerSectionTitle = cleanText(raw.heroOfficerSectionTitle, 120);
+
+  if (raw.heroHeight !== undefined && ALLOWED_HERO_HEIGHTS.has(String(raw.heroHeight))) {
+    out.heroHeight = String(raw.heroHeight);
+  }
+  if (raw.heroTextAlign === 'left' || raw.heroTextAlign === 'center') {
+    out.heroTextAlign = raw.heroTextAlign;
+  }
+  if (raw.heroOfficerSliderPosition === 'bottom' || raw.heroOfficerSliderPosition === 'right' || raw.heroOfficerSliderPosition === 'hidden') {
+    out.heroOfficerSliderPosition = raw.heroOfficerSliderPosition;
+  }
+  if (raw.heroOfficerCardSize !== undefined && ALLOWED_CARD_SIZES.has(String(raw.heroOfficerCardSize))) {
+    out.heroOfficerCardSize = String(raw.heroOfficerCardSize);
+  }
+  if (raw.heroOfficerPerSlide !== undefined) {
+    const n = Number(raw.heroOfficerPerSlide);
+    if (n === 1 || n === 2 || n === 3) out.heroOfficerPerSlide = n;
+  }
+  for (const msKey of ['heroAutoPlayMs', 'heroOfficerAutoPlayMs', 'leadershipAutoPlayMs']) {
+    if (raw[msKey] !== undefined) {
+      const ms = Number(raw[msKey]);
+      if (Number.isFinite(ms)) {
+        out[msKey] = ms <= 0 ? 0 : Math.max(2000, Math.min(15000, Math.round(ms)));
+      }
+    }
+  }
+  if (raw.aboutColumnsOrder === 'history_first' || raw.aboutColumnsOrder === 'vision_first') {
+    out.aboutColumnsOrder = raw.aboutColumnsOrder;
+  }
+  if (raw.leadershipColumnsOrder === 'ketua_first' || raw.leadershipColumnsOrder === 'patron_first') {
+    out.leadershipColumnsOrder = raw.leadershipColumnsOrder;
+  }
+  if (raw.ketuaCardSize !== undefined && ALLOWED_CARD_SIZES.has(String(raw.ketuaCardSize))) {
+    out.ketuaCardSize = String(raw.ketuaCardSize);
+  }
+  if (raw.ketuaCardAspect !== undefined && ALLOWED_CARD_ASPECTS.has(String(raw.ketuaCardAspect))) {
+    out.ketuaCardAspect = String(raw.ketuaCardAspect);
+  }
+  if (raw.ketuaPerSlide !== undefined) {
+    const n = Number(raw.ketuaPerSlide);
+    if (n === 1 || n === 2) out.ketuaPerSlide = n;
+  }
+  if (raw.patronCardSize !== undefined && ALLOWED_CARD_SIZES.has(String(raw.patronCardSize))) {
+    out.patronCardSize = String(raw.patronCardSize);
+  }
+  if (raw.patronCardAspect !== undefined && ALLOWED_CARD_ASPECTS.has(String(raw.patronCardAspect))) {
+    out.patronCardAspect = String(raw.patronCardAspect);
+  }
+  if (raw.patronPerSlide !== undefined) {
+    const n = Number(raw.patronPerSlide);
+    if (n === 1 || n === 2) out.patronPerSlide = n;
+  }
+  if (raw.sectionVisibility && typeof raw.sectionVisibility === 'object') {
+    const nextVis: Record<string, boolean> = { ...(prev.sectionVisibility || {}) };
+    for (const vKey of ALLOWED_VISIBILITY_KEYS) {
+      if (raw.sectionVisibility[vKey] !== undefined) {
+        nextVis[vKey] = Boolean(raw.sectionVisibility[vKey]);
+      }
+    }
+    out.sectionVisibility = nextVis;
+  }
+
+  return out;
+}
 
 function normalizeOrder(order: unknown): string[] {
   const result: string[] = [];
@@ -89,6 +190,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
         sectionOrder: normalizeOrder(settings.sectionOrder),
         navMenuLabels: settings.navMenuLabels || {},
         sectionTitles: settings.sectionTitles || {},
+        landingLayout: settings.landingLayout || {},
         officers: pacOfficers,
         units,
         updatedAt: settings.displayConfigUpdatedAt || null,
@@ -118,8 +220,20 @@ async function handleSaveDisplayOrder(context: PagesContext): Promise<Response> 
       request,
       {
         error:
-          'Akses ditolak (403): Hanya super_admin atau admin_pac yang diizinkan mengubah urutan dan nama tampil.',
+          'Akses ditolak (403): Hanya super_admin atau admin_pac yang diizinkan mengubah urutan dan tata letak tampil.',
       },
+      403,
+      env
+    );
+  }
+  if (
+    !canSessionAccessTab(session, 'display-order') ||
+    isSessionReadOnly(session) ||
+    session.permissions?.canEdit === false
+  ) {
+    return jsonResponse(
+      request,
+      { error: 'Akses ditolak (403): Akun Anda dibatasi oleh Super Admin untuk mengubah tata letak.' },
       403,
       env
     );
@@ -140,7 +254,7 @@ async function handleSaveDisplayOrder(context: PagesContext): Promise<Response> 
     const currentOfficers = Array.isArray(currentOfficersRaw) ? [...currentOfficersRaw] : [];
     const currentUnits = Array.isArray(currentUnitsRaw) ? [...currentUnitsRaw] : [];
 
-    // 1. Update section order & menu/section labels
+    // 1. Update section order, menu/section labels, & landing layout
     const nextSettings: Record<string, any> = {
       ...currentSettings,
       sectionOrder:
@@ -149,6 +263,7 @@ async function handleSaveDisplayOrder(context: PagesContext): Promise<Response> 
           : normalizeOrder(currentSettings.sectionOrder),
       navMenuLabels: { ...(currentSettings.navMenuLabels || {}) },
       sectionTitles: { ...(currentSettings.sectionTitles || {}) },
+      landingLayout: sanitizeLandingLayout(body.landingLayout, currentSettings.landingLayout),
       displayConfigUpdatedAt: updatedAt,
       displayConfigUpdatedBy: updatedBy,
     };
@@ -166,7 +281,11 @@ async function handleSaveDisplayOrder(context: PagesContext): Promise<Response> 
       for (const key of ALLOWED_TITLE_KEYS) {
         if (body.sectionTitles[key] !== undefined) {
           const val = cleanText(body.sectionTitles[key], 240);
-          if (val) nextSettings.sectionTitles[key] = val;
+          if (val) {
+            nextSettings.sectionTitles[key] = val;
+          } else {
+            delete nextSettings.sectionTitles[key];
+          }
         }
       }
     }

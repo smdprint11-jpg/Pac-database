@@ -281,51 +281,73 @@ const MainApp: React.FC = () => {
               />
             ) : (
               <>
-                <HeroCarousel onOpenLogin={() => setIsLoginModalOpen(true)} />
-                <QuickStats onSelectUnit={(unitId) => setInitialUnitDetailId(unitId)} />
-                <AboutSection
-                  onOpenDedicatedPage={(page) => handleSmoothPageChange(page)}
-                />
-                {normalizeSectionOrder(settings.sectionOrder).map((sectionKey) => {
-                  switch (sectionKey) {
-                    case 'pengurus':
-                      return (
-                        <LeadershipSection
-                          key="pengurus"
-                          initialDetailId={initialOfficerDetailId}
-                          onClearDetailId={() => setInitialOfficerDetailId(null)}
-                          onViewAll={() => handleSmoothPageChange('pengurus')}
+                {(() => {
+                  const vis = settings.landingLayout?.sectionVisibility || {};
+                  const showProfilBlock =
+                    vis.profil !== false ||
+                    vis.ketuaEstafet !== false ||
+                    vis.pelindungPembina !== false;
+
+                  return (
+                    <>
+                      {vis.hero !== false && (
+                        <HeroCarousel onOpenLogin={() => setIsLoginModalOpen(true)} />
+                      )}
+                      {vis.quickStats !== false && (
+                        <QuickStats onSelectUnit={(unitId) => setInitialUnitDetailId(unitId)} />
+                      )}
+                      {showProfilBlock && (
+                        <AboutSection
+                          onOpenDedicatedPage={(page) => handleSmoothPageChange(page)}
                         />
-                      );
-                    case 'rantingPk':
-                      return (
-                        <DirectorySection
-                          key="rantingPk"
-                          initialDetailId={initialUnitDetailId}
-                          onClearDetailId={() => setInitialUnitDetailId(null)}
-                        />
-                      );
-                    case 'kegiatan':
-                      return (
-                        <NewsSection
-                          key="kegiatan"
-                          initialDetailId={initialNewsDetailId}
-                          onClearDetailId={() => setInitialNewsDetailId(null)}
-                          onViewAll={() => handleSmoothPageChange('berita')}
-                        />
-                      );
-                    case 'galeri':
-                      return (
-                        <GallerySection
-                          key="galeri"
-                          onViewAll={() => handleSmoothPageChange('galeri')}
-                        />
-                      );
-                    default:
-                      return null;
-                  }
-                })}
-                <ContactSection />
+                      )}
+                      {normalizeSectionOrder(settings.sectionOrder).map((sectionKey) => {
+                        switch (sectionKey) {
+                          case 'pengurus':
+                            if (vis.pengurus === false) return null;
+                            return (
+                              <LeadershipSection
+                                key="pengurus"
+                                initialDetailId={initialOfficerDetailId}
+                                onClearDetailId={() => setInitialOfficerDetailId(null)}
+                                onViewAll={() => handleSmoothPageChange('pengurus')}
+                              />
+                            );
+                          case 'rantingPk':
+                            if (vis.rantingPk === false) return null;
+                            return (
+                              <DirectorySection
+                                key="rantingPk"
+                                initialDetailId={initialUnitDetailId}
+                                onClearDetailId={() => setInitialUnitDetailId(null)}
+                              />
+                            );
+                          case 'kegiatan':
+                            if (vis.kegiatan === false) return null;
+                            return (
+                              <NewsSection
+                                key="kegiatan"
+                                initialDetailId={initialNewsDetailId}
+                                onClearDetailId={() => setInitialNewsDetailId(null)}
+                                onViewAll={() => handleSmoothPageChange('berita')}
+                              />
+                            );
+                          case 'galeri':
+                            if (vis.galeri === false) return null;
+                            return (
+                              <GallerySection
+                                key="galeri"
+                                onViewAll={() => handleSmoothPageChange('galeri')}
+                              />
+                            );
+                          default:
+                            return null;
+                        }
+                      })}
+                      {vis.kontak !== false && <ContactSection />}
+                    </>
+                  );
+                })()}
               </>
             )}
           </main>

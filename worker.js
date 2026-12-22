@@ -66,6 +66,138 @@ function isAdmin(session) {
   return !!session && (session.canonicalRole === "super_admin" || session.canonicalRole === "admin_pac");
 }
 
+function isSessionReadOnly(session) {
+  if (!session || isSuperAdmin(session)) return false;
+  return !!session.permissions?.readOnly;
+}
+
+function canSessionAccessTab(session, tabId) {
+  if (!session) return false;
+  if (isSuperAdmin(session)) return true;
+  const cleanTab = String(tabId || "").trim();
+  const normalizedTab = cleanTab === "pk-units" ? "branches" : cleanTab;
+  const adminOnlyTabs = new Set([
+    "supervisors",
+    "user-management",
+    "settings",
+    "display-order",
+    "logs",
+  ]);
+  if (!isAdmin(session) && adminOnlyTabs.has(normalizedTab)) return false;
+  if (normalizedTab === "dashboard") return true;
+
+  const restricted = Array.isArray(session.restrictedTabs) ? session.restrictedTabs : [];
+  if (restricted.includes(normalizedTab) || restricted.includes(cleanTab)) return false;
+
+  const allowed = Array.isArray(session.allowedTabs)
+    ? session.allowedTabs.filter(Boolean)
+    : [];
+  if (allowed.length > 0) {
+    return allowed.includes(normalizedTab) || allowed.includes(cleanTab);
+  }
+  return true;
+}
+
+function canSessionWriteCollection(session, collectionKey) {
+  if (!session) return { ok: false, error: "Autentikasi diperlukan (401)." };
+  if (isSuperAdmin(session)) return { ok: true };
+  if (collectionKey === "logs" || collectionKey === "notifications") return { ok: true };
+  if (isSessionReadOnly(session)) {
+    return { ok: false, error: "Akses ditolak (403): Akun Anda dalam mode Baca Saja oleh Super Admin." };
+  }
+  const p = session.permissions;
+  if (p && p.canCreate === false && p.canEdit === false) {
+    return { ok: false, error: "Akses ditolak (403): Izin perubahan data dinonaktifkan oleh Super Admin." };
+  }
+  const keyToTabMap = {
+    settings: "settings",
+    slides: "settings",
+    supervisors: "supervisors",
+    alumni: "supervisors",
+    users: "user-management",
+    weights: "scoring-config",
+    officers: "pac-officers",
+    members: "members",
+    spDocs: "sp",
+    activities: "activities",
+  };
+  if (collectionKey === "units") {
+    const hasUnitRelatedTab =
+      canSessionAccessTab(session, "branches") ||
+      canSessionAccessTab(session, "sp") ||
+      canSessionAccessTab(session, "members") ||
+      canSessionAccessTab(session, "pac-officers") ||
+      canSessionAccessTab(session, "activities");
+    if (!hasUnitRelatedTab) {
+      return { ok: false, error: "Akses ditolak (403): Menu Ranting & PK dibatasi untuk akun Anda." };
+    }
+    return { ok: true };
+  }
+  const mappedTab = keyToTabMap[collectionKey];
+  if (mappedTab && !canSessionAccessTab(session, mappedTab)) {
+    return { ok: false, error: `Akses ditolak (403): Akses ke menu ${mappedTab} dibatasi oleh Super Admin.` };
+  }
+  return { ok: true };
+}
+
+function validateUsersMutationBySession(incomingUsers, existingUsers, session) {
+  if (isSuperAdmin(session)) return { ok: true };
+  if (!isAdmin(session) || !canSessionAccessTab(session, "user-management")) {
+    return { ok: false, error: "Akses ditolak (403): Anda tidak memiliki izin mengelola akun pengguna." };
+  }
+  if (!Array.isArray(incomingUsers)) {
+    return { ok: false, error: "Format data pengguna tidak valid." };
+  }
+  const prevList = Array.isArray(existingUsers) ? existingUsers : [];
+  const prevById = new Map();
+  for (const prev of prevList) {
+    if (prev && prev.id) prevById.set(String(prev.id), prev);
+  }
+  const incomingById = new Map();
+  for (const u of incomingUsers) {
+    if (!u || typeof u !== "object") continue;
+    const uid = String(u.id || "").trim();
+    if (uid) incomingById.set(uid, u);
+    const prev = uid ? prevById.get(uid) : null;
+    const prevRole = prev ? normalizeCanonicalRole(prev.role) : null;
+    const nextRole = normalizeCanonicalRole(u.role);
+    if (nextRole === "super_admin" && prevRole !== "super_admin") {
+      return { ok: false, error: "Akses ditolak (403): Hanya Super Admin yang dapat menetapkan peran Super Admin." };
+    }
+    if (prev && prevRole === "super_admin") {
+      const sameUser =
+        normalizeLoginIdentifier(prev.username) === normalizeLoginIdentifier(u.username) &&
+        String(prev.fullName || "") === String(u.fullName || "") &&
+        nextRole === "super_admin" &&
+        Boolean(prev.isActive) === Boolean(u.isActive) &&
+        !(typeof u.password === "string" && u.password.trim());
+      if (!sameUser) {
+        return { ok: false, error: "Akses ditolak (403): Hanya Super Admin yang dapat mengubah akun Super Admin." };
+      }
+    }
+    const prevRestricted = JSON.stringify(prev?.restrictedTabs || []);
+    const nextRestricted = JSON.stringify(u.restrictedTabs || []);
+    const prevAllowed = JSON.stringify(prev?.allowedTabs || []);
+    const nextAllowed = JSON.stringify(u.allowedTabs || []);
+    const prevPerm = JSON.stringify(prev?.permissions || {});
+    const nextPerm = JSON.stringify(u.permissions || {});
+    const hasAccessFieldChange = prev
+      ? prevRestricted !== nextRestricted || prevAllowed !== nextAllowed || prevPerm !== nextPerm
+      : (Array.isArray(u.restrictedTabs) && u.restrictedTabs.length > 0) ||
+        (Array.isArray(u.allowedTabs) && u.allowedTabs.length > 0) ||
+        (u.permissions && Object.keys(u.permissions).length > 0);
+    if (hasAccessFieldChange) {
+      return { ok: false, error: "Akses ditolak (403): Hanya Super Admin yang dapat mengatur pembatasan akses per akun." };
+    }
+  }
+  for (const prev of prevList) {
+    if (normalizeCanonicalRole(prev?.role) === "super_admin" && !incomingById.has(String(prev.id))) {
+      return { ok: false, error: "Akses ditolak (403): Akun Super Admin tidak dapat dihapus oleh Admin PAC." };
+    }
+  }
+  return { ok: true };
+}
+
 function buildCorsHeaders(request, env) {
   const reqUrl = new URL(request.url);
   const origin = request.headers.get("Origin") || "";
@@ -438,17 +570,38 @@ async function createSession(env, user, impersonatedBy) {
   const token = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
   const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString();
   const scopeId = String(user.scopeId || user.targetUnitId || "").trim();
+  const canonicalRole = normalizeCanonicalRole(user.role);
+  const cleanPerms =
+    canonicalRole === "super_admin"
+      ? undefined
+      : user.permissions && typeof user.permissions === "object"
+      ? {
+          readOnly: Boolean(user.permissions.readOnly),
+          canCreate: user.permissions.canCreate !== false,
+          canEdit: user.permissions.canEdit !== false,
+          canDelete: user.permissions.canDelete !== false,
+        }
+      : undefined;
   const session = {
     token,
     userId: String(user.id),
     username: String(user.username),
     fullName: String(user.fullName || user.username),
     role: String(user.role || "operator_ranting"),
-    canonicalRole: normalizeCanonicalRole(user.role),
+    canonicalRole,
     scopeId,
     unitName: user.targetUnitName ? String(user.targetUnitName) : undefined,
     unitType: user.targetUnitType ? String(user.targetUnitType) : undefined,
     email: user.email ? String(user.email) : undefined,
+    allowedTabs:
+      canonicalRole !== "super_admin" && Array.isArray(user.allowedTabs)
+        ? user.allowedTabs.map((t) => String(t).trim()).filter(Boolean)
+        : undefined,
+    restrictedTabs:
+      canonicalRole !== "super_admin" && Array.isArray(user.restrictedTabs)
+        ? user.restrictedTabs.map((t) => String(t).trim()).filter(Boolean)
+        : undefined,
+    permissions: cleanPerms,
     impersonatedBy: impersonatedBy || undefined,
     expiresAt,
   };
@@ -1119,6 +1272,14 @@ export default {
       const ALLOWED_ORDER_SET = new Set(DEFAULT_ORDER);
       const ALLOWED_NAV_KEYS = ["beranda", "profil", "pengurus", "rantingPk", "kegiatan", "galeri", "kontak"];
       const ALLOWED_TITLE_KEYS = [
+        "profilTitle",
+        "profilSubtitle",
+        "ketuaTitle",
+        "ketuaSubtitle",
+        "pelindungTitle",
+        "pelindungSubtitle",
+        "pembinaTitle",
+        "pembinaSubtitle",
         "pengurusTitle",
         "pengurusSubtitle",
         "rantingPkTitle",
@@ -1127,8 +1288,25 @@ export default {
         "kegiatanSubtitle",
         "galeriTitle",
         "galeriSubtitle",
+        "kontakTitle",
+        "kontakSubtitle",
       ];
       const ALLOWED_UNIT_STATUS = new Set(["AKTIF", "TIDAK_AKTIF", "PERLU_PERHATIAN"]);
+      const ALLOWED_CARD_SIZES = new Set(["sm", "md", "lg"]);
+      const ALLOWED_CARD_ASPECTS = new Set(["3/4", "1/1", "4/3"]);
+      const ALLOWED_HERO_HEIGHTS = new Set(["compact", "normal", "tall"]);
+      const ALLOWED_VISIBILITY_KEYS = [
+        "hero",
+        "quickStats",
+        "profil",
+        "ketuaEstafet",
+        "pelindungPembina",
+        "pengurus",
+        "rantingPk",
+        "kegiatan",
+        "galeri",
+        "kontak",
+      ];
       const normalizeOrder = (order) => {
         const res = [];
         if (Array.isArray(order)) {
@@ -1156,6 +1334,53 @@ export default {
           })
           .map((e) => e.item);
       const cleanStr = (v, max = 180) => String(v ?? "").trim().slice(0, max);
+      const sanitizeLandingLayout = (input, existing = {}) => {
+        const prev = existing && typeof existing === "object" ? existing : {};
+        if (!input || typeof input !== "object") return prev;
+        const out = { ...prev };
+        if (input.heroBadgeOverride !== undefined) out.heroBadgeOverride = cleanStr(input.heroBadgeOverride, 80);
+        if (input.heroTitleOverride !== undefined) out.heroTitleOverride = cleanStr(input.heroTitleOverride, 180);
+        if (input.heroDescriptionOverride !== undefined) out.heroDescriptionOverride = cleanStr(input.heroDescriptionOverride, 400);
+        if (input.heroOfficerSectionTitle !== undefined) out.heroOfficerSectionTitle = cleanStr(input.heroOfficerSectionTitle, 120);
+        if (input.heroHeight !== undefined && ALLOWED_HERO_HEIGHTS.has(String(input.heroHeight))) out.heroHeight = String(input.heroHeight);
+        if (input.heroTextAlign === "left" || input.heroTextAlign === "center") out.heroTextAlign = input.heroTextAlign;
+        if (input.heroOfficerSliderPosition === "bottom" || input.heroOfficerSliderPosition === "right" || input.heroOfficerSliderPosition === "hidden") {
+          out.heroOfficerSliderPosition = input.heroOfficerSliderPosition;
+        }
+        if (input.heroOfficerCardSize !== undefined && ALLOWED_CARD_SIZES.has(String(input.heroOfficerCardSize))) out.heroOfficerCardSize = String(input.heroOfficerCardSize);
+        if (input.heroOfficerPerSlide !== undefined) {
+          const n = Number(input.heroOfficerPerSlide);
+          if (n === 1 || n === 2 || n === 3) out.heroOfficerPerSlide = n;
+        }
+        for (const msKey of ["heroAutoPlayMs", "heroOfficerAutoPlayMs", "leadershipAutoPlayMs"]) {
+          if (input[msKey] !== undefined) {
+            const ms = Number(input[msKey]);
+            if (Number.isFinite(ms)) out[msKey] = ms <= 0 ? 0 : Math.max(2000, Math.min(15000, Math.round(ms)));
+          }
+        }
+        if (input.aboutColumnsOrder === "history_first" || input.aboutColumnsOrder === "vision_first") out.aboutColumnsOrder = input.aboutColumnsOrder;
+        if (input.leadershipColumnsOrder === "ketua_first" || input.leadershipColumnsOrder === "patron_first") out.leadershipColumnsOrder = input.leadershipColumnsOrder;
+        if (input.ketuaCardSize !== undefined && ALLOWED_CARD_SIZES.has(String(input.ketuaCardSize))) out.ketuaCardSize = String(input.ketuaCardSize);
+        if (input.ketuaCardAspect !== undefined && ALLOWED_CARD_ASPECTS.has(String(input.ketuaCardAspect))) out.ketuaCardAspect = String(input.ketuaCardAspect);
+        if (input.ketuaPerSlide !== undefined) {
+          const n = Number(input.ketuaPerSlide);
+          if (n === 1 || n === 2) out.ketuaPerSlide = n;
+        }
+        if (input.patronCardSize !== undefined && ALLOWED_CARD_SIZES.has(String(input.patronCardSize))) out.patronCardSize = String(input.patronCardSize);
+        if (input.patronCardAspect !== undefined && ALLOWED_CARD_ASPECTS.has(String(input.patronCardAspect))) out.patronCardAspect = String(input.patronCardAspect);
+        if (input.patronPerSlide !== undefined) {
+          const n = Number(input.patronPerSlide);
+          if (n === 1 || n === 2) out.patronPerSlide = n;
+        }
+        if (input.sectionVisibility && typeof input.sectionVisibility === "object") {
+          const nextVis = { ...(prev.sectionVisibility || {}) };
+          for (const vKey of ALLOWED_VISIBILITY_KEYS) {
+            if (input.sectionVisibility[vKey] !== undefined) nextVis[vKey] = Boolean(input.sectionVisibility[vKey]);
+          }
+          out.sectionVisibility = nextVis;
+        }
+        return out;
+      };
 
       if (request.method === "GET") {
         const settings = (await readCol(env, "settings")) || {};
@@ -1170,6 +1395,7 @@ export default {
           sectionOrder: normalizeOrder(settings.sectionOrder),
           navMenuLabels: settings.navMenuLabels || {},
           sectionTitles: settings.sectionTitles || {},
+          landingLayout: settings.landingLayout || {},
           officers: pacOfficers,
           units,
           updatedAt: settings.displayConfigUpdatedAt || null,
@@ -1186,8 +1412,20 @@ export default {
             env,
             {
               error:
-                "Akses ditolak (403): Hanya super_admin atau admin_pac yang diizinkan mengubah urutan dan nama tampil.",
+                "Akses ditolak (403): Hanya super_admin atau admin_pac yang diizinkan mengubah urutan dan tata letak tampil.",
             },
+            403
+          );
+        }
+        if (
+          !canSessionAccessTab(session, "display-order") ||
+          isSessionReadOnly(session) ||
+          session.permissions?.canEdit === false
+        ) {
+          return json(
+            request,
+            env,
+            { error: "Akses ditolak (403): Akun Anda dibatasi oleh Super Admin untuk mengubah tata letak." },
             403
           );
         }
@@ -1212,6 +1450,7 @@ export default {
               : normalizeOrder(currentSettings.sectionOrder),
           navMenuLabels: { ...(currentSettings.navMenuLabels || {}) },
           sectionTitles: { ...(currentSettings.sectionTitles || {}) },
+          landingLayout: sanitizeLandingLayout(body.landingLayout, currentSettings.landingLayout),
           displayConfigUpdatedAt: updatedAt,
           displayConfigUpdatedBy: updatedBy,
         };
@@ -1228,7 +1467,11 @@ export default {
           for (const key of ALLOWED_TITLE_KEYS) {
             if (body.sectionTitles[key] !== undefined) {
               const val = cleanStr(body.sectionTitles[key], 240);
-              if (val) nextSettings.sectionTitles[key] = val;
+              if (val) {
+                nextSettings.sectionTitles[key] = val;
+              } else {
+                delete nextSettings.sectionTitles[key];
+              }
             }
           }
         }
@@ -1441,7 +1684,15 @@ export default {
             if (ADMIN_ONLY_KEYS.has(key) && !isAdmin(session)) {
               return { ok: false, status: 403, error: `Akses ditolak (403): Hanya admin yang dapat mengubah ${key}.` };
             }
+            const writeCheck = canSessionWriteCollection(session, key);
+            if (!writeCheck.ok) {
+              return { ok: false, status: 403, error: writeCheck.error || "Akses ditolak (403)" };
+            }
             if (key === "users") {
+              const userCheck = validateUsersMutationBySession(val, existingUsers, session);
+              if (!userCheck.ok) {
+                return { ok: false, status: 403, error: userCheck.error || "Akses ditolak (403)" };
+              }
               await writeCol(env, "users", await hashIncomingUsers(val, existingUsers));
               return { ok: true };
             }

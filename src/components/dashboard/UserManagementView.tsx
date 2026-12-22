@@ -4,11 +4,17 @@ import { Modal } from '../common/Modal';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { UserAccount, UserRole } from '../../types';
 import {
-  Users,
+  DASHBOARD_TABS,
+  getDefaultTabsForUser,
+  hasCustomAccessRestrictions,
+  isBranchRole,
+  isSuperAdmin,
+} from '../../utils/rbac';
+import {
   UserPlus,
   ShieldCheck,
-  Building2,
-  School,
+  ShieldAlert,
+  SlidersHorizontal,
   Lock,
   Edit,
   Trash2,
@@ -16,14 +22,25 @@ import {
   CheckCircle2,
   XCircle,
   Key,
-  Calendar,
   Eye,
   EyeOff,
   RefreshCw,
 } from 'lucide-react';
 
 export const UserManagementView: React.FC = () => {
-  const { users, units, addUser, updateUser, deleteUser, changeUserPassword, showToast } = useApp();
+  const {
+    currentUser,
+    users,
+    units,
+    addUser,
+    updateUser,
+    updateUserAccess,
+    deleteUser,
+    changeUserPassword,
+    showToast,
+  } = useApp();
+
+  const callerIsSuperAdmin = isSuperAdmin(currentUser);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<'ALL' | UserRole>('ALL');
@@ -38,6 +55,19 @@ export const UserManagementView: React.FC = () => {
   const [passwordTargetUser, setPasswordTargetUser] = useState<UserAccount | null>(null);
   const [newPasswordValue, setNewPasswordValue] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+
+  // Per-account Access Control Modal
+  const [isAccessModalOpen, setIsAccessModalOpen] = useState(false);
+  const [accessTargetUser, setAccessTargetUser] = useState<UserAccount | null>(null);
+  const [accessRestrictedTabs, setAccessRestrictedTabs] = useState<string[]>([]);
+  const [accessPermissions, setAccessPermissions] = useState({
+    readOnly: false,
+    canCreate: true,
+    canEdit: true,
+    canDelete: true,
+  });
+  const [accessScopeUnitId, setAccessScopeUnitId] = useState('');
+  const [accessNotes, setAccessNotes] = useState('');
 
   // Form state
   const [formData, setFormData] = useState({
@@ -77,12 +107,16 @@ export const UserManagementView: React.FC = () => {
   };
 
   const handleOpenEdit = (user: UserAccount) => {
+    if (user.role === 'super_admin' && !callerIsSuperAdmin) {
+      showToast('Hanya Super Admin yang dapat mengubah akun Super Admin.', 'error');
+      return;
+    }
     setSelectedUser(user);
     setFormData({
       username: user.username,
       fullName: user.fullName,
       role: user.role,
-      targetUnitId: user.targetUnitId || units[0]?.id || '',
+      targetUnitId: user.scopeId || user.targetUnitId || units[0]?.id || '',
       email: user.email || '',
       phone: user.phone || '',
       password: user.password || '',
@@ -92,10 +126,148 @@ export const UserManagementView: React.FC = () => {
   };
 
   const handleOpenPasswordModal = (user: UserAccount) => {
+    if (user.role === 'super_admin' && !callerIsSuperAdmin) {
+      showToast('Hanya Super Admin yang dapat mengganti sandi akun Super Admin.', 'error');
+      return;
+    }
     setPasswordTargetUser(user);
     setNewPasswordValue('');
     setShowPassword(false);
     setIsPasswordModalOpen(true);
+  };
+
+  const handleOpenAccessModal = (user: UserAccount) => {
+    if (!callerIsSuperAdmin) {
+      showToast('Pembatasan akses per akun hanya dapat diatur oleh Super Admin.', 'error');
+      return;
+    }
+    if (user.role === 'super_admin') {
+      showToast('Akun Super Admin memiliki akses penuh sistem.', 'info');
+      return;
+    }
+    const defaultTabs = getDefaultTabsForUser(user);
+    const existingRestricted = Array.isArray(user.restrictedTabs)
+      ? user.restrictedTabs.map((t) => String(t).trim()).filter(Boolean)
+      : [];
+    const existingAllowed = Array.isArray(user.allowedTabs)
+      ? user.allowedTabs.map((t) => String(t).trim()).filter(Boolean)
+      : [];
+
+    // Convert either legacy allowedTabs or restrictedTabs into unchecked tabs list
+    let initialRestricted = [...existingRestricted];
+    if (existingAllowed.length > 0) {
+      const fromAllowed = defaultTabs.filter(
+        (tabId) => tabId !== 'dashboard' && !existingAllowed.includes(tabId)
+      );
+      initialRestricted = Array.from(new Set([...initialRestricted, ...fromAllowed]));
+    }
+
+    const perms = user.permissions || {};
+    const readOnly = !!perms.readOnly;
+    setAccessTargetUser(user);
+    setAccessRestrictedTabs(initialRestricted.filter((t) => t !== 'dashboard'));
+    setAccessPermissions({
+      readOnly,
+      canCreate: readOnly ? false : perms.canCreate !== false,
+      canEdit: readOnly ? false : perms.canEdit !== false,
+      canDelete: readOnly ? false : perms.canDelete !== false,
+    });
+    setAccessScopeUnitId(user.scopeId || user.targetUnitId || units[0]?.id || '');
+    setAccessNotes(user.accessNotes || '');
+    setIsAccessModalOpen(true);
+  };
+
+  const applyAccessPreset = (preset: 'reset' | 'readonly' | 'sp_members' | 'admin_ops') => {
+    if (!accessTargetUser) return;
+    const eligibleTabs = getDefaultTabsForUser(accessTargetUser);
+
+    if (preset === 'reset') {
+      setAccessRestrictedTabs([]);
+      setAccessPermissions({
+        readOnly: false,
+        canCreate: true,
+        canEdit: true,
+        canDelete: true,
+      });
+      setAccessNotes('');
+      return;
+    }
+
+    if (preset === 'readonly') {
+      setAccessPermissions({
+        readOnly: true,
+        canCreate: false,
+        canEdit: false,
+        canDelete: false,
+      });
+      setAccessNotes('Mode Baca Saja (hanya lihat & pantau data tanpa ubah/hapus)');
+      return;
+    }
+
+    if (preset === 'sp_members') {
+      const keep = new Set(['dashboard', 'sp', 'members', 'branches']);
+      setAccessRestrictedTabs(eligibleTabs.filter((id) => !keep.has(id)));
+      setAccessPermissions({
+        readOnly: false,
+        canCreate: true,
+        canEdit: true,
+        canDelete: false,
+      });
+      setAccessNotes('Fokus pengajuan SP, database anggota, dan profil ranting');
+      return;
+    }
+
+    if (preset === 'admin_ops') {
+      const hideAdminSys = new Set(['settings', 'display-order', 'user-management', 'logs']);
+      setAccessRestrictedTabs(eligibleTabs.filter((id) => hideAdminSys.has(id)));
+      setAccessPermissions({
+        readOnly: false,
+        canCreate: true,
+        canEdit: true,
+        canDelete: true,
+      });
+      setAccessNotes('Admin operasional harian tanpa pengaturan web & manajemen user');
+    }
+  };
+
+  const handleToggleAccessTab = (tabId: string) => {
+    if (tabId === 'dashboard') return;
+    setAccessRestrictedTabs((prev) =>
+      prev.includes(tabId) ? prev.filter((id) => id !== tabId) : [...prev, tabId]
+    );
+  };
+
+  const handleSaveAccess = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!accessTargetUser) return;
+
+    const assignedUnit = units.find((u) => u.id === accessScopeUnitId);
+    const branchScoped = isBranchRole(accessTargetUser);
+
+    const ok = updateUserAccess(accessTargetUser.id, {
+      allowedTabs: [],
+      restrictedTabs: accessRestrictedTabs.filter((id) => id !== 'dashboard'),
+      permissions: {
+        readOnly: accessPermissions.readOnly,
+        canCreate: accessPermissions.readOnly ? false : accessPermissions.canCreate,
+        canEdit: accessPermissions.readOnly ? false : accessPermissions.canEdit,
+        canDelete: accessPermissions.readOnly ? false : accessPermissions.canDelete,
+      },
+      accessNotes: accessNotes.trim(),
+      ...(branchScoped && assignedUnit
+        ? {
+            scopeId: assignedUnit.id,
+            targetUnitId: assignedUnit.id,
+            targetUnitName: assignedUnit.name,
+            targetUnitType: assignedUnit.type,
+          }
+        : {}),
+    });
+
+    if (ok) {
+      setIsAccessModalOpen(false);
+      setAccessTargetUser(null);
+    }
   };
 
   const handleSavePassword = (e: React.FormEvent) => {
@@ -149,8 +321,74 @@ export const UserManagementView: React.FC = () => {
   };
 
   const handleToggleStatus = (user: UserAccount) => {
+    if (user.role === 'super_admin' && !callerIsSuperAdmin) {
+      showToast('Hanya Super Admin yang dapat mengubah status akun Super Admin.', 'error');
+      return;
+    }
     updateUser(user.id, { isActive: !user.isActive });
     showToast(`Status akun ${user.username} diubah`, 'info');
+  };
+
+  const renderAccessSummary = (user: UserAccount) => {
+    if (user.role === 'super_admin') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+          <ShieldCheck className="w-3 h-3" /> Kebal Pembatasan
+        </span>
+      );
+    }
+
+    const restrictedCount = Array.isArray(user.restrictedTabs) ? user.restrictedTabs.length : 0;
+    const allowedCount = Array.isArray(user.allowedTabs) ? user.allowedTabs.length : 0;
+    const perms = user.permissions;
+    const hasCustom = hasCustomAccessRestrictions(user);
+
+    if (!hasCustom) {
+      return (
+        <span className="inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+          Akses Standar Role
+        </span>
+      );
+    }
+
+    return (
+      <div className="flex flex-col gap-1">
+        <div className="flex flex-wrap gap-1">
+          {perms?.readOnly && (
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+              Baca Saja
+            </span>
+          )}
+          {restrictedCount > 0 && (
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+              {restrictedCount} Menu Dibatasi
+            </span>
+          )}
+          {restrictedCount === 0 && allowedCount > 0 && (
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+              {allowedCount} Menu Diizinkan
+            </span>
+          )}
+          {!perms?.readOnly &&
+            (perms?.canCreate === false || perms?.canEdit === false || perms?.canDelete === false) && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-orange-50 text-orange-800 border border-orange-200">
+                {[
+                  perms?.canCreate === false ? 'Tanpa Tambah' : '',
+                  perms?.canEdit === false ? 'Tanpa Edit' : '',
+                  perms?.canDelete === false ? 'Tanpa Hapus' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            )}
+        </div>
+        {user.accessNotes && (
+          <p className="text-[10px] text-slate-500 line-clamp-1" title={user.accessNotes}>
+            {user.accessNotes}
+          </p>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -159,10 +397,10 @@ export const UserManagementView: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-slate-900 tracking-tight">
-            Manajemen Pengguna & Hak Akses (RBAC)
+            Manajemen Pengguna &amp; Hak Akses (RBAC)
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Buat akun login, atur peran operator Ranting/PK, dan kelola kata sandi sistem
+            Buat akun login, atur peran, serta batasi menu dan aksi edit/hapus per Admin atau Ranting/PK
           </p>
         </div>
 
@@ -174,6 +412,18 @@ export const UserManagementView: React.FC = () => {
           <span>Buat Akun Pengguna</span>
         </button>
       </div>
+
+      {/* Super Admin Info Banner */}
+      {callerIsSuperAdmin && (
+        <div className="bg-emerald-50/80 border border-emerald-200/80 rounded-2xl p-3.5 flex items-start gap-2.5 text-xs text-emerald-900">
+          <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+          <p className="leading-relaxed">
+            <strong>Kontrol Super Admin Aktif:</strong> Klik tombol <strong>Batasi Akses</strong> pada
+            baris Admin PAC maupun Operator Ranting/PK untuk menutup menu tertentu, mengunci unit, atau
+            mengaktifkan Mode Baca Saja secara per-akun (divalidasi di sisi server &amp; antarmuka).
+          </p>
+        </div>
+      )}
 
       {/* Toolbar */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
@@ -215,10 +465,10 @@ export const UserManagementView: React.FC = () => {
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold uppercase tracking-wider text-[11px]">
                 <th className="py-3 px-4 w-12 text-center">No</th>
-                <th className="py-3 px-4">Nama Akun & Username</th>
+                <th className="py-3 px-4">Nama Akun &amp; Username</th>
                 <th className="py-3 px-4">Hak Akses (Role)</th>
                 <th className="py-3 px-4">Unit Penugasan</th>
-                <th className="py-3 px-4">Login Terakhir</th>
+                <th className="py-3 px-4">Akses &amp; Pembatasan</th>
                 <th className="py-3 px-4">Status Akun</th>
                 <th className="py-3 px-4 text-center">Aksi</th>
               </tr>
@@ -226,11 +476,15 @@ export const UserManagementView: React.FC = () => {
             <tbody className="divide-y divide-slate-100">
               {filteredUsers.map((user, idx) => {
                 let roleColor = 'bg-emerald-100 text-emerald-800 border-emerald-200';
-                if (user.role === 'user_ranting') {
+                if (user.role === 'super_admin') {
+                  roleColor = 'bg-slate-900 text-white border-slate-900';
+                } else if (user.role === 'user_ranting' || user.role === 'operator_ranting') {
                   roleColor = 'bg-teal-100 text-teal-800 border-teal-200';
                 } else if (user.role === 'user_pk') {
                   roleColor = 'bg-blue-100 text-blue-800 border-blue-200';
                 }
+
+                const protectedSuperAdmin = user.role === 'super_admin' && !callerIsSuperAdmin;
 
                 return (
                   <tr key={user.id} className="hover:bg-slate-50/80 transition">
@@ -238,6 +492,9 @@ export const UserManagementView: React.FC = () => {
                     <td className="py-3 px-4">
                       <div className="font-bold text-slate-900">{user.fullName}</div>
                       <div className="text-[11px] font-mono text-slate-500">@{user.username}</div>
+                      {user.lastLogin && (
+                        <div className="text-[10px] text-slate-400 mt-0.5">Login: {user.lastLogin}</div>
+                      )}
                     </td>
                     <td className="py-3 px-4">
                       <span className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-bold uppercase border ${roleColor}`}>
@@ -247,13 +504,15 @@ export const UserManagementView: React.FC = () => {
                     <td className="py-3 px-4 text-slate-700">
                       {user.targetUnitName || <span className="text-slate-400 italic">Akses Global PAC</span>}
                     </td>
-                    <td className="py-3 px-4 font-mono text-slate-500 text-[11px]">
-                      {user.lastLogin || 'Belum pernah login'}
-                    </td>
+                    <td className="py-3 px-4">{renderAccessSummary(user)}</td>
                     <td className="py-3 px-4">
                       <button
+                        type="button"
                         onClick={() => handleToggleStatus(user)}
-                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold cursor-pointer ${
+                        disabled={protectedSuperAdmin}
+                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold transition ${
+                          protectedSuperAdmin ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                        } ${
                           user.isActive
                             ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
                             : 'bg-red-100 text-red-800 hover:bg-red-200'
@@ -272,27 +531,51 @@ export const UserManagementView: React.FC = () => {
                     </td>
                     <td className="py-3 px-4 text-center">
                       <div className="flex items-center justify-center gap-1">
-                        <button
-                          onClick={() => handleOpenPasswordModal(user)}
-                          className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-50 transition cursor-pointer"
-                          title="Ubah Kata Sandi (Password)"
-                        >
-                          <Key className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => handleOpenEdit(user)}
-                          className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50 transition cursor-pointer"
-                          title="Edit Akun"
-                        >
-                          <Edit className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => setDeleteUserId(user.id)}
-                          className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 transition cursor-pointer"
-                          title="Hapus Akun"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {callerIsSuperAdmin && user.role !== 'super_admin' && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenAccessModal(user)}
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                              hasCustomAccessRestrictions(user)
+                                ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                            }`}
+                            title="Batasi Akses Menu & Izin Edit/Hapus"
+                          >
+                            <SlidersHorizontal className="w-3.5 h-3.5" />
+                            <span className="hidden xl:inline">Batasi Akses</span>
+                          </button>
+                        )}
+                        {!protectedSuperAdmin && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenPasswordModal(user)}
+                              className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-50 transition cursor-pointer"
+                              title="Ubah Kata Sandi (Password)"
+                            >
+                              <Key className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEdit(user)}
+                              className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50 transition cursor-pointer"
+                              title="Edit Akun"
+                            >
+                              <Edit className="w-4 h-4" />
+                            </button>
+                            {user.role !== 'super_admin' && (
+                              <button
+                                type="button"
+                                onClick={() => setDeleteUserId(user.id)}
+                                className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 transition cursor-pointer"
+                                title="Hapus Akun"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -353,7 +636,9 @@ export const UserManagementView: React.FC = () => {
               <option value="user_ranting">User Ranting (Hanya Kelola Ranting Sendiri)</option>
               <option value="user_pk">User PK (Hanya Kelola Komisariat Sendiri)</option>
               <option value="admin_pac">Admin PAC (Hak Kelola Operasional)</option>
-              <option value="super_admin">Super Admin (Akses Penuh Seluruh Sistem)</option>
+              {callerIsSuperAdmin && (
+                <option value="super_admin">Super Admin (Akses Penuh Seluruh Sistem)</option>
+              )}
             </select>
           </div>
 
@@ -431,6 +716,295 @@ export const UserManagementView: React.FC = () => {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Modal Pembatasan Akses Per Akun (Khusus Super Admin) */}
+      <Modal
+        isOpen={isAccessModalOpen}
+        onClose={() => setIsAccessModalOpen(false)}
+        title="Batasi Akses Akun"
+        subtitle={
+          accessTargetUser
+            ? `${accessTargetUser.fullName} (@${accessTargetUser.username}) · ${accessTargetUser.role.replace('_', ' ').toUpperCase()}`
+            : ''
+        }
+        maxWidth="2xl"
+      >
+        {accessTargetUser && (
+          <form onSubmit={handleSaveAccess} className="space-y-5">
+            {/* Quick Presets */}
+            <div className="space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Preset Pembatasan Cepat
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => applyAccessPreset('reset')}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer transition"
+                >
+                  Reset Standar Role
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyAccessPreset('readonly')}
+                  className="px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[11px] font-semibold text-rose-800 cursor-pointer transition"
+                >
+                  Mode Baca Saja
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyAccessPreset('sp_members')}
+                  className="px-3 py-1.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-[11px] font-semibold text-amber-800 cursor-pointer transition"
+                >
+                  Khusus SP &amp; Anggota
+                </button>
+                {accessTargetUser.role === 'admin_pac' && (
+                  <button
+                    type="button"
+                    onClick={() => applyAccessPreset('admin_ops')}
+                    className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[11px] font-semibold text-emerald-800 cursor-pointer transition"
+                  >
+                    Operasional Tanpa Pengaturan Web/User
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Scope Unit Lock for Branch Accounts */}
+            {isBranchRole(accessTargetUser) && (
+              <div className="p-3.5 rounded-xl bg-teal-50/70 border border-teal-200/80 space-y-2">
+                <label className="block text-xs font-bold text-teal-900">
+                  Kunci Unit / Scope Ranting &amp; PK
+                </label>
+                <select
+                  value={accessScopeUnitId}
+                  onChange={(e) => setAccessScopeUnitId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-teal-200 bg-white text-xs font-semibold text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                >
+                  {units.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name} ({u.type})
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-teal-800/80">
+                  Operator hanya bisa melihat dan mengelola data milik unit terpilih di atas.
+                </p>
+              </div>
+            )}
+
+            {/* CRUD Action Permissions */}
+            <div className="space-y-2.5">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Izin Aksi Data (CRUD)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-rose-200 bg-rose-50/60 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={accessPermissions.readOnly}
+                    onChange={(e) => {
+                      const nextRo = e.target.checked;
+                      setAccessPermissions((prev) => ({
+                        readOnly: nextRo,
+                        canCreate: nextRo ? false : prev.canCreate || true,
+                        canEdit: nextRo ? false : prev.canEdit || true,
+                        canDelete: nextRo ? false : prev.canDelete || true,
+                      }));
+                    }}
+                    className="mt-0.5 rounded border-rose-300 text-rose-600 focus:ring-rose-500"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-rose-900">Mode Baca Saja (Read-Only)</div>
+                    <div className="text-[10px] text-rose-700/85">
+                      Blokir seluruh aksi tambah, ubah, dan hapus di UI &amp; API server.
+                    </div>
+                  </div>
+                </label>
+
+                <label
+                  className={`flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/70 ${
+                    accessPermissions.readOnly ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    disabled={accessPermissions.readOnly}
+                    checked={!accessPermissions.readOnly && accessPermissions.canCreate}
+                    onChange={(e) =>
+                      setAccessPermissions((prev) => ({ ...prev, canCreate: e.target.checked }))
+                    }
+                    className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">Izinkan Tambah Data</div>
+                    <div className="text-[10px] text-slate-500">
+                      Membuat data anggota, kegiatan, pengurus, atau pengajuan SP baru.
+                    </div>
+                  </div>
+                </label>
+
+                <label
+                  className={`flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/70 ${
+                    accessPermissions.readOnly ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    disabled={accessPermissions.readOnly}
+                    checked={!accessPermissions.readOnly && accessPermissions.canEdit}
+                    onChange={(e) =>
+                      setAccessPermissions((prev) => ({ ...prev, canEdit: e.target.checked }))
+                    }
+                    className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">Izinkan Ubah / Verifikasi</div>
+                    <div className="text-[10px] text-slate-500">
+                      Mengedit profil, data yang sudah ada, atau moderasi status.
+                    </div>
+                  </div>
+                </label>
+
+                <label
+                  className={`flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/70 ${
+                    accessPermissions.readOnly ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    disabled={accessPermissions.readOnly}
+                    checked={!accessPermissions.readOnly && accessPermissions.canDelete}
+                    onChange={(e) =>
+                      setAccessPermissions((prev) => ({ ...prev, canDelete: e.target.checked }))
+                    }
+                    className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">Izinkan Hapus Data</div>
+                    <div className="text-[10px] text-slate-500">
+                      Menghapus baris anggota, pengurus, berkas SP, atau berita.
+                    </div>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            {/* Dashboard Tab Checklist */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Akses Menu Dashboard (Centang = Diizinkan)
+                </div>
+                <span className="text-[11px] font-semibold text-amber-700">
+                  {accessRestrictedTabs.length} Menu Dibatasi
+                </span>
+              </div>
+
+              {(['operasional', 'administrasi'] as const).map((cat) => {
+                const items = DASHBOARD_TABS.filter((t) => t.category === cat);
+                return (
+                  <div key={cat} className="space-y-1.5">
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                      {cat === 'operasional' ? 'Menu Operasional' : 'Menu Administrasi PAC'}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {items.map((tab) => {
+                        const lockedByRole = !!tab.adminOnly && isBranchRole(accessTargetUser);
+                        const isDashboard = tab.id === 'dashboard';
+                        const isChecked = lockedByRole
+                          ? false
+                          : isDashboard
+                          ? true
+                          : !accessRestrictedTabs.includes(tab.id);
+
+                        return (
+                          <label
+                            key={tab.id}
+                            className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-left transition ${
+                              lockedByRole
+                                ? 'bg-slate-100/80 border-slate-200 opacity-60 cursor-not-allowed'
+                                : isChecked
+                                ? 'bg-emerald-50/50 border-emerald-200 cursor-pointer'
+                                : 'bg-amber-50/40 border-amber-200 cursor-pointer'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={lockedByRole || isDashboard}
+                              checked={isChecked}
+                              onChange={() => handleToggleAccessTab(tab.id)}
+                              className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs font-bold text-slate-800 truncate">
+                                  {tab.label}
+                                </span>
+                                {lockedByRole && (
+                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 text-[9px] font-bold shrink-0">
+                                    <Lock className="w-2.5 h-2.5" /> Khusus Admin PAC
+                                  </span>
+                                )}
+                                {isDashboard && (
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[9px] font-bold shrink-0">
+                                    Wajib
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[10px] text-slate-500 leading-snug mt-0.5">
+                                {tab.description}
+                              </p>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Access Notes */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Catatan Pembatasan (Tampil di Banner Dashboard Akun Ini)
+              </label>
+              <input
+                type="text"
+                value={accessNotes}
+                onChange={(e) => setAccessNotes(e.target.value)}
+                placeholder="Contoh: Akses sementara khusus input berkas SP & anggota periode 2024-2026"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 bg-white"
+              />
+            </div>
+
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-2 text-[11px] text-amber-900">
+              <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <span>
+                Perubahan pembatasan langsung disinkronkan ke sesi server sehingga akun terkait tidak dapat
+                membuka menu maupun mengirim API tulis yang dibatasi.
+              </span>
+            </div>
+
+            <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsAccessModalOpen(false)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+              >
+                Simpan Pembatasan Akses
+              </button>
+            </div>
+          </form>
+        )}
       </Modal>
 
       {/* Modal Ubah Kata Sandi */}

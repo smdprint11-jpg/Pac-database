@@ -40,9 +40,14 @@ import {
 } from '../utils/scoring';
 import {
   LOCAL_FALLBACK_IMAGES,
+  canAccessTab,
+  canUserCreate,
+  canUserDelete,
+  canUserEdit,
   getOfficerFallbackAvatar,
   getRecordUnitKey,
   isSuperAdmin,
+  isUserReadOnly,
   matchesUnitScope,
   resolveImageUrl,
   sortByDisplayOrder,
@@ -52,6 +57,7 @@ export interface DisplayOrderSavePayload {
   sectionOrder?: string[];
   navMenuLabels?: WebsiteSettings['navMenuLabels'];
   sectionTitles?: WebsiteSettings['sectionTitles'];
+  landingLayout?: WebsiteSettings['landingLayout'];
   officers?: Array<{
     id: string;
     displayOrder: number;
@@ -155,6 +161,19 @@ interface AppContextType {
   // Users
   addUser: (user: Omit<UserAccount, 'id' | 'createdAt'>) => void;
   updateUser: (id: string, user: Partial<UserAccount>) => void;
+  updateUserAccess: (
+    userId: string,
+    accessPatch: {
+      allowedTabs?: string[];
+      restrictedTabs?: string[];
+      permissions?: UserAccount['permissions'];
+      accessNotes?: string;
+      scopeId?: string;
+      targetUnitId?: string;
+      targetUnitName?: string;
+      targetUnitType?: UserAccount['targetUnitType'];
+    }
+  ) => boolean;
   deleteUser: (id: string) => void;
   changeUserPassword: (userId: string, newPassword: string) => void;
 
@@ -339,7 +358,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const applyRemoteCollections = (cols: Record<string, any>) => {
     isHydratingFromRemote.current = true;
-    if (cols.settings) setSettings(cols.settings);
+    if (cols.settings) setSettings({ ...INITIAL_SETTINGS, ...cols.settings });
     if (Array.isArray(cols.slides) && cols.slides.length > 0) setSlides(cols.slides);
     if (Array.isArray(cols.units) && cols.units.length > 0) {
       setUnits(sortByDisplayOrder(cols.units as UnitOrganization[]));
@@ -539,6 +558,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const dismissToast = (id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  const ensureMutationAllowed = (
+    action: 'create' | 'edit' | 'delete',
+    tabId: string
+  ): boolean => {
+    if (!currentUser) return true;
+    if (isSuperAdmin(currentUser)) return true;
+    if (!canAccessTab(currentUser, tabId)) {
+      showToast('Akses menu ini dibatasi oleh Super Admin', 'error');
+      return false;
+    }
+    if (isUserReadOnly(currentUser)) {
+      showToast('Akun Anda berada dalam mode Baca Saja (hanya lihat) dari Super Admin', 'warning');
+      return false;
+    }
+    if (action === 'create' && !canUserCreate(currentUser)) {
+      showToast('Izin menambah data dinonaktifkan untuk akun Anda', 'warning');
+      return false;
+    }
+    if (action === 'edit' && !canUserEdit(currentUser)) {
+      showToast('Izin mengubah data dinonaktifkan untuk akun Anda', 'warning');
+      return false;
+    }
+    if (action === 'delete' && !canUserDelete(currentUser)) {
+      showToast('Izin menghapus data dinonaktifkan untuk akun Anda', 'warning');
+      return false;
+    }
+    return true;
   };
 
   const logActivity = (action: string, target: string, details?: string) => {
@@ -889,6 +937,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Settings & CMS (with bidirectional sync to PAC Officers when slider or historicalLeaders are edited)
   const updateSettings = (newSettings: Partial<WebsiteSettings>) => {
+    if (!ensureMutationAllowed('edit', 'settings')) return;
     setSettings((prev) => {
       const merged = { ...prev, ...newSettings };
       if (newSettings.history !== undefined && newSettings.historyText === undefined) {
@@ -1055,6 +1104,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const addSlide = (slide: Omit<HeroSlide, 'id'>) => {
+    if (!ensureMutationAllowed('create', 'settings')) return;
     const newSlide: HeroSlide = {
       ...slide,
       id: 'slide-' + Date.now(),
@@ -1065,12 +1115,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const updateSlide = (id: string, updated: Partial<HeroSlide>) => {
+    if (!ensureMutationAllowed('edit', 'settings')) return;
     setSlides((prev) => prev.map((s) => (s.id === id ? { ...s, ...updated } : s)));
     logActivity('Perbarui Slide Banner', `ID: ${id}`);
     showToast('Slide banner berhasil diperbarui', 'success');
   };
 
   const deleteSlide = (id: string) => {
+    if (!ensureMutationAllowed('delete', 'settings')) return;
     setSlides((prev) => prev.filter((s) => s.id !== id));
     logActivity('Hapus Slide Banner', `ID: ${id}`);
     showToast('Slide banner berhasil dihapus', 'info');
@@ -1078,6 +1130,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Units
   const addUnit = (unitData: Omit<UnitOrganization, 'id' | 'completenessScore' | 'completenessGrade' | 'lastUpdated'>) => {
+    if (!ensureMutationAllowed('create', 'branches')) return;
     const id = (unitData.type === 'RANTING' ? 'pr-' : 'pk-') + unitData.name.toLowerCase().replace(/[^a-z0-9]/g, '-').slice(0, 20) + '-' + Date.now().toString().slice(-3);
     const indicators = evaluateUnitIndicators({
       leaderIpnu: unitData.leaderIpnu,
@@ -1107,6 +1160,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const updateUnit = (id: string, updated: Partial<UnitOrganization>) => {
+    if (!ensureMutationAllowed('edit', 'branches')) return;
     setUnits((prev) =>
       prev.map((u) => {
         if (u.id === id) {
@@ -1178,6 +1232,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const deleteUnit = (id: string) => {
+    if (!ensureMutationAllowed('delete', 'branches')) return;
     const target = units.find((u) => u.id === id);
     setUnits((prev) => prev.filter((u) => u.id !== id));
     logActivity('Hapus Ranting/PK', target ? target.name : id);
@@ -1281,6 +1336,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Officers
   const addOfficer = (officerData: Omit<Officer, 'id'>) => {
+    if (!ensureMutationAllowed('create', 'pac-officers')) return;
     const newOfficer = normalizeOfficer({
       ...officerData,
       id: 'off-' + Date.now(),
@@ -1312,6 +1368,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const updateOfficer = (id: string, updated: Partial<Officer>) => {
+    if (!ensureMutationAllowed('edit', 'pac-officers')) return;
     let updatedFullOfficer: Officer | null = null;
     setOfficers((prev) =>
       prev.map((o) => {
@@ -1360,9 +1417,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const deleteOfficer = (id: string) => {
+    if (!ensureMutationAllowed('delete', 'pac-officers')) return;
     const target = officers.find((o) => o.id === id);
     setOfficers((prev) => prev.filter((o) => o.id !== id));
-    fetch(`/api/officers/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+    fetch(`/api/officers/${encodeURIComponent(id)}`, { method: 'DELETE', headers: getAuthHeaders() }).catch(() => {});
     if (target) {
       if (!target.unitId) {
         syncPacOfficerToSettings(target, true);
@@ -1382,6 +1440,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Members
   const addMember = (memberData: Omit<Member, 'id' | 'createdAt'>): { success: boolean; error?: string } => {
+    if (!ensureMutationAllowed('create', 'members')) {
+      return { success: false, error: 'Izin menambah anggota dibatasi oleh Super Admin' };
+    }
     const existingNias = members.map((m) => m.nia);
     const val = validateNia(memberData.nia, existingNias);
     if (!val.isValid) {
@@ -1408,6 +1469,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const bulkAddMembers = (newMemberList: Omit<Member, 'id' | 'createdAt'>[]) => {
+    if (!ensureMutationAllowed('create', 'members')) {
+      return { addedCount: 0, errors: ['Akses menambah anggota dibatasi oleh Super Admin'] };
+    }
     const currentNias = new Set(members.map((m) => m.nia.toLowerCase()));
     const validToAdd: Member[] = [];
     const errors: string[] = [];
@@ -1457,6 +1521,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const updateMember = (id: string, updated: Partial<Member>) => {
+    if (!ensureMutationAllowed('edit', 'members')) return;
     setMembers((prev) =>
       prev.map((m) => {
         if (m.id === id) {
@@ -1481,6 +1546,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const deleteMember = (id: string) => {
+    if (!ensureMutationAllowed('delete', 'members')) return;
     const target = members.find((m) => m.id === id);
     setMembers((prev) => prev.filter((m) => m.id !== id));
     if (target) {
@@ -1498,6 +1564,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // SP Documents
   const addSpDocument = (docData: Omit<SpDocument, 'id' | 'submittedAt'>) => {
+    if (!ensureMutationAllowed('create', 'sp')) return;
     const newDoc: SpDocument = normalizeSpDocument({
       ...docData,
       id: 'sp-' + Date.now(),
@@ -1543,6 +1610,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const verifySpDocument = (id: string, status: SpStatus, notes?: string) => {
+    if (!ensureMutationAllowed('edit', 'sp')) return;
     const doc = spDocuments.find((s) => s.id === id);
     if (!doc) return;
 
@@ -1594,6 +1662,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const deleteSpDocument = (id: string) => {
+    if (!ensureMutationAllowed('delete', 'sp')) return;
     setSpDocuments((prev) => prev.filter((s) => s.id !== id));
     logActivity('Hapus Dokumen SP', `ID: ${id}`);
     showToast('Dokumen SP berhasil dihapus', 'info');
@@ -1601,6 +1670,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Activities
   const addActivity = (actData: Omit<Activity, 'id' | 'createdAt'>) => {
+    if (!ensureMutationAllowed('create', 'activities')) return;
     const newAct = normalizeActivity({
       ...actData,
       id: 'act-' + Date.now(),
@@ -1624,6 +1694,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const updateActivity = (id: string, updated: Partial<Activity>) => {
+    if (!ensureMutationAllowed('edit', 'activities')) return;
     setActivities((prev) =>
       prev.map((a) => {
         if (a.id === id) {
@@ -1663,6 +1734,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const deleteActivity = (id: string) => {
+    if (!ensureMutationAllowed('delete', 'activities')) return;
     const target = activities.find((a) => a.id === id);
     setActivities((prev) => prev.filter((a) => a.id !== id));
     if (target?.unitId) {
@@ -1679,6 +1751,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const moderateActivity = (id: string, status: Activity['publicationStatus'], notes?: string) => {
+    if (!ensureMutationAllowed('edit', 'activities')) return;
     setActivities((prev) =>
       prev.map((a) => (a.id === id ? { ...a, publicationStatus: status, moderationNotes: notes } : a))
     );
@@ -1688,12 +1761,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Supervisors & Alumni
   const addSupervisor = (sup: Omit<Supervisor, 'id'>) => {
+    if (!ensureMutationAllowed('create', 'supervisors')) return;
     const newSup = normalizeSupervisor({ ...sup, id: 'sup-' + Date.now() });
     setSupervisors((prev) => [...prev, newSup]);
     logActivity('Tambah Dewan Pelindung', newSup.fullName);
     showToast('Data Dewan Pelindung berhasil ditambahkan & disinkronkan', 'success');
   };
   const updateSupervisor = (id: string, sup: Partial<Supervisor>) => {
+    if (!ensureMutationAllowed('edit', 'supervisors')) return;
     setSupervisors((prev) =>
       prev.map((s) => {
         if (s.id === id) {
@@ -1719,17 +1794,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     showToast('Data Dewan Pelindung berhasil diperbarui & disinkronkan', 'success');
   };
   const deleteSupervisor = (id: string) => {
+    if (!ensureMutationAllowed('delete', 'supervisors')) return;
     setSupervisors((prev) => prev.filter((s) => s.id !== id));
     showToast('Data Dewan Pelindung berhasil dihapus', 'info');
   };
 
   const addAlumni = (alm: Omit<Alumni, 'id'>) => {
+    if (!ensureMutationAllowed('create', 'supervisors')) return;
     const newAlm = normalizeAlumni({ ...alm, id: 'alm-' + Date.now() });
     setAlumni((prev) => [...prev, newAlm]);
     logActivity('Tambah Dewan Pembina (Alumni)', newAlm.fullName);
     showToast('Data Dewan Pembina berhasil ditambahkan & disinkronkan', 'success');
   };
   const updateAlumni = (id: string, alm: Partial<Alumni>) => {
+    if (!ensureMutationAllowed('edit', 'supervisors')) return;
     setAlumni((prev) =>
       prev.map((a) => {
         if (a.id === id) {
@@ -1760,14 +1838,29 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     showToast('Data Dewan Pembina berhasil diperbarui & disinkronkan', 'success');
   };
   const deleteAlumni = (id: string) => {
+    if (!ensureMutationAllowed('delete', 'supervisors')) return;
     setAlumni((prev) => prev.filter((a) => a.id !== id));
     showToast('Data Dewan Pembina berhasil dihapus', 'info');
   };
 
   // Users
   const addUser = (userData: Omit<UserAccount, 'id' | 'createdAt'>) => {
+    if (!ensureMutationAllowed('create', 'user-management')) return;
+    if (userData.role === 'super_admin' && !isSuperAdmin(currentUser)) {
+      showToast('Hanya Super Admin yang dapat membuat akun Super Admin', 'error');
+      return;
+    }
+    const cleanData: Omit<UserAccount, 'id' | 'createdAt'> = isSuperAdmin(currentUser)
+      ? userData
+      : {
+          ...userData,
+          allowedTabs: undefined,
+          restrictedTabs: undefined,
+          permissions: undefined,
+          accessNotes: undefined,
+        };
     const newUser: UserAccount = {
-      ...userData,
+      ...cleanData,
       id: 'usr-' + Date.now(),
       createdAt: new Date().toISOString().split('T')[0],
     };
@@ -1775,19 +1868,84 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     logActivity('Buat Akun Pengguna', newUser.username, `Role: ${newUser.role}`);
     showToast(`Akun pengguna ${newUser.username} berhasil dibuat`, 'success');
   };
+
   const updateUser = (id: string, user: Partial<UserAccount>) => {
-    setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, ...user } : u)));
+    if (!ensureMutationAllowed('edit', 'user-management')) return;
+    const target = users.find((u) => u.id === id);
+    if (!isSuperAdmin(currentUser) && (target?.role === 'super_admin' || user.role === 'super_admin')) {
+      showToast('Hanya Super Admin yang dapat mengubah akun Super Admin', 'error');
+      return;
+    }
+    const sanitizedPatch = { ...user };
+    if (!isSuperAdmin(currentUser)) {
+      delete sanitizedPatch.allowedTabs;
+      delete sanitizedPatch.restrictedTabs;
+      delete sanitizedPatch.permissions;
+      delete sanitizedPatch.accessNotes;
+    }
+    setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, ...sanitizedPatch } : u)));
     if (currentUser?.id === id) {
-      setCurrentUser((prev) => (prev ? { ...prev, ...user } : null));
+      setCurrentUser((prev) => (prev ? { ...prev, ...sanitizedPatch } : null));
     }
     showToast('Data akun pengguna berhasil diperbarui', 'success');
   };
+
+  const updateUserAccess = (
+    userId: string,
+    accessPatch: {
+      allowedTabs?: string[];
+      restrictedTabs?: string[];
+      permissions?: UserAccount['permissions'];
+      accessNotes?: string;
+      scopeId?: string;
+      targetUnitId?: string;
+      targetUnitName?: string;
+      targetUnitType?: UserAccount['targetUnitType'];
+    }
+  ): boolean => {
+    if (!isSuperAdmin(currentUser)) {
+      showToast('Akses ditolak: Pembatasan akses akun hanya dapat dilakukan oleh Super Admin', 'error');
+      return false;
+    }
+    const target = users.find((u) => u.id === userId);
+    if (!target) return false;
+    if (target.role === 'super_admin') {
+      showToast('Akun Super Admin tidak dapat dibatasi', 'warning');
+      return false;
+    }
+    setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, ...accessPatch } : u)));
+    if (currentUser?.id === userId) {
+      setCurrentUser((prev) => (prev ? { ...prev, ...accessPatch } : null));
+    }
+    logActivity(
+      'Pembatasan Akses Akun',
+      target.fullName || target.username,
+      accessPatch.permissions?.readOnly
+        ? 'Mode Baca Saja diaktifkan'
+        : `Menu dibatasi: ${(accessPatch.restrictedTabs || []).length} tab`
+    );
+    showToast(`Pembatasan akses akun ${target.fullName} berhasil disimpan`, 'success');
+    return true;
+  };
+
   const deleteUser = (id: string) => {
+    if (!ensureMutationAllowed('delete', 'user-management')) return;
+    const target = users.find((u) => u.id === id);
+    if (target?.role === 'super_admin' && !isSuperAdmin(currentUser)) {
+      showToast('Hanya Super Admin yang dapat menghapus akun Super Admin', 'error');
+      return;
+    }
     setUsers((prev) => prev.filter((u) => u.id !== id));
     showToast('Akun pengguna berhasil dihapus', 'info');
   };
 
   const changeUserPassword = (userId: string, newPassword: string) => {
+    if (!ensureMutationAllowed('edit', 'user-management')) return;
+    const target = users.find((u) => u.id === userId);
+    if (target?.role === 'super_admin' && !isSuperAdmin(currentUser)) {
+      showToast('Hanya Super Admin yang dapat mengubah sandi Super Admin', 'error');
+      return;
+    }
     setUsers((prev) =>
       prev.map((u) => (u.id === userId ? { ...u, password: newPassword } : u))
     );
@@ -1800,6 +1958,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Weights
   const updateWeights = (newWeights: CompletenessWeights) => {
+    if (!ensureMutationAllowed('edit', 'scoring-config')) return;
     setWeights(newWeights);
     logActivity('Perbarui Bobot Penilaian', 'Indikator Kelengkapan');
     showToast('Bobot penilaian persentase berhasil diperbarui', 'success');
@@ -1941,6 +2100,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         deleteAlumni,
         addUser,
         updateUser,
+        updateUserAccess,
         deleteUser,
         changeUserPassword,
         updateWeights,

@@ -59,6 +59,94 @@ export function getUserRoleLabel(role?: UserRole | string | null): string {
   }
 }
 
+export interface DashboardTabMeta {
+  id: string;
+  label: string;
+  category: 'operasional' | 'administrasi';
+  description: string;
+  adminOnly?: boolean;
+}
+
+export const DASHBOARD_TABS: DashboardTabMeta[] = [
+  {
+    id: 'dashboard',
+    label: 'Dashboard Utama',
+    category: 'operasional',
+    description: 'Ringkasan statistik dan aktivitas utama',
+  },
+  {
+    id: 'pac-officers',
+    label: 'Pengurus PAC / Unit',
+    category: 'operasional',
+    description: 'Data pengurus harian dan departemen',
+  },
+  {
+    id: 'branches',
+    label: 'Ranting & PK / Profil Organisasi',
+    category: 'operasional',
+    description: 'Direktori dan kelengkapan basis pangkalan',
+  },
+  {
+    id: 'members',
+    label: 'Database Anggota',
+    category: 'operasional',
+    description: 'Data kader, NIA, dan jenjang kaderisasi',
+  },
+  {
+    id: 'sp',
+    label: 'Dokumen & Upload SP',
+    category: 'operasional',
+    description: 'Pengajuan, berkas, dan verifikasi SP',
+  },
+  {
+    id: 'activities',
+    label: 'Berita & Kegiatan',
+    category: 'operasional',
+    description: 'Laporan kegiatan, foto dokumentasi, dan berita',
+  },
+  {
+    id: 'scoring-config',
+    label: 'Statistik & Penilaian',
+    category: 'operasional',
+    description: 'Indikator kelengkapan dan bobot penilaian',
+  },
+  {
+    id: 'supervisors',
+    label: 'Pelindung & Pembina',
+    category: 'administrasi',
+    description: 'Dewan Pelindung PAC & Majelis Alumni',
+    adminOnly: true,
+  },
+  {
+    id: 'user-management',
+    label: 'Manajemen User & Pembatasan Akses',
+    category: 'administrasi',
+    description: 'Kelola akun admin/ranting dan kata sandi',
+    adminOnly: true,
+  },
+  {
+    id: 'settings',
+    label: 'Pengaturan Website',
+    category: 'administrasi',
+    description: 'Identitas website, profil, media sosial, dan slide',
+    adminOnly: true,
+  },
+  {
+    id: 'display-order',
+    label: 'Urutan & Tata Letak Landing',
+    category: 'administrasi',
+    description: 'Urutan menu, judul teks, posisi & ukuran kartu slideshow',
+    adminOnly: true,
+  },
+  {
+    id: 'logs',
+    label: 'Log Aktivitas',
+    category: 'administrasi',
+    description: 'Riwayat aktivitas pengguna sistem',
+    adminOnly: true,
+  },
+];
+
 export const ADMIN_ONLY_TABS = new Set([
   'supervisors',
   'user-management',
@@ -129,14 +217,86 @@ export function sortByDisplayOrder<T extends { displayOrder?: number; orderIndex
     .map((entry) => entry.item);
 }
 
+export function getDefaultTabsForUser(user: UserAccount | null | undefined): string[] {
+  if (!user) return [];
+  if (isSuperAdmin(user) || isAdminRole(user)) {
+    return DASHBOARD_TABS.map((t) => t.id);
+  }
+  if (isBranchRole(user)) {
+    return DASHBOARD_TABS.filter((t) => !t.adminOnly).map((t) => t.id);
+  }
+  return [];
+}
+
 export function canAccessTab(user: UserAccount | null | undefined, tabId: string): boolean {
   if (!user) return false;
+  const normalizedTab = tabId === 'pk-units' ? 'branches' : tabId;
   if (!ALLOWED_TABS.has(tabId)) return false;
-  if (isAdminRole(user)) return true;
-  if (isBranchRole(user)) {
-    return !ADMIN_ONLY_TABS.has(tabId);
+
+  // super_admin is never restricted from any dashboard menu
+  if (isSuperAdmin(user)) return true;
+
+  // Hard role ceiling: branch accounts cannot access ADMIN_ONLY_TABS
+  if (!isAdminRole(user)) {
+    if (!isBranchRole(user) || ADMIN_ONLY_TABS.has(normalizedTab)) {
+      return false;
+    }
   }
-  return false;
+
+  // Always keep dashboard overview accessible as safe landing tab
+  if (normalizedTab === 'dashboard') return true;
+
+  const restricted = Array.isArray(user.restrictedTabs)
+    ? user.restrictedTabs.map((t) => String(t).trim())
+    : [];
+  if (restricted.includes(normalizedTab) || restricted.includes(tabId)) {
+    return false;
+  }
+
+  const allowed = Array.isArray(user.allowedTabs)
+    ? user.allowedTabs.map((t) => String(t).trim()).filter(Boolean)
+    : [];
+  if (allowed.length > 0) {
+    return allowed.includes(normalizedTab) || allowed.includes(tabId);
+  }
+
+  return true;
+}
+
+export function isUserReadOnly(user: UserAccount | null | undefined): boolean {
+  if (!user || isSuperAdmin(user)) return false;
+  return !!user.permissions?.readOnly;
+}
+
+export function canUserCreate(user: UserAccount | null | undefined): boolean {
+  if (!user) return false;
+  if (isSuperAdmin(user)) return true;
+  if (user.permissions?.readOnly) return false;
+  return user.permissions?.canCreate !== false;
+}
+
+export function canUserEdit(user: UserAccount | null | undefined): boolean {
+  if (!user) return false;
+  if (isSuperAdmin(user)) return true;
+  if (user.permissions?.readOnly) return false;
+  return user.permissions?.canEdit !== false;
+}
+
+export function canUserDelete(user: UserAccount | null | undefined): boolean {
+  if (!user) return false;
+  if (isSuperAdmin(user)) return true;
+  if (user.permissions?.readOnly) return false;
+  return user.permissions?.canDelete !== false;
+}
+
+export function hasCustomAccessRestrictions(user: UserAccount | null | undefined): boolean {
+  if (!user || isSuperAdmin(user)) return false;
+  const hasRestrictedTabs = Array.isArray(user.restrictedTabs) && user.restrictedTabs.length > 0;
+  const hasAllowedTabs = Array.isArray(user.allowedTabs) && user.allowedTabs.length > 0;
+  const p = user.permissions;
+  const hasActionLimit =
+    !!p?.readOnly || p?.canCreate === false || p?.canEdit === false || p?.canDelete === false;
+  return hasRestrictedTabs || hasAllowedTabs || hasActionLimit;
 }
 
 export function normalizeNiaKey(nia?: string | null): string {

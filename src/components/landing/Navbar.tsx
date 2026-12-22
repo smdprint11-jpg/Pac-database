@@ -121,38 +121,62 @@ export const Navbar: React.FC<NavbarProps> = ({
     subItems?: NavSubItem[];
   }
 
-  const orderableNavMap: Record<string, NavLinkItem> = {
-    pengurus: { name: navLabels.pengurus || 'Kepengurusan', href: '#pengurus', page: 'pengurus' },
-    rantingPk: { name: navLabels.rantingPk || 'Ranting & PK', href: '#ranting-pk', page: 'home' },
-    kegiatan: { name: navLabels.kegiatan || 'Berita & Kegiatan', href: '#kegiatan', page: 'berita' },
-    galeri: { name: navLabels.galeri || 'Galeri', href: '#galeri', page: 'galeri' },
+  const sectionVis = settings.landingLayout?.sectionVisibility || {};
+  const profileSubItems: NavSubItem[] = [];
+  if (sectionVis.profil !== false || sectionVis.ketuaEstafet !== false) {
+    profileSubItems.push({
+      label: navLabels.profilSubSejarah || 'Profil & Sejarah PAC',
+      subDesc: 'Sejarah, visi-misi, data ketua & pengurus harian',
+      href: '#profil-pac',
+      page: 'profil-pac',
+      icon: <BookOpen className="w-4 h-4 text-[#0F6B43]" />,
+    });
+  }
+  if (sectionVis.pelindungPembina !== false) {
+    profileSubItems.push({
+      label: navLabels.profilSubPelindungPembina || 'Dewan Pelindung & Pembina',
+      subDesc: 'Direktori Dewan Pelindung & Majelis Alumni',
+      href: '#pelindung-pembina',
+      page: 'pelindung-pembina',
+      icon: <ShieldCheck className="w-4 h-4 text-[#0F6B43]" />,
+    });
+  }
+
+  const orderableNavMap: Record<string, NavLinkItem | undefined> = {
+    pengurus:
+      sectionVis.pengurus !== false
+        ? { name: navLabels.pengurus || 'Kepengurusan', href: '#pengurus', page: 'pengurus' }
+        : undefined,
+    rantingPk:
+      sectionVis.rantingPk !== false
+        ? { name: navLabels.rantingPk || 'Ranting & PK', href: '#ranting-pk', page: 'home' }
+        : undefined,
+    kegiatan:
+      sectionVis.kegiatan !== false
+        ? { name: navLabels.kegiatan || 'Berita & Kegiatan', href: '#kegiatan', page: 'berita' }
+        : undefined,
+    galeri:
+      sectionVis.galeri !== false
+        ? { name: navLabels.galeri || 'Galeri', href: '#galeri', page: 'galeri' }
+        : undefined,
   };
 
   const navLinks: NavLinkItem[] = [
     { name: navLabels.beranda || 'Beranda', href: '#beranda', page: 'home' },
-    {
-      name: navLabels.profil || 'Profil PAC',
-      href: '#profil',
-      hasDropdown: true,
-      subItems: [
-        {
-          label: navLabels.profilSubSejarah || 'Profil & Sejarah PAC',
-          subDesc: 'Sejarah, visi-misi, data ketua & pengurus harian',
-          href: '#profil-pac',
-          page: 'profil-pac',
-          icon: <BookOpen className="w-4 h-4 text-[#0F6B43]" />,
-        },
-        {
-          label: navLabels.profilSubPelindungPembina || 'Dewan Pelindung & Pembina',
-          subDesc: 'Direktori Dewan Pelindung & Majelis Alumni',
-          href: '#pelindung-pembina',
-          page: 'pelindung-pembina',
-          icon: <ShieldCheck className="w-4 h-4 text-[#0F6B43]" />,
-        },
-      ],
-    },
-    ...configuredOrder.map((key) => orderableNavMap[key]).filter(Boolean),
-    { name: navLabels.kontak || 'Kontak', href: '#kontak', page: 'home' },
+    ...(profileSubItems.length > 0
+      ? [
+          {
+            name: navLabels.profil || 'Profil PAC',
+            href: '#profil',
+            hasDropdown: true,
+            subItems: profileSubItems,
+          },
+        ]
+      : []),
+    ...configuredOrder.map((key) => orderableNavMap[key]).filter(Boolean) as NavLinkItem[],
+    ...(sectionVis.kontak !== false
+      ? [{ name: navLabels.kontak || 'Kontak', href: '#kontak', page: 'home' as PublicPageKey }]
+      : []),
   ];
 
   const brandTitle = settings.navbarBrandTitle || settings.siteName || 'PELAJAR NU DUKUN';

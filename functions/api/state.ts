@@ -2,6 +2,7 @@ import { ADMIN_ONLY_KEYS, BRANCH_SCOPED_KEYS, STATE_KEYS } from './_types';
 import type { PagesContext } from './_types';
 import {
   buildCorsHeaders,
+  canSessionWriteCollection,
   ensureD1Tables,
   filterCollectionBySession,
   getD1,
@@ -12,6 +13,7 @@ import {
   jsonResponse,
   mergeBranchScopedCollection,
   readCollection,
+  validateUsersMutationBySession,
   writeCollection,
 } from './_auth';
 
@@ -208,6 +210,11 @@ export async function onRequestPost(context: PagesContext) {
         return { ok: false, status: 401, error: 'Sesi tidak valid.' };
       }
 
+      const writeCheck = canSessionWriteCollection(session, key);
+      if (!writeCheck.ok) {
+        return { ok: false, status: 403, error: writeCheck.error };
+      }
+
       if (ADMIN_ONLY_KEYS.has(key) && !isAdminSession(session)) {
         return {
           ok: false,
@@ -217,6 +224,10 @@ export async function onRequestPost(context: PagesContext) {
       }
 
       if (key === 'users') {
+        const userGuard = validateUsersMutationBySession(val, existingUsers, session);
+        if (!userGuard.ok) {
+          return { ok: false, status: 403, error: userGuard.error };
+        }
         const hashedUsers = await hashIncomingUsers(val, existingUsers);
         await writeCollection(env, 'users', hashedUsers);
         return { ok: true };

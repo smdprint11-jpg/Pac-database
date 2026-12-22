@@ -25,6 +25,13 @@ export type ActivityCategory =
   | 'Kegiatan PK'
   | 'Kegiatan PAC';
 
+export interface UserAccessPermissions {
+  readOnly?: boolean;
+  canCreate?: boolean;
+  canEdit?: boolean;
+  canDelete?: boolean;
+}
+
 export interface UserAccount {
   id: string;
   username: string;
@@ -40,6 +47,10 @@ export interface UserAccount {
   password?: string; // Optional input field when creating/updating accounts
   passwordHash?: string; // Never sent back to clients
   isActive: boolean;
+  allowedTabs?: string[];
+  restrictedTabs?: string[];
+  permissions?: UserAccessPermissions;
+  accessNotes?: string;
   createdAt: string;
   lastLogin?: string;
 }
@@ -401,6 +412,53 @@ export interface WebsiteSettings {
     kontakTitle?: string;
     kontakSubtitle?: string;
   };
+  landingLayout?: LandingLayoutConfig;
+}
+
+export type CardSizeOption = 'sm' | 'md' | 'lg';
+export type CardAspectOption = '3/4' | '1/1' | '4/3';
+
+export interface LandingSectionVisibility {
+  hero?: boolean;
+  quickStats?: boolean;
+  profil?: boolean;
+  ketuaEstafet?: boolean;
+  pelindungPembina?: boolean;
+  pengurus?: boolean;
+  rantingPk?: boolean;
+  kegiatan?: boolean;
+  galeri?: boolean;
+  kontak?: boolean;
+}
+
+export interface LandingLayoutConfig {
+  // Hero Text & Appearance
+  heroBadgeOverride?: string;
+  heroTitleOverride?: string;
+  heroDescriptionOverride?: string;
+  heroHeight?: 'compact' | 'normal' | 'tall';
+  heroTextAlign?: 'left' | 'center';
+  heroAutoPlayMs?: number;
+  // Hero Ketua & Pengurus Slideshow
+  heroOfficerSectionTitle?: string;
+  heroOfficerSliderPosition?: 'bottom' | 'right' | 'hidden';
+  heroOfficerCardSize?: CardSizeOption;
+  heroOfficerPerSlide?: 1 | 2 | 3;
+  heroOfficerAutoPlayMs?: number;
+  // About & Leadership Columns Order
+  aboutColumnsOrder?: 'history_first' | 'vision_first';
+  leadershipColumnsOrder?: 'ketua_first' | 'patron_first';
+  // Ketua Estafet Slideshow Card Config
+  ketuaCardSize?: CardSizeOption;
+  ketuaCardAspect?: CardAspectOption;
+  ketuaPerSlide?: 1 | 2;
+  // Dewan Pelindung & Pembina Slideshow Card Config
+  patronCardSize?: CardSizeOption;
+  patronCardAspect?: CardAspectOption;
+  patronPerSlide?: 1 | 2;
+  leadershipAutoPlayMs?: number;
+  // Visibility toggles per section
+  sectionVisibility?: LandingSectionVisibility;
 }
 
 export interface ActivityLog {

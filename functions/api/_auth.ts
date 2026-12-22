@@ -3,6 +3,13 @@ import type { CloudflareD1Database, CloudflareKVNamespace, Env } from './_types'
 
 export type CanonicalRole = 'super_admin' | 'admin_pac' | 'operator_ranting';
 
+export interface SessionPermissions {
+  readOnly?: boolean;
+  canCreate?: boolean;
+  canEdit?: boolean;
+  canDelete?: boolean;
+}
+
 export interface ServerSession {
   token: string;
   userId: string;
@@ -14,6 +21,9 @@ export interface ServerSession {
   unitName?: string;
   unitType?: string;
   email?: string;
+  allowedTabs?: string[];
+  restrictedTabs?: string[];
+  permissions?: SessionPermissions;
   impersonatedBy?: string;
   expiresAt: string;
 }
@@ -88,6 +98,190 @@ export function isAdminSession(session: ServerSession | null): boolean {
 
 export function isBranchSession(session: ServerSession | null): boolean {
   return !!session && session.canonicalRole === 'operator_ranting';
+}
+
+export function isSessionReadOnly(session: ServerSession | null): boolean {
+  if (!session || isSuperAdminSession(session)) return false;
+  return !!session.permissions?.readOnly;
+}
+
+export function canSessionAccessTab(session: ServerSession | null, tabId: string): boolean {
+  if (!session) return false;
+  if (isSuperAdminSession(session)) return true;
+  const cleanTab = String(tabId || '').trim();
+  const normalizedTab = cleanTab === 'pk-units' ? 'branches' : cleanTab;
+  const adminOnlyTabs = new Set([
+    'supervisors',
+    'user-management',
+    'settings',
+    'display-order',
+    'logs',
+  ]);
+  if (!isAdminSession(session) && adminOnlyTabs.has(normalizedTab)) return false;
+  if (normalizedTab === 'dashboard') return true;
+
+  const restricted = Array.isArray(session.restrictedTabs) ? session.restrictedTabs : [];
+  if (restricted.includes(normalizedTab) || restricted.includes(cleanTab)) return false;
+
+  const allowed = Array.isArray(session.allowedTabs)
+    ? session.allowedTabs.filter(Boolean)
+    : [];
+  if (allowed.length > 0) {
+    return allowed.includes(normalizedTab) || allowed.includes(cleanTab);
+  }
+  return true;
+}
+
+export function canSessionWriteCollection(
+  session: ServerSession | null,
+  collectionKey: string
+): { ok: boolean; error?: string } {
+  if (!session) {
+    return { ok: false, error: 'Autentikasi diperlukan (401).' };
+  }
+  if (isSuperAdminSession(session)) {
+    return { ok: true };
+  }
+  if (collectionKey === 'logs' || collectionKey === 'notifications') {
+    return { ok: true };
+  }
+  if (isSessionReadOnly(session)) {
+    return {
+      ok: false,
+      error: 'Akses ditolak (403): Akun Anda dalam mode Baca Saja oleh Super Admin.',
+    };
+  }
+  const p = session.permissions;
+  if (p && p.canCreate === false && p.canEdit === false) {
+    return {
+      ok: false,
+      error: 'Akses ditolak (403): Izin perubahan data dinonaktifkan oleh Super Admin.',
+    };
+  }
+  const keyToTabMap: Record<string, string> = {
+    settings: 'settings',
+    slides: 'settings',
+    supervisors: 'supervisors',
+    alumni: 'supervisors',
+    users: 'user-management',
+    weights: 'scoring-config',
+    officers: 'pac-officers',
+    members: 'members',
+    spDocs: 'sp',
+    activities: 'activities',
+  };
+  if (collectionKey === 'units') {
+    const hasUnitRelatedTab =
+      canSessionAccessTab(session, 'branches') ||
+      canSessionAccessTab(session, 'sp') ||
+      canSessionAccessTab(session, 'members') ||
+      canSessionAccessTab(session, 'pac-officers') ||
+      canSessionAccessTab(session, 'activities');
+    if (!hasUnitRelatedTab) {
+      return {
+        ok: false,
+        error: 'Akses ditolak (403): Menu Ranting & PK dibatasi untuk akun Anda.',
+      };
+    }
+    return { ok: true };
+  }
+  const mappedTab = keyToTabMap[collectionKey];
+  if (mappedTab && !canSessionAccessTab(session, mappedTab)) {
+    return {
+      ok: false,
+      error: `Akses ditolak (403): Akses ke menu ${mappedTab} dibatasi oleh Super Admin.`,
+    };
+  }
+  return { ok: true };
+}
+
+export function validateUsersMutationBySession(
+  incomingUsers: unknown,
+  existingUsers: unknown,
+  session: ServerSession
+): { ok: boolean; error?: string } {
+  if (isSuperAdminSession(session)) {
+    return { ok: true };
+  }
+  if (!isAdminSession(session) || !canSessionAccessTab(session, 'user-management')) {
+    return {
+      ok: false,
+      error: 'Akses ditolak (403): Anda tidak memiliki izin mengelola akun pengguna.',
+    };
+  }
+  if (!Array.isArray(incomingUsers)) {
+    return { ok: false, error: 'Format data pengguna tidak valid.' };
+  }
+  const prevList = Array.isArray(existingUsers) ? existingUsers : [];
+  const prevById = new Map<string, any>();
+  for (const prev of prevList) {
+    if (prev && prev.id) prevById.set(String(prev.id), prev);
+  }
+
+  // Ensure existing super_admin accounts are not deleted, downgraded, disabled, or tampered with
+  const incomingById = new Map<string, any>();
+  for (const u of incomingUsers) {
+    if (!u || typeof u !== 'object') continue;
+    const uid = String(u.id || '').trim();
+    if (uid) incomingById.set(uid, u);
+
+    const prev = uid ? prevById.get(uid) : null;
+    const prevRole = prev ? normalizeCanonicalRole(prev.role) : null;
+    const nextRole = normalizeCanonicalRole(u.role);
+
+    if (nextRole === 'super_admin' && prevRole !== 'super_admin') {
+      return {
+        ok: false,
+        error: 'Akses ditolak (403): Hanya Super Admin yang dapat membuat atau menetapkan peran Super Admin.',
+      };
+    }
+
+    if (prev && prevRole === 'super_admin') {
+      const sameUser =
+        normalizeLoginIdentifier(prev.username) === normalizeLoginIdentifier(u.username) &&
+        String(prev.fullName || '') === String(u.fullName || '') &&
+        nextRole === 'super_admin' &&
+        Boolean(prev.isActive) === Boolean(u.isActive) &&
+        !(typeof u.password === 'string' && u.password.trim());
+      if (!sameUser) {
+        return {
+          ok: false,
+          error: 'Akses ditolak (403): Hanya Super Admin yang dapat mengubah akun Super Admin.',
+        };
+      }
+    }
+
+    // Prevent non-super_admin from altering access restrictions on themselves or admin_pac accounts
+    const prevRestricted = JSON.stringify(prev?.restrictedTabs || []);
+    const nextRestricted = JSON.stringify(u.restrictedTabs || []);
+    const prevAllowed = JSON.stringify(prev?.allowedTabs || []);
+    const nextAllowed = JSON.stringify(u.allowedTabs || []);
+    const prevPerm = JSON.stringify(prev?.permissions || {});
+    const nextPerm = JSON.stringify(u.permissions || {});
+    const hasAccessFieldChange = prev
+      ? prevRestricted !== nextRestricted || prevAllowed !== nextAllowed || prevPerm !== nextPerm
+      : (Array.isArray(u.restrictedTabs) && u.restrictedTabs.length > 0) ||
+        (Array.isArray(u.allowedTabs) && u.allowedTabs.length > 0) ||
+        (u.permissions && Object.keys(u.permissions).length > 0);
+
+    if (hasAccessFieldChange) {
+      return {
+        ok: false,
+        error: 'Akses ditolak (403): Hanya Super Admin yang dapat mengatur pembatasan akses per akun.',
+      };
+    }
+  }
+
+  for (const prev of prevList) {
+    if (normalizeCanonicalRole(prev?.role) === 'super_admin' && !incomingById.has(String(prev.id))) {
+      return {
+        ok: false,
+        error: 'Akses ditolak (403): Akun Super Admin tidak dapat dihapus oleh Admin PAC.',
+      };
+    }
+  }
+
+  return { ok: true };
 }
 
 export function extractBearerToken(request: Request): string | null {
@@ -442,17 +636,38 @@ export async function createSession(
   const token = generateSessionToken();
   const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString();
   const scopeId = String(user.scopeId || user.targetUnitId || '').trim();
+  const canonicalRole = normalizeCanonicalRole(user.role);
+  const cleanPerms =
+    canonicalRole === 'super_admin'
+      ? undefined
+      : user.permissions && typeof user.permissions === 'object'
+      ? {
+          readOnly: Boolean(user.permissions.readOnly),
+          canCreate: user.permissions.canCreate !== false,
+          canEdit: user.permissions.canEdit !== false,
+          canDelete: user.permissions.canDelete !== false,
+        }
+      : undefined;
   const session: ServerSession = {
     token,
     userId: String(user.id),
     username: String(user.username),
     fullName: String(user.fullName || user.username),
     role: String(user.role || 'operator_ranting'),
-    canonicalRole: normalizeCanonicalRole(user.role),
+    canonicalRole,
     scopeId,
     unitName: user.targetUnitName ? String(user.targetUnitName) : undefined,
     unitType: user.targetUnitType ? String(user.targetUnitType) : undefined,
     email: user.email ? String(user.email) : undefined,
+    allowedTabs:
+      canonicalRole !== 'super_admin' && Array.isArray(user.allowedTabs)
+        ? user.allowedTabs.map((t: unknown) => String(t).trim()).filter(Boolean)
+        : undefined,
+    restrictedTabs:
+      canonicalRole !== 'super_admin' && Array.isArray(user.restrictedTabs)
+        ? user.restrictedTabs.map((t: unknown) => String(t).trim()).filter(Boolean)
+        : undefined,
+    permissions: cleanPerms,
     impersonatedBy,
     expiresAt,
   };

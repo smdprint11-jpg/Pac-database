@@ -2,15 +2,19 @@ import { ADMIN_ONLY_KEYS, BRANCH_SCOPED_KEYS } from '../_types';
 import type { PagesContext } from '../_types';
 import {
   buildCorsHeaders,
+  canSessionAccessTab,
+  canSessionWriteCollection,
   filterCollectionBySession,
   getD1,
   getKv,
   getSession,
   hashIncomingUsers,
   isAdminSession,
+  isSessionReadOnly,
   jsonResponse,
   mergeBranchScopedCollection,
   readCollection,
+  validateUsersMutationBySession,
   writeCollection,
 } from '../_auth';
 
@@ -68,6 +72,11 @@ export async function onRequestPut(context: PagesContext<'key'>) {
     );
   }
 
+  const writeCheck = canSessionWriteCollection(session, key);
+  if (!writeCheck.ok) {
+    return jsonResponse(request, { error: writeCheck.error || 'Akses ditolak (403)' }, 403, env);
+  }
+
   try {
     const body = (await request.json()) as any;
     const value = body?.value !== undefined ? body.value : body;
@@ -88,6 +97,10 @@ export async function onRequestPut(context: PagesContext<'key'>) {
 
     if (key === 'users') {
       const existingUsers = await readCollection(env, 'users');
+      const userCheck = validateUsersMutationBySession(value, existingUsers, session);
+      if (!userCheck.ok) {
+        return jsonResponse(request, { error: userCheck.error }, 403, env);
+      }
       const hashedUsers = await hashIncomingUsers(value, existingUsers);
       await writeCollection(env, 'users', hashedUsers);
       return jsonResponse(request, { ok: true, key, updatedAt: new Date().toISOString() }, 200, env);
@@ -109,6 +122,12 @@ export async function onRequestDelete(context: PagesContext<'key'>) {
   }
   if (!isAdminSession(session)) {
     return jsonResponse(request, { error: 'Akses ditolak (403): Hanya admin yang dapat menghapus key.' }, 403, env);
+  }
+  if (isSessionReadOnly(session) || session.permissions?.canDelete === false) {
+    return jsonResponse(request, { error: 'Akses ditolak (403): Izin hapus dibatasi oleh Super Admin.' }, 403, env);
+  }
+  if (key === 'users' && !canSessionAccessTab(session, 'user-management')) {
+    return jsonResponse(request, { error: 'Akses ditolak (403)' }, 403, env);
   }
 
   try {

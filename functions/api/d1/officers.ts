@@ -1,10 +1,12 @@
 import type { PagesContext } from '../_types';
 import {
   buildCorsHeaders,
+  canSessionAccessTab,
   ensureD1Tables,
   getD1,
   getSession,
   isAdminSession,
+  isSessionReadOnly,
   jsonResponse,
 } from '../_auth';
 
@@ -60,6 +62,18 @@ export async function onRequestPost(context: PagesContext) {
   const session = await getSession(request, env);
   if (!session) {
     return jsonResponse(request, { error: 'Autentikasi diperlukan (401)' }, 401, env);
+  }
+  if (
+    isSessionReadOnly(session) ||
+    !canSessionAccessTab(session, 'pac-officers') ||
+    (session.permissions?.canCreate === false && session.permissions?.canEdit === false)
+  ) {
+    return jsonResponse(
+      request,
+      { error: 'Akses ditolak (403): Akun Anda tidak memiliki izin mengubah data pengurus.' },
+      403,
+      env
+    );
   }
 
   try {

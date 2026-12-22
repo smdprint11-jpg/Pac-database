@@ -1,10 +1,21 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { ActiveStatus, Officer, UnitOrganization } from '../../types';
 import {
+  ActiveStatus,
+  CardAspectOption,
+  CardSizeOption,
+  LandingLayoutConfig,
+  LandingSectionVisibility,
+  Officer,
+  UnitOrganization,
+  WebsiteSettings,
+} from '../../types';
+import {
+  canAccessTab,
+  canUserEdit,
   getOfficerFallbackAvatar,
   handleImageError,
-  isAdminRole,
+  isSuperAdmin,
   normalizeSectionOrder,
   OrderableSectionKey,
   resolveImageUrl,
@@ -17,17 +28,22 @@ import {
   Building2,
   CheckCircle2,
   AlertCircle,
+  Eye,
+  EyeOff,
   GripVertical,
+  LayoutGrid,
   LayoutList,
   Loader2,
   RotateCcw,
   Save,
   Search,
   ShieldAlert,
+  Sliders,
+  Type,
   UserCheck,
 } from 'lucide-react';
 
-type SubTab = 'sections' | 'officers' | 'units';
+type SubTab = 'sections' | 'layout' | 'officers' | 'units';
 
 interface DraftOfficer {
   id: string;
@@ -82,6 +98,94 @@ const SECTION_META: Record<
   },
 };
 
+const DEFAULT_SECTION_VISIBILITY: Required<LandingSectionVisibility> = {
+  hero: true,
+  quickStats: true,
+  profil: true,
+  ketuaEstafet: true,
+  pelindungPembina: true,
+  pengurus: true,
+  rantingPk: true,
+  kegiatan: true,
+  galeri: true,
+  kontak: true,
+};
+
+const DEFAULT_LANDING_LAYOUT: Required<Omit<LandingLayoutConfig, 'sectionVisibility'>> & {
+  sectionVisibility: Required<LandingSectionVisibility>;
+} = {
+  heroBadgeOverride: '',
+  heroTitleOverride: '',
+  heroDescriptionOverride: '',
+  heroHeight: 'normal',
+  heroTextAlign: 'left',
+  heroAutoPlayMs: 5200,
+  heroOfficerSectionTitle: 'Ketua & Pengurus Harian PAC',
+  heroOfficerSliderPosition: 'bottom',
+  heroOfficerCardSize: 'md',
+  heroOfficerPerSlide: 3,
+  heroOfficerAutoPlayMs: 4600,
+  aboutColumnsOrder: 'history_first',
+  leadershipColumnsOrder: 'ketua_first',
+  ketuaCardSize: 'lg',
+  ketuaCardAspect: '3/4',
+  ketuaPerSlide: 1,
+  patronCardSize: 'lg',
+  patronCardAspect: '3/4',
+  patronPerSlide: 1,
+  leadershipAutoPlayMs: 5500,
+  sectionVisibility: { ...DEFAULT_SECTION_VISIBILITY },
+};
+
+const VISIBILITY_ITEMS: Array<{ key: keyof LandingSectionVisibility; label: string }> = [
+  { key: 'hero', label: 'Hero Slideshow & Pengurus Harian' },
+  { key: 'quickStats', label: 'Ringkasan Statistik Cepat' },
+  { key: 'profil', label: 'Sejarah, Visi & Misi PAC' },
+  { key: 'ketuaEstafet', label: 'Estafet Ketua IPNU & IPPNU' },
+  { key: 'pelindungPembina', label: 'Dewan Pelindung & Pembina' },
+  { key: 'pengurus', label: 'Struktur Pengurus Harian PAC' },
+  { key: 'rantingPk', label: 'Direktori Ranting & PK' },
+  { key: 'kegiatan', label: 'Berita & Agenda Kegiatan' },
+  { key: 'galeri', label: 'Galeri Dokumentasi' },
+  { key: 'kontak', label: 'Pusat Layanan & Kontak' },
+];
+
+const SECTION_TITLE_FIELDS: Array<{
+  key: keyof NonNullable<WebsiteSettings['sectionTitles']>;
+  label: string;
+  placeholder: string;
+}> = [
+  { key: 'profilTitle', label: 'Judul Profil & Sejarah', placeholder: 'Mengenal Lebih Dekat Pelajar NU Dukun' },
+  { key: 'profilSubtitle', label: 'Subjudul Profil & Sejarah', placeholder: 'Tentang PAC IPNU IPPNU Kecamatan Dukun' },
+  { key: 'ketuaTitle', label: 'Judul Estafet Ketua', placeholder: 'Estafet Ketua IPNU & IPPNU' },
+  { key: 'ketuaSubtitle', label: 'Subjudul Estafet Ketua', placeholder: 'Kepemimpinan Dari Masa ke Masa' },
+  { key: 'pelindungTitle', label: 'Judul Dewan Pelindung & Pembina', placeholder: 'Dewan Pelindung & Pembina' },
+  { key: 'pelindungSubtitle', label: 'Subjudul Dewan Pelindung & Pembina', placeholder: 'Masyayikh, MWC NU, & Majelis Alumni' },
+  { key: 'pembinaTitle', label: 'Label Pembina', placeholder: 'Majelis Pembina & Alumni' },
+  { key: 'pembinaSubtitle', label: 'Subjudul Pembina', placeholder: 'Para pembimbing kaderisasi di Kecamatan Dukun' },
+  { key: 'pengurusTitle', label: 'Judul Kepengurusan PAC', placeholder: 'Struktur Pengurus Harian PAC' },
+  { key: 'pengurusSubtitle', label: 'Subjudul Kepengurusan PAC', placeholder: 'Direktori pengurus harian & departemen' },
+  { key: 'rantingPkTitle', label: 'Judul Ranting & PK', placeholder: 'Pimpinan Ranting Desa & Pimpinan Komisariat' },
+  { key: 'rantingPkSubtitle', label: 'Subjudul Ranting & PK', placeholder: 'Basis kaderisasi desa, madrasah, & sekolah' },
+  { key: 'kegiatanTitle', label: 'Judul Berita & Kegiatan', placeholder: 'Kabar & Laporan Kegiatan' },
+  { key: 'kegiatanSubtitle', label: 'Subjudul Berita & Kegiatan', placeholder: 'Liputan agenda terbaru se-Kecamatan Dukun' },
+  { key: 'galeriTitle', label: 'Judul Galeri', placeholder: 'Galeri Kegiatan Pelajar NU Dukun' },
+  { key: 'galeriSubtitle', label: 'Subjudul Galeri', placeholder: 'Dokumentasi visual kegiatan organisasi' },
+  { key: 'kontakTitle', label: 'Judul Pusat Kontak', placeholder: 'Pusat Layanan & Pengaduan Administrasi' },
+  { key: 'kontakSubtitle', label: 'Subjudul Pusat Kontak', placeholder: 'Layanan sekretariat resmi PAC IPNU IPPNU Dukun' },
+];
+
+function mergeLandingLayout(raw?: LandingLayoutConfig | null) {
+  return {
+    ...DEFAULT_LANDING_LAYOUT,
+    ...(raw || {}),
+    sectionVisibility: {
+      ...DEFAULT_SECTION_VISIBILITY,
+      ...(raw?.sectionVisibility || {}),
+    },
+  };
+}
+
 function moveItem<T>(list: T[], fromIndex: number, toIndex: number): T[] {
   if (toIndex < 0 || toIndex >= list.length || fromIndex === toIndex) return list;
   const copy = [...list];
@@ -92,7 +196,9 @@ function moveItem<T>(list: T[], fromIndex: number, toIndex: number): T[] {
 
 export const DisplayOrderView: React.FC = () => {
   const { currentUser, settings, officers, units, saveDisplayOrderConfig, fetchWithAuth } = useApp();
-  const isAdmin = isAdminRole(currentUser);
+  const canAccess = canAccessTab(currentUser, 'display-order');
+  const canEdit = canAccess && canUserEdit(currentUser);
+  const callerIsSuperAdmin = isSuperAdmin(currentUser);
 
   const [activeSubTab, setActiveSubTab] = useState<SubTab>('sections');
   const [isLoadingRemote, setIsLoadingRemote] = useState(false);
@@ -114,6 +220,7 @@ export const DisplayOrderView: React.FC = () => {
   );
   const [navLabels, setNavLabels] = useState<Record<string, string>>({});
   const [sectionTitles, setSectionTitles] = useState<Record<string, string>>({});
+  const [draftLayout, setDraftLayout] = useState(() => mergeLandingLayout(settings.landingLayout));
   const [draftOfficers, setDraftOfficers] = useState<DraftOfficer[]>([]);
   const [draftUnits, setDraftUnits] = useState<DraftUnit[]>([]);
   const [officerSearch, setOfficerSearch] = useState('');
@@ -137,13 +244,18 @@ export const DisplayOrderView: React.FC = () => {
       galeri: srcSettings.navMenuLabels?.galeri || 'Galeri',
       kontak: srcSettings.navMenuLabels?.kontak || 'Kontak',
     });
-    setSectionTitles({
-      pengurusTitle: srcSettings.sectionTitles?.pengurusTitle || SECTION_META.pengurus.defaultTitle,
-      rantingPkTitle:
-        srcSettings.sectionTitles?.rantingPkTitle || SECTION_META.rantingPk.defaultTitle,
-      kegiatanTitle: srcSettings.sectionTitles?.kegiatanTitle || SECTION_META.kegiatan.defaultTitle,
-      galeriTitle: srcSettings.sectionTitles?.galeriTitle || SECTION_META.galeri.defaultTitle,
-    });
+
+    const nextTitles: Record<string, string> = {};
+    for (const field of SECTION_TITLE_FIELDS) {
+      nextTitles[field.key] = srcSettings.sectionTitles?.[field.key] || '';
+    }
+    if (!nextTitles.pengurusTitle) nextTitles.pengurusTitle = SECTION_META.pengurus.defaultTitle;
+    if (!nextTitles.rantingPkTitle) nextTitles.rantingPkTitle = SECTION_META.rantingPk.defaultTitle;
+    if (!nextTitles.kegiatanTitle) nextTitles.kegiatanTitle = SECTION_META.kegiatan.defaultTitle;
+    if (!nextTitles.galeriTitle) nextTitles.galeriTitle = SECTION_META.galeri.defaultTitle;
+    setSectionTitles(nextTitles);
+
+    setDraftLayout(mergeLandingLayout(srcSettings.landingLayout));
 
     const sortedPac = sortByDisplayOrder(srcOfficers.filter((o) => !o.unitId));
     setDraftOfficers(
@@ -183,11 +295,12 @@ export const DisplayOrderView: React.FC = () => {
         return;
       }
       const data = await res.json();
-      const mergedSettings = {
+      const mergedSettings: WebsiteSettings = {
         ...settings,
         sectionOrder: data.sectionOrder || settings.sectionOrder,
         navMenuLabels: { ...(settings.navMenuLabels || {}), ...(data.navMenuLabels || {}) },
         sectionTitles: { ...(settings.sectionTitles || {}), ...(data.sectionTitles || {}) },
+        landingLayout: mergeLandingLayout(data.landingLayout || settings.landingLayout),
         displayConfigUpdatedAt: data.updatedAt || settings.displayConfigUpdatedAt,
         displayConfigUpdatedBy: data.updatedBy || settings.displayConfigUpdatedBy,
       };
@@ -204,13 +317,13 @@ export const DisplayOrderView: React.FC = () => {
   };
 
   useEffect(() => {
-    if (isAdmin) {
+    if (canAccess) {
       loadFromServer();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAdmin]);
+  }, [canAccess]);
 
-  if (!isAdmin) {
+  if (!canAccess) {
     return (
       <div className="bg-white rounded-2xl border border-rose-200 p-8 text-center max-w-xl mx-auto my-8">
         <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto mb-3">
@@ -218,16 +331,29 @@ export const DisplayOrderView: React.FC = () => {
         </div>
         <h2 className="text-lg font-bold text-slate-900">Akses Ditolak (403)</h2>
         <p className="text-sm text-slate-600 mt-1">
-          Hanya Super Admin atau Admin PAC yang dapat mengubah urutan tampil dan nama/label menu,
-          pengurus PAC, maupun daftar ranting/komisariat.
+          Akun Anda tidak memiliki izin untuk mengakses pengaturan tata letak landing page,
+          urutan tampil, maupun daftar ranting/komisariat.
         </p>
       </div>
     );
   }
 
   const handleSaveAll = async () => {
+    if (!canEdit) {
+      setStatusBanner({
+        type: 'error',
+        message: 'Akun Anda dalam mode Baca Saja / tidak diizinkan mengubah konfigurasi tata letak.',
+      });
+      return;
+    }
+
     setIsSaving(true);
     setStatusBanner(null);
+
+    const cleanedTitles: Record<string, string> = {};
+    for (const field of SECTION_TITLE_FIELDS) {
+      cleanedTitles[field.key] = String(sectionTitles[field.key] || '').trim();
+    }
 
     const result = await saveDisplayOrderConfig({
       sectionOrder,
@@ -235,9 +361,13 @@ export const DisplayOrderView: React.FC = () => {
         ...settings.navMenuLabels,
         ...navLabels,
       },
-      sectionTitles: {
-        ...settings.sectionTitles,
-        ...sectionTitles,
+      sectionTitles: cleanedTitles as WebsiteSettings['sectionTitles'],
+      landingLayout: {
+        ...draftLayout,
+        heroBadgeOverride: draftLayout.heroBadgeOverride.trim(),
+        heroTitleOverride: draftLayout.heroTitleOverride.trim(),
+        heroDescriptionOverride: draftLayout.heroDescriptionOverride.trim(),
+        heroOfficerSectionTitle: draftLayout.heroOfficerSectionTitle.trim(),
       },
       officers: draftOfficers.map((o, idx) => ({
         id: o.id,
@@ -262,7 +392,7 @@ export const DisplayOrderView: React.FC = () => {
       setStatusBanner({
         type: 'success',
         message:
-          'Berhasil disimpan ke server KV/D1. Urutan dan nama tampil langsung aktif di halaman publik, filter, pencarian, dan slider.',
+          'Berhasil disimpan ke server KV/D1. Tata letak landing page, judul teks, ukuran kartu slideshow, dan urutan tampil langsung aktif di halaman publik.',
       });
     } else {
       setStatusBanner({
@@ -270,6 +400,23 @@ export const DisplayOrderView: React.FC = () => {
         message: result.error || 'Gagal menyimpan perubahan ke server.',
       });
     }
+  };
+
+  const handleResetLayoutDefaults = () => {
+    setDraftLayout(mergeLandingLayout(null));
+    const resetTitles: Record<string, string> = {};
+    for (const field of SECTION_TITLE_FIELDS) {
+      resetTitles[field.key] = '';
+    }
+    resetTitles.pengurusTitle = SECTION_META.pengurus.defaultTitle;
+    resetTitles.rantingPkTitle = SECTION_META.rantingPk.defaultTitle;
+    resetTitles.kegiatanTitle = SECTION_META.kegiatan.defaultTitle;
+    resetTitles.galeriTitle = SECTION_META.galeri.defaultTitle;
+    setSectionTitles(resetTitles);
+    setStatusBanner({
+      type: 'success',
+      message: 'Draft tata letak & judul teks dikembalikan ke standar awal. Klik Simpan Perubahan untuk menerapkan ke server.',
+    });
   };
 
   const formatTimestamp = (iso: string | null) => {
@@ -318,15 +465,14 @@ export const DisplayOrderView: React.FC = () => {
         <div>
           <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold uppercase tracking-wider mb-1.5">
             <ArrowUpDown className="w-3.5 h-3.5" />
-            <span>Khusus Admin PAC / Super Admin</span>
+            <span>{callerIsSuperAdmin ? 'Panel Tata Letak Super Admin' : 'Pengaturan Tampil Admin PAC'}</span>
           </div>
           <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
-            Urutan &amp; Nama Tampil
+            Urutan &amp; Tata Letak Landing Page
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Atur urutan menu &amp; bagian beranda, pengurus harian PAC, serta ranting &amp;
-            komisariat. Perubahan tersimpan ke KV/D1 dan ikut memengaruhi filter, pencarian, dan
-            slider publik.
+            Atur urutan menu &amp; bagian beranda, visibilitas blok, judul teks, posisi &amp;
+            ukuran kartu slideshow, serta daftar pengurus/ranting.
           </p>
           {lastSavedAt && (
             <p className="text-[11px] text-slate-400 mt-1.5">
@@ -349,7 +495,7 @@ export const DisplayOrderView: React.FC = () => {
           <button
             type="button"
             onClick={handleSaveAll}
-            disabled={isSaving || isLoadingRemote}
+            disabled={isSaving || isLoadingRemote || !canEdit}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer disabled:opacity-60"
           >
             {isSaving ? (
@@ -388,6 +534,12 @@ export const DisplayOrderView: React.FC = () => {
             label: 'Menu & Bagian Beranda',
             icon: <LayoutList className="w-4 h-4" />,
             count: sectionOrder.length,
+          },
+          {
+            id: 'layout' as SubTab,
+            label: 'Tata Letak & Slideshow',
+            icon: <LayoutGrid className="w-4 h-4" />,
+            count: VISIBILITY_ITEMS.filter((v) => draftLayout.sectionVisibility[v.key] !== false).length,
           },
           {
             id: 'officers' as SubTab,
@@ -556,6 +708,498 @@ export const DisplayOrderView: React.FC = () => {
                     onChange={(e) =>
                       setNavLabels((prev) => ({ ...prev, [item.key]: e.target.value }))
                     }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : activeSubTab === 'layout' ? (
+        <div className="space-y-4">
+          {/* 1. Section Visibility Toggles */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Eye className="w-4 h-4 text-emerald-600" />
+                  <span>Visibilitas Bagian Landing Page</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Tampilkan atau sembunyikan bagian tertentu di halaman beranda publik &amp; navbar.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleResetLayoutDefaults}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer self-start"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset Tata Letak Default</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {VISIBILITY_ITEMS.map((item) => {
+                const isVisible = draftLayout.sectionVisibility[item.key] !== false;
+                return (
+                  <label
+                    key={item.key}
+                    className={`flex items-center justify-between gap-2 p-3 rounded-xl border cursor-pointer transition ${
+                      isVisible
+                        ? 'bg-emerald-50/50 border-emerald-200 text-slate-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-500'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {isVisible ? (
+                        <Eye className="w-4 h-4 text-emerald-600 shrink-0" />
+                      ) : (
+                        <EyeOff className="w-4 h-4 text-slate-400 shrink-0" />
+                      )}
+                      <span className="text-xs font-semibold truncate">{item.label}</span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={isVisible}
+                      onChange={(e) =>
+                        setDraftLayout((prev) => ({
+                          ...prev,
+                          sectionVisibility: {
+                            ...prev.sectionVisibility,
+                            [item.key]: e.target.checked,
+                          },
+                        }))
+                      }
+                      className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 2. Hero Text, Position & Officer Slideshow Config */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-4">
+            <div>
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+                <Sliders className="w-4 h-4 text-emerald-600" />
+                <span>Pengaturan Hero &amp; Slideshow Pengurus Harian</span>
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Atur teks override hero, tinggi hero, perataan teks, serta posisi dan ukuran kartu slideshow
+                Ketua &amp; Pengurus Harian di dalam hero.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Teks Badge Hero (Opsional — kosongkan untuk default slide)
+                </label>
+                <input
+                  type="text"
+                  value={draftLayout.heroBadgeOverride}
+                  onChange={(e) =>
+                    setDraftLayout((prev) => ({ ...prev, heroBadgeOverride: e.target.value }))
+                  }
+                  placeholder="Contoh: Portal Resmi PAC IPNU IPPNU Dukun"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Judul Slideshow Pengurus di Hero
+                </label>
+                <input
+                  type="text"
+                  value={draftLayout.heroOfficerSectionTitle}
+                  onChange={(e) =>
+                    setDraftLayout((prev) => ({ ...prev, heroOfficerSectionTitle: e.target.value }))
+                  }
+                  placeholder="Ketua & Pengurus Harian PAC"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Override Judul Utama Hero (Opsional — berlaku di semua slide hero)
+                </label>
+                <input
+                  type="text"
+                  value={draftLayout.heroTitleOverride}
+                  onChange={(e) =>
+                    setDraftLayout((prev) => ({ ...prev, heroTitleOverride: e.target.value }))
+                  }
+                  placeholder="Kosongkan untuk pakai judul masing-masing slide"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Override Deskripsi Hero (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={draftLayout.heroDescriptionOverride}
+                  onChange={(e) =>
+                    setDraftLayout((prev) => ({ ...prev, heroDescriptionOverride: e.target.value }))
+                  }
+                  placeholder="Kosongkan untuk pakai deskripsi masing-masing slide"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Tinggi Area Hero
+                </label>
+                <select
+                  value={draftLayout.heroHeight}
+                  onChange={(e) =>
+                    setDraftLayout((prev) => ({
+                      ...prev,
+                      heroHeight: e.target.value as 'compact' | 'normal' | 'tall',
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                >
+                  <option value="compact">Ringkas (Compact)</option>
+                  <option value="normal">Standar (Normal)</option>
+                  <option value="tall">Tinggi (Tall)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Posisi Teks Hero
+                </label>
+                <select
+                  value={draftLayout.heroTextAlign}
+                  onChange={(e) =>
+                    setDraftLayout((prev) => ({
+                      ...prev,
+                      heroTextAlign: e.target.value as 'left' | 'center',
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                >
+                  <option value="left">Rata Kiri</option>
+                  <option value="center">Tengah (Centered)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Interval Auto-Slide Hero
+                </label>
+                <select
+                  value={String(draftLayout.heroAutoPlayMs)}
+                  onChange={(e) =>
+                    setDraftLayout((prev) => ({ ...prev, heroAutoPlayMs: Number(e.target.value) }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                >
+                  <option value="0">Manual (Nonaktif)</option>
+                  <option value="3500">Cepat (3,5 detik)</option>
+                  <option value="5200">Normal (5,2 detik)</option>
+                  <option value="7500">Santai (7,5 detik)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Posisi Slider Pengurus Hero
+                </label>
+                <select
+                  value={draftLayout.heroOfficerSliderPosition}
+                  onChange={(e) =>
+                    setDraftLayout((prev) => ({
+                      ...prev,
+                      heroOfficerSliderPosition: e.target.value as 'bottom' | 'right' | 'hidden',
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                >
+                  <option value="bottom">Di Bawah Teks Hero</option>
+                  <option value="right">Di Samping Kanan (Desktop)</option>
+                  <option value="hidden">Sembunyikan Slider Hero</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Ukuran Kartu Pengurus Hero
+                </label>
+                <select
+                  value={draftLayout.heroOfficerCardSize}
+                  onChange={(e) =>
+                    setDraftLayout((prev) => ({
+                      ...prev,
+                      heroOfficerCardSize: e.target.value as CardSizeOption,
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                >
+                  <option value="sm">Kecil (Ringkas)</option>
+                  <option value="md">Sedang (Standar)</option>
+                  <option value="lg">Besar (Menonjol)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Kartu Per Slide (Desktop)
+                </label>
+                <select
+                  value={String(draftLayout.heroOfficerPerSlide)}
+                  onChange={(e) =>
+                    setDraftLayout((prev) => ({
+                      ...prev,
+                      heroOfficerPerSlide: Number(e.target.value) as 1 | 2 | 3,
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                >
+                  <option value="1">1 Kartu Fokus</option>
+                  <option value="2">2 Kartu Sejajar</option>
+                  <option value="3">3 Kartu Sejajar</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Interval Slider Pengurus Hero
+                </label>
+                <select
+                  value={String(draftLayout.heroOfficerAutoPlayMs)}
+                  onChange={(e) =>
+                    setDraftLayout((prev) => ({
+                      ...prev,
+                      heroOfficerAutoPlayMs: Number(e.target.value),
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                >
+                  <option value="0">Manual (Nonaktif)</option>
+                  <option value="3500">Cepat (3,5 detik)</option>
+                  <option value="4600">Normal (4,6 detik)</option>
+                  <option value="6500">Santai (6,5 detik)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* 3. About & Leadership Slideshow Layout */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-4">
+            <div>
+              <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                Posisi Kolom Profil &amp; Ukuran Kartu Slideshow Kepemimpinan
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Atur urutan kiri/kanan pada bagian Profil serta ukuran, proporsi foto potret, dan
+                jumlah kartu slideshow Estafet Ketua &amp; Dewan Pelindung/Pembina.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Urutan Kolom Sejarah vs Visi/Misi
+                </label>
+                <select
+                  value={draftLayout.aboutColumnsOrder}
+                  onChange={(e) =>
+                    setDraftLayout((prev) => ({
+                      ...prev,
+                      aboutColumnsOrder: e.target.value as 'history_first' | 'vision_first',
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                >
+                  <option value="history_first">Sejarah Dulu, lalu Visi &amp; Misi</option>
+                  <option value="vision_first">Visi &amp; Misi Dulu, lalu Sejarah</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Urutan Kolom Estafet Ketua vs Pembina
+                </label>
+                <select
+                  value={draftLayout.leadershipColumnsOrder}
+                  onChange={(e) =>
+                    setDraftLayout((prev) => ({
+                      ...prev,
+                      leadershipColumnsOrder: e.target.value as 'ketua_first' | 'patron_first',
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                >
+                  <option value="ketua_first">Estafet Ketua di Kiri, Pelindung di Kanan</option>
+                  <option value="patron_first">Pelindung/Pembina di Kiri, Estafet Ketua di Kanan</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Interval Auto-Slide Ketua &amp; Pembina
+                </label>
+                <select
+                  value={String(draftLayout.leadershipAutoPlayMs)}
+                  onChange={(e) =>
+                    setDraftLayout((prev) => ({
+                      ...prev,
+                      leadershipAutoPlayMs: Number(e.target.value),
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                >
+                  <option value="0">Manual (Nonaktif)</option>
+                  <option value="4000">Cepat (4 detik)</option>
+                  <option value="5500">Normal (5,5 detik)</option>
+                  <option value="7500">Santai (7,5 detik)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+                <div className="text-xs font-bold text-slate-800">Kartu Slideshow Estafet Ketua</div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-semibold text-slate-500 mb-1">Ukuran</label>
+                    <select
+                      value={draftLayout.ketuaCardSize}
+                      onChange={(e) =>
+                        setDraftLayout((prev) => ({
+                          ...prev,
+                          ketuaCardSize: e.target.value as CardSizeOption,
+                        }))
+                      }
+                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                    >
+                      <option value="sm">Kecil</option>
+                      <option value="md">Sedang</option>
+                      <option value="lg">Besar</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-slate-500 mb-1">Rasio Foto</label>
+                    <select
+                      value={draftLayout.ketuaCardAspect}
+                      onChange={(e) =>
+                        setDraftLayout((prev) => ({
+                          ...prev,
+                          ketuaCardAspect: e.target.value as CardAspectOption,
+                        }))
+                      }
+                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                    >
+                      <option value="3/4">Potret 3:4</option>
+                      <option value="1/1">Kotak 1:1</option>
+                      <option value="4/3">Lanskap 4:3</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-slate-500 mb-1">Per Slide</label>
+                    <select
+                      value={String(draftLayout.ketuaPerSlide)}
+                      onChange={(e) =>
+                        setDraftLayout((prev) => ({
+                          ...prev,
+                          ketuaPerSlide: Number(e.target.value) as 1 | 2,
+                        }))
+                      }
+                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                    >
+                      <option value="1">1 Kartu</option>
+                      <option value="2">2 Kartu</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+                <div className="text-xs font-bold text-slate-800">Kartu Slideshow Dewan Pelindung &amp; Pembina</div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-semibold text-slate-500 mb-1">Ukuran</label>
+                    <select
+                      value={draftLayout.patronCardSize}
+                      onChange={(e) =>
+                        setDraftLayout((prev) => ({
+                          ...prev,
+                          patronCardSize: e.target.value as CardSizeOption,
+                        }))
+                      }
+                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                    >
+                      <option value="sm">Kecil</option>
+                      <option value="md">Sedang</option>
+                      <option value="lg">Besar</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-slate-500 mb-1">Rasio Foto</label>
+                    <select
+                      value={draftLayout.patronCardAspect}
+                      onChange={(e) =>
+                        setDraftLayout((prev) => ({
+                          ...prev,
+                          patronCardAspect: e.target.value as CardAspectOption,
+                        }))
+                      }
+                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                    >
+                      <option value="3/4">Potret 3:4</option>
+                      <option value="1/1">Kotak 1:1</option>
+                      <option value="4/3">Lanskap 4:3</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-slate-500 mb-1">Per Slide</label>
+                    <select
+                      value={String(draftLayout.patronPerSlide)}
+                      onChange={(e) =>
+                        setDraftLayout((prev) => ({
+                          ...prev,
+                          patronPerSlide: Number(e.target.value) as 1 | 2,
+                        }))
+                      }
+                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                    >
+                      <option value="1">1 Kartu</option>
+                      <option value="2">2 Kartu</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 4. All 18 Section Titles & Subtitles */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-3">
+            <div>
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+                <Type className="w-4 h-4 text-emerald-600" />
+                <span>Judul &amp; Subjudul Lengkap Setiap Bagian</span>
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Ubah teks judul dan keterangan pengantar di seluruh bagian landing page. Kosongkan jika
+                ingin memakai teks bawaan.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {SECTION_TITLE_FIELDS.map((field) => (
+                <div key={field.key}>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    {field.label}
+                  </label>
+                  <input
+                    type="text"
+                    value={sectionTitles[field.key] ?? ''}
+                    onChange={(e) =>
+                      setSectionTitles((prev) => ({ ...prev, [field.key]: e.target.value }))
+                    }
+                    placeholder={field.placeholder}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
