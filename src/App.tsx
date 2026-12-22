@@ -109,12 +109,13 @@ const MainApp: React.FC = () => {
         extractParam(hash, '#berita/') ||
         extractParam(path, '/berita/');
 
-      if (hash === '#login' || path === '/login') {
+      if ((hash === '#login' || path === '/login') && !currentUser) {
         setIsLoginModalOpen(true);
       } else if (
-        (hash === '#dashboard' || hash === '#admin' || hash === '#settings' || path === '/dashboard') &&
+        (hash === '#login' || hash === '#dashboard' || hash === '#admin' || hash === '#settings' || path === '/dashboard') &&
         currentUser
       ) {
+        setIsLoginModalOpen(false);
         setViewMode('dashboard');
       } else if (hash === '#dashboard' || hash === '#admin' || hash === '#settings' || path === '/dashboard') {
         setViewMode('landing');
