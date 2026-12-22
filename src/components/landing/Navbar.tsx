@@ -36,13 +36,12 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   useEffect(() => {
     const handleScroll = () => {
-      setIsScrolled(window.scrollY > 20);
+      setIsScrolled(window.scrollY > 12);
     };
     window.addEventListener('scroll', handleScroll);
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
-  // Close dropdown on outside click
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
@@ -53,7 +52,6 @@ export const Navbar: React.FC<NavbarProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Smooth scroll handler with sticky header offset & dedicated page switch support
   const handleNavClick = (
     e: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>,
     href: string,
@@ -126,7 +124,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const orderableNavMap: Record<string, NavLinkItem> = {
     pengurus: { name: navLabels.pengurus || 'Kepengurusan', href: '#pengurus', page: 'pengurus' },
     rantingPk: { name: navLabels.rantingPk || 'Ranting & PK', href: '#ranting-pk', page: 'home' },
-    kegiatan: { name: navLabels.kegiatan || 'Berita & Kegiatan', href: '#berita', page: 'berita' },
+    kegiatan: { name: navLabels.kegiatan || 'Berita & Kegiatan', href: '#kegiatan', page: 'berita' },
     galeri: { name: navLabels.galeri || 'Galeri', href: '#galeri', page: 'galeri' },
   };
 
@@ -139,17 +137,17 @@ export const Navbar: React.FC<NavbarProps> = ({
       subItems: [
         {
           label: navLabels.profilSubSejarah || 'Profil & Sejarah PAC',
-          subDesc: 'Sejarah, Visi-Misi, Data Ketua & Pengurus Harian',
+          subDesc: 'Sejarah, visi-misi, data ketua & pengurus harian',
           href: '#profil-pac',
           page: 'profil-pac',
-          icon: <BookOpen className="w-3.5 h-3.5 text-emerald-600" />,
+          icon: <BookOpen className="w-4 h-4 text-[#0F6B43]" />,
         },
         {
           label: navLabels.profilSubPelindungPembina || 'Dewan Pelindung & Pembina',
-          subDesc: 'Database Dewan Pelindung & Majelis Alumni',
+          subDesc: 'Direktori Dewan Pelindung & Majelis Alumni',
           href: '#pelindung-pembina',
           page: 'pelindung-pembina',
-          icon: <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />,
+          icon: <ShieldCheck className="w-4 h-4 text-[#0F6B43]" />,
         },
       ],
     },
@@ -158,48 +156,44 @@ export const Navbar: React.FC<NavbarProps> = ({
   ];
 
   const brandTitle = settings.navbarBrandTitle || settings.siteName || 'PELAJAR NU DUKUN';
-  const brandSubtitle = settings.navbarBrandSubtitle || settings.organization || 'PAC IPNU IPPNU DUKUN';
 
   return (
     <header
-      className={`fixed top-0 left-0 right-0 z-40 transition-all duration-300 ${
+      className={`fixed top-0 left-0 right-0 z-40 transition-all duration-200 ${
         isScrolled
-          ? 'bg-white/95 backdrop-blur-md shadow-sm border-b border-emerald-100 py-2'
-          : 'bg-white/90 backdrop-blur-sm border-b border-slate-100 py-2.5 sm:py-3'
+          ? 'glass-surface-strong border-b border-white/80'
+          : 'bg-white/55 backdrop-blur-xl border-b border-white/60'
       }`}
     >
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between">
-          {/* Logo & Brand */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between h-16">
+          {/* Brand Lockup with Glass Icon */}
           <a
             href="#beranda"
             onClick={(e) => handleNavClick(e, '#beranda', 'home')}
-            className="flex items-center space-x-2.5 sm:space-x-3 group cursor-pointer"
+            className="flex items-center gap-2.5 shrink-0 cursor-pointer"
           >
             {appLogo ? (
-              <img
-                src={resolveImageUrl(appLogo, LOCAL_FALLBACK_IMAGES.logo)}
-                alt={brandTitle}
-                onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.logo)}
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl object-contain shadow-sm group-hover:scale-105 transition-transform"
-              />
+              <span className="w-9 h-9 rounded-xl glass-icon p-1 shrink-0">
+                <img
+                  src={resolveImageUrl(appLogo, LOCAL_FALLBACK_IMAGES.logo)}
+                  alt={brandTitle}
+                  onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.logo)}
+                  className="w-full h-full object-contain rounded-lg"
+                />
+              </span>
             ) : (
-              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-emerald-600 via-emerald-700 to-green-800 flex items-center justify-center text-white shadow-md shadow-emerald-700/20 group-hover:scale-105 transition-transform">
-                <span className="font-bold text-sm sm:text-base tracking-wider text-amber-300">NU</span>
+              <div className="w-9 h-9 rounded-xl glass-icon-emerald font-bold text-xs tracking-wider shrink-0">
+                <span>NU</span>
               </div>
             )}
-            <div className="flex flex-col">
-              <span className="font-extrabold text-slate-900 tracking-tight text-sm sm:text-lg leading-tight group-hover:text-emerald-700 transition-colors">
-                {brandTitle}
-              </span>
-              <span className="text-[10px] sm:text-[11px] font-semibold text-emerald-700 tracking-wider uppercase">
-                {brandSubtitle}
-              </span>
-            </div>
+            <span className="font-bold text-[#12211A] tracking-tight text-sm sm:text-[15px] whitespace-nowrap">
+              {brandTitle}
+            </span>
           </a>
 
           {/* Desktop Navigation */}
-          <nav className="hidden lg:flex items-center space-x-1 xl:space-x-1.5">
+          <nav className="hidden lg:flex items-center gap-1">
             {navLinks.map((item) => {
               if (item.hasDropdown) {
                 const isProfileActive =
@@ -209,42 +203,41 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <button
                       type="button"
                       onClick={() => setProfileDropdownOpen(!profileDropdownOpen)}
-                      className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-1 cursor-pointer ${
+                      className={`px-3 py-2 rounded-xl text-[13px] font-medium transition-all flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
                         isProfileActive
-                          ? 'bg-emerald-50 text-emerald-800 font-bold'
-                          : 'text-slate-700 hover:text-emerald-700 hover:bg-emerald-50'
+                          ? 'glass-btn-secondary text-[#0F6B43] font-semibold'
+                          : 'text-[#394D43] hover:text-[#12211A] hover:bg-white/55'
                       }`}
                     >
                       <span>{item.name}</span>
                       <ChevronDown
-                        className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                          profileDropdownOpen ? 'rotate-180 text-emerald-600' : 'text-slate-400'
+                        className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                          profileDropdownOpen ? 'rotate-180 text-[#0F6B43]' : 'text-[#465950]'
                         }`}
                       />
                     </button>
 
-                    {/* Profile Dropdown Menu (Clean 2 Items: Profil & Sejarah PAC + Dewan Pelindung & Pembina) */}
                     {profileDropdownOpen && (
-                      <div className="absolute top-full left-0 mt-1.5 w-72 bg-white rounded-2xl shadow-xl border border-emerald-100 p-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
+                      <div className="absolute top-full left-0 mt-2 w-72 glass-surface-strong rounded-2xl p-2 z-50">
                         {item.subItems?.map((sub) => (
                           <button
                             key={sub.label}
                             type="button"
                             onClick={(e) => handleNavClick(e, sub.href, sub.page)}
-                            className={`w-full text-left flex items-start gap-2.5 px-3 py-2.5 rounded-xl transition cursor-pointer ${
+                            className={`w-full text-left flex items-start gap-2.5 px-3 py-2.5 rounded-xl transition-all cursor-pointer ${
                               activePublicPage === sub.page
-                                ? 'bg-emerald-50 text-emerald-900'
-                                : 'hover:bg-emerald-50/80 text-slate-700 hover:text-emerald-800'
+                                ? 'bg-white/75 border border-white/90 text-[#12211A]'
+                                : 'hover:bg-white/55 text-[#12211A]'
                             }`}
                           >
-                            <span className="p-1.5 rounded-lg bg-slate-50 border border-slate-100 shrink-0 mt-0.5">
+                            <span className="w-8 h-8 rounded-xl glass-icon shrink-0 mt-0.5">
                               {sub.icon}
                             </span>
                             <div>
-                              <span className="block text-xs font-bold leading-snug">
+                              <span className="block text-xs font-semibold leading-snug text-[#12211A]">
                                 {sub.label}
                               </span>
-                              <span className="block text-[10px] text-slate-500 mt-0.5 leading-tight">
+                              <span className="block text-[11px] text-[#465950] mt-0.5 leading-snug">
                                 {sub.subDesc}
                               </span>
                             </div>
@@ -263,10 +256,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                   key={item.name}
                   href={item.href}
                   onClick={(e) => handleNavClick(e, item.href, item.page)}
-                  className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+                  className={`px-3 py-2 rounded-xl text-[13px] font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     isActiveLink
-                      ? 'bg-emerald-50 text-emerald-800 font-bold'
-                      : 'text-slate-700 hover:text-emerald-700 hover:bg-emerald-50'
+                      ? 'glass-btn-secondary text-[#0F6B43] font-semibold'
+                      : 'text-[#394D43] hover:text-[#12211A] hover:bg-white/55'
                   }`}
                 >
                   {item.name}
@@ -276,15 +269,15 @@ export const Navbar: React.FC<NavbarProps> = ({
           </nav>
 
           {/* Action Button */}
-          <div className="hidden sm:flex items-center space-x-2.5">
+          <div className="hidden sm:flex items-center gap-2 shrink-0">
             {activePublicPage !== 'home' && (
               <button
                 type="button"
                 onClick={(e) => handleNavClick(e, '#beranda', 'home')}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold glass-btn-secondary whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Home className="w-3.5 h-3.5" />
-                <span>{settings.dashboardMenuLabels?.menuUtamaBtn || 'MENU UTAMA'}</span>
+                <Home className="w-3.5 h-3.5 text-[#0F6B43]" />
+                <span>{settings.dashboardMenuLabels?.menuUtamaBtn || 'Beranda'}</span>
               </button>
             )}
             {currentUser ? (
@@ -294,7 +287,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   if (onGoToDashboard) onGoToDashboard();
                   else window.location.hash = '#dashboard';
                 }}
-                className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-emerald-700 text-white hover:bg-emerald-800 shadow-sm transition-all cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[13px] font-semibold glass-btn-primary whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <span>{navLabels.openDashboardBtn || 'Buka Dashboard'}</span>
                 <ChevronRight className="w-4 h-4" />
@@ -303,7 +296,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <button
                 type="button"
                 onClick={onOpenLogin}
-                className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-emerald-700 text-white hover:bg-emerald-800 shadow-sm shadow-emerald-700/20 hover:shadow-md transition-all active:scale-95 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[13px] font-semibold glass-btn-primary whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LogIn className="w-4 h-4" />
                 <span>{navLabels.loginBtn || 'Login Pengurus'}</span>
@@ -311,37 +304,41 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
           </div>
 
-          {/* Mobile menu button */}
-          <div className="flex items-center lg:hidden space-x-1.5">
+          {/* Mobile controls */}
+          <div className="flex items-center lg:hidden gap-1.5">
             <button
               type="button"
               onClick={onOpenLogin}
-              className="sm:hidden inline-flex items-center p-2 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors cursor-pointer"
+              className="sm:hidden w-9 h-9 rounded-xl glass-icon cursor-pointer"
               title="Login Pengurus"
+              aria-label="Login Pengurus"
             >
               <LogIn className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="p-2 rounded-lg text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer"
+              className="w-9 h-9 rounded-xl glass-icon text-[#12211A] cursor-pointer"
               aria-label="Buka menu navigasi"
             >
-              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
           </div>
         </div>
       </div>
 
-      {/* Mobile Menu Dropdown */}
+      {/* Mobile Glass Menu Dropdown */}
       {mobileMenuOpen && (
-        <div className="lg:hidden bg-white border-b border-emerald-100 shadow-lg px-3 pt-2.5 pb-4 space-y-2 animate-in slide-in-from-top-2 duration-200">
+        <div className="lg:hidden glass-surface-strong border-t border-white/75 px-4 pt-3 pb-4 space-y-2">
           <nav className="flex flex-col space-y-1">
             {navLinks.map((item) => {
               if (item.hasDropdown) {
                 return (
-                  <div key={item.name} className="space-y-1 bg-slate-50/70 p-2 rounded-xl border border-slate-100">
-                    <div className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+                  <div
+                    key={item.name}
+                    className="space-y-1 glass-tint p-2 rounded-2xl"
+                  >
+                    <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#465950]">
                       {item.name}
                     </div>
                     {item.subItems?.map((sub) => (
@@ -349,12 +346,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                         key={sub.label}
                         type="button"
                         onClick={(e) => handleNavClick(e, sub.href, sub.page)}
-                        className="w-full text-left flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 hover:text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer"
+                        className="w-full text-left flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-semibold text-[#12211A] hover:bg-white/60 transition-colors cursor-pointer"
                       >
-                        {sub.icon}
+                        <span className="w-7 h-7 rounded-lg glass-icon shrink-0">{sub.icon}</span>
                         <div>
                           <span className="block">{sub.label}</span>
-                          <span className="block text-[10px] font-normal text-slate-500">{sub.subDesc}</span>
+                          <span className="block text-[11px] font-normal text-[#465950]">
+                            {sub.subDesc}
+                          </span>
                         </div>
                       </button>
                     ))}
@@ -367,14 +366,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                   key={item.name}
                   href={item.href}
                   onClick={(e) => handleNavClick(e, item.href, item.page)}
-                  className="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-700 hover:text-emerald-700 hover:bg-emerald-50 transition-colors"
+                  className="px-3 py-2 rounded-xl text-sm font-medium text-[#12211A] hover:bg-white/60 hover:text-[#0F6B43] transition-colors"
                 >
                   {item.name}
                 </a>
               );
             })}
           </nav>
-          <div className="pt-2 border-t border-slate-100">
+          <div className="pt-2 border-t border-white/70">
             {currentUser ? (
               <button
                 type="button"
@@ -383,7 +382,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   if (onGoToDashboard) onGoToDashboard();
                   else window.location.hash = '#dashboard';
                 }}
-                className="w-full flex items-center justify-center space-x-2 px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-700 text-white hover:bg-emerald-800 transition-colors cursor-pointer"
+                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold glass-btn-primary cursor-pointer"
               >
                 <span>{navLabels.openDashboardBtn || 'Buka Dashboard'}</span>
                 <ChevronRight className="w-4 h-4" />
@@ -395,7 +394,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   setMobileMenuOpen(false);
                   onOpenLogin();
                 }}
-                className="w-full flex items-center justify-center space-x-2 px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-700 text-white hover:bg-emerald-800 transition-colors cursor-pointer"
+                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold glass-btn-primary cursor-pointer"
               >
                 <LogIn className="w-4 h-4" />
                 <span>{navLabels.loginBtn || 'Login Pengurus'}</span>

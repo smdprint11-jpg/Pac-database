@@ -2,12 +2,17 @@ import type { PagesContext } from '../_types';
 import {
   buildCorsHeaders,
   createSession,
-  jsonResponse,
-  readCollection,
-  writeCollection,
+  getStoredPassword,
   hashPasswordPbkdf2,
+  isUserAccountDisabled,
+  jsonResponse,
+  matchesUserRecord,
+  needsPasswordRehash,
+  normalizeLoginIdentifier,
+  readCollection,
   toSafePublicUser,
   verifyPassword,
+  writeCollection,
 } from '../_auth';
 
 export async function onRequestOptions(context: PagesContext) {
@@ -16,47 +21,60 @@ export async function onRequestOptions(context: PagesContext) {
 
 export async function onRequestPost(context: PagesContext) {
   const { request, env } = context;
+  let body: { username?: string; email?: string; password?: string };
   try {
-    const body = (await request.json()) as { username?: string; password?: string };
-    const cleanUser = String(body?.username || '').trim().toLowerCase();
-    const password = String(body?.password || '');
+    body = (await request.json()) as { username?: string; email?: string; password?: string };
+  } catch {
+    return jsonResponse(request, { ok: false, error: 'Format permintaan tidak valid.' }, 400, env);
+  }
+
+  try {
+    const cleanUser = normalizeLoginIdentifier(body?.username || body?.email);
+    const password = String(body?.password ?? '');
 
     if (!cleanUser || !password) {
-      return jsonResponse(request, { error: 'Username dan password wajib diisi' }, 400, env);
+      return jsonResponse(
+        request,
+        { ok: false, error: 'Username dan password wajib diisi.' },
+        400,
+        env
+      );
     }
 
     const users = await readCollection(env, 'users');
     if (!Array.isArray(users) || users.length === 0) {
-      return jsonResponse(request, { error: 'Data akun belum tersedia di server' }, 401, env);
+      return jsonResponse(
+        request,
+        { ok: false, error: 'Data akun belum tersedia di server.' },
+        401,
+        env
+      );
     }
 
-    const userIndex = users.findIndex(
-      (u: any) =>
-        String(u?.username || '').toLowerCase() === cleanUser ||
-        String(u?.email || '').toLowerCase() === cleanUser
-    );
+    const userIndex = users.findIndex((u: any) => matchesUserRecord(u, cleanUser));
     if (userIndex === -1) {
-      return jsonResponse(request, { error: 'Username atau kata sandi tidak sesuai' }, 401, env);
+      return jsonResponse(request, { ok: false, error: 'Username atau password salah.' }, 401, env);
     }
 
     const user = users[userIndex];
-    if (!user.isActive) {
-      return jsonResponse(request, { error: 'Akun ini sedang dinonaktifkan oleh administrator' }, 403, env);
+    if (isUserAccountDisabled(user)) {
+      return jsonResponse(request, { ok: false, error: 'Akun sedang dinonaktifkan.' }, 403, env);
     }
 
-    const storedPassword = user.passwordHash || user.password;
+    const storedPassword = getStoredPassword(user);
     const isValid = await verifyPassword(password, storedPassword);
     if (!isValid) {
-      return jsonResponse(request, { error: 'Username atau kata sandi tidak sesuai' }, 401, env);
+      return jsonResponse(request, { ok: false, error: 'Username atau password salah.' }, 401, env);
     }
 
     const lastLogin = new Date().toISOString().replace('T', ' ').substring(0, 16);
     const updatedUser: any = { ...user, lastLogin };
 
-    // Upgrade legacy plaintext password to PBKDF2 hash on successful login
-    if (storedPassword && !String(storedPassword).startsWith('pbkdf2$')) {
+    // Upgrade legacy plaintext, sha256$, or non-canonical pbkdf2$ hashes on successful login
+    if (needsPasswordRehash(storedPassword) || user.password || user.password_hash) {
       updatedUser.passwordHash = await hashPasswordPbkdf2(password);
       delete updatedUser.password;
+      delete updatedUser.password_hash;
     }
 
     const nextUsers = [...users];
@@ -78,6 +96,11 @@ export async function onRequestPost(context: PagesContext) {
       env
     );
   } catch (error: any) {
-    return jsonResponse(request, { error: error?.message || 'Gagal melakukan autentikasi' }, 500, env);
+    return jsonResponse(
+      request,
+      { ok: false, error: error?.message || 'Gagal melakukan autentikasi.' },
+      500,
+      env
+    );
   }
 }

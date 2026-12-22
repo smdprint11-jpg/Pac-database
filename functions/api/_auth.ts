@@ -101,7 +101,7 @@ export function extractBearerToken(request: Request): string | null {
 export function toSafePublicUser(user: any) {
   if (!user || typeof user !== 'object') return null;
   const scopeId = String(user.scopeId || user.targetUnitId || '').trim();
-  const { password: _pw, passwordHash: _pwh, ...rest } = user;
+  const { password: _pw, passwordHash: _pwh, password_hash: _pwh2, ...rest } = user;
   return {
     ...rest,
     scopeId: scopeId || undefined,
@@ -112,6 +112,33 @@ export function toSafePublicUser(user: any) {
 export function sanitizeUsersList(users: unknown): any[] {
   if (!Array.isArray(users)) return [];
   return users.map((u) => toSafePublicUser(u)).filter(Boolean);
+}
+
+export function normalizeLoginIdentifier(value: unknown): string {
+  return String(value ?? '').trim().toLowerCase();
+}
+
+export function getStoredPassword(user: any): string {
+  if (!user || typeof user !== 'object') return '';
+  return String(user.passwordHash || user.password_hash || user.password || '');
+}
+
+export function isUserAccountDisabled(user: any): boolean {
+  if (!user || typeof user !== 'object') return true;
+  if (user.isActive === false || user.isActive === 0) return true;
+  if (typeof user.isActive === 'string' && user.isActive.trim().toLowerCase() === 'false') {
+    return true;
+  }
+  return false;
+}
+
+export function matchesUserRecord(u: any, identifier: string): boolean {
+  const clean = normalizeLoginIdentifier(identifier);
+  if (!clean || !u || typeof u !== 'object') return false;
+  return (
+    normalizeLoginIdentifier(u.username) === clean ||
+    normalizeLoginIdentifier(u.email) === clean
+  );
 }
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -129,16 +156,26 @@ function hexToBytes(hex: string): Uint8Array {
   return out;
 }
 
-function timingSafeEqualStr(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+export function timingSafeEqualStr(a: string, b: string): boolean {
+  const len = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
   }
   return diff === 0;
 }
 
-export async function hashPasswordPbkdf2(password: string, existingSaltHex?: string): Promise<string> {
+export async function sha256Hex(value: string): Promise<string> {
+  const enc = new TextEncoder();
+  const digest = await crypto.subtle.digest('SHA-256', enc.encode(value));
+  return bytesToHex(new Uint8Array(digest));
+}
+
+export async function hashPasswordPbkdf2(
+  password: string,
+  existingSaltHex?: string,
+  iterations = 100000
+): Promise<string> {
   const enc = new TextEncoder();
   const saltBytes = existingSaltHex
     ? hexToBytes(existingSaltHex)
@@ -154,7 +191,7 @@ export async function hashPasswordPbkdf2(password: string, existingSaltHex?: str
     ['deriveBits']
   );
   const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' },
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
     keyMaterial,
     256
   );
@@ -163,16 +200,94 @@ export async function hashPasswordPbkdf2(password: string, existingSaltHex?: str
   return `pbkdf2$${saltHex}$${hashHex}`;
 }
 
+export function needsPasswordRehash(stored?: string | null): boolean {
+  if (!stored) return false;
+  const s = String(stored);
+  if (s.startsWith('pbkdf2$')) {
+    const parts = s.split('$');
+    return parts.length !== 3;
+  }
+  return true;
+}
+
 export async function verifyPassword(password: string, stored?: string | null): Promise<boolean> {
   if (!password || !stored) return false;
-  if (stored.startsWith('pbkdf2$')) {
-    const parts = stored.split('$');
-    if (parts.length !== 3) return false;
-    const computed = await hashPasswordPbkdf2(password, parts[1]);
-    return timingSafeEqualStr(computed, stored);
+  const s = String(stored);
+
+  if (s.startsWith('pbkdf2$')) {
+    const parts = s.split('$');
+    if (parts.length === 3) {
+      const computed = await hashPasswordPbkdf2(password, parts[1], 100000);
+      return timingSafeEqualStr(computed, s);
+    }
+    if (parts.length === 4) {
+      const iter = Number(parts[1]);
+      if (!Number.isInteger(iter) || iter < 1 || iter > 500000) return false;
+      const computed = await hashPasswordPbkdf2(password, parts[2], iter);
+      const expectedCanonical = `pbkdf2$${parts[2]}$${parts[3]}`;
+      return timingSafeEqualStr(computed, expectedCanonical);
+    }
+    return false;
   }
+
+  if (s.startsWith('sha256$')) {
+    const expectedHex = s.slice(7).trim().toLowerCase();
+    if (!/^[a-f0-9]{64}$/.test(expectedHex)) return false;
+    const computedHex = await sha256Hex(password);
+    return timingSafeEqualStr(computedHex, expectedHex);
+  }
+
+  // Web Crypto API cannot verify Node scrypt hashes directly; avoid comparing as plaintext.
+  if (s.startsWith('scrypt$')) {
+    return false;
+  }
+
   // Legacy plain-value comparison strictly for first-time migration
-  return timingSafeEqualStr(password, stored);
+  return timingSafeEqualStr(password, s);
+}
+
+export async function hashIncomingUsers(incoming: unknown, existing: unknown): Promise<any[]> {
+  if (!Array.isArray(incoming)) return [];
+  const prevList = Array.isArray(existing) ? existing : [];
+  const result = [];
+  for (const user of incoming) {
+    if (!user || typeof user !== 'object') continue;
+    const uId = String(user.id || '').trim();
+    const uName = normalizeLoginIdentifier(user.username);
+    const uEmail = normalizeLoginIdentifier(user.email);
+    const prev = prevList.find((u: any) => {
+      if (!u || typeof u !== 'object') return false;
+      if (uId && String(u.id || '').trim() === uId) return true;
+      if (uName && normalizeLoginIdentifier(u.username) === uName) return true;
+      if (uEmail && normalizeLoginIdentifier(u.email) === uEmail) return true;
+      return false;
+    });
+    const nextUser: any = { ...user };
+    if (user.username !== undefined) {
+      nextUser.username = normalizeLoginIdentifier(user.username);
+    }
+    if (user.email !== undefined) {
+      nextUser.email = normalizeLoginIdentifier(user.email);
+    }
+    const prevHash = prev ? getStoredPassword(prev) : '';
+    if (user.password && typeof user.password === 'string' && user.password.trim().length > 0) {
+      nextUser.passwordHash = await hashPasswordPbkdf2(user.password);
+    } else if (!nextUser.passwordHash && prevHash) {
+      if (
+        prevHash.startsWith('pbkdf2$') ||
+        prevHash.startsWith('scrypt$') ||
+        prevHash.startsWith('sha256$')
+      ) {
+        nextUser.passwordHash = prevHash;
+      } else {
+        nextUser.passwordHash = await hashPasswordPbkdf2(prevHash);
+      }
+    }
+    delete nextUser.password;
+    delete nextUser.password_hash;
+    result.push(nextUser);
+  }
+  return result;
 }
 
 export function generateSessionToken(): string {
@@ -231,6 +346,7 @@ export async function readCollection(env: Env, key: string): Promise<any | null>
   const d1 = getD1(env);
   const kv = getKv(env);
 
+  // D1 is authoritative when present so server/CLI updates via `wrangler d1 execute` take effect immediately
   if (d1) {
     try {
       const row = await d1
@@ -246,7 +362,7 @@ export async function readCollection(env: Env, key: string): Promise<any | null>
   }
 
   if (kv) {
-    for (const prefix of ['pac_state:', 'col:']) {
+    for (const prefix of ['col:', 'pac_state:']) {
       try {
         const val = await kv.get(`${prefix}${key}`, { type: 'json' });
         if (val !== null && val !== undefined) return val;
@@ -265,8 +381,10 @@ export async function writeCollection(env: Env, key: string, value: unknown): Pr
   const d1 = getD1(env);
 
   if (kv) {
-    const prefix = env.PAC_KV ? 'pac_state:' : 'col:';
-    await kv.put(`${prefix}${key}`, serialized);
+    await kv.put(`col:${key}`, serialized);
+    if (key === 'users' || env.PAC_KV) {
+      await kv.put(`pac_state:${key}`, serialized);
+    }
   }
 
   if (d1) {
@@ -281,6 +399,37 @@ export async function writeCollection(env: Env, key: string, value: unknown): Pr
       )
       .bind(key, serialized)
       .run();
+  }
+}
+
+export async function revokeUserSessions(env: Env, userId: string): Promise<void> {
+  const targetId = String(userId || '').trim();
+  if (!targetId) return;
+  const d1 = getD1(env);
+  const kv = getKv(env);
+
+  if (d1) {
+    try {
+      await ensureD1Tables(env);
+      const { results } = await d1
+        .prepare('SELECT token, session_json FROM app_sessions')
+        .all<{ token: string; session_json: string }>();
+      for (const row of results || []) {
+        try {
+          const parsed = JSON.parse(row.session_json);
+          if (String(parsed?.userId || '') === targetId) {
+            await d1.prepare('DELETE FROM app_sessions WHERE token = ?').bind(row.token).run();
+            if (kv) {
+              await kv.delete(`session:${row.token}`);
+            }
+          }
+        } catch {
+          // ignore malformed session row
+        }
+      }
+    } catch {
+      // ignore if sessions table unavailable
+    }
   }
 }
 

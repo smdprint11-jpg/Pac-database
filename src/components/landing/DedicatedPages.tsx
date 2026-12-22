@@ -44,34 +44,33 @@ export const BreadcrumbBar: React.FC<{
   const separator = bc.separator || '/';
 
   return (
-    <div className="bg-gradient-to-r from-emerald-950 via-emerald-900 to-slate-950 text-white pt-16 pb-4 sm:pt-24 sm:pb-8 border-b border-emerald-800/50 relative overflow-hidden">
-      <div className="absolute inset-0 opacity-10 pointer-events-none bg-[radial-gradient(#10b981_1px,transparent_1px)] [background-size:20px_20px]" />
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 relative z-10">
-        <div className="flex flex-row items-center justify-between gap-2 sm:gap-3 animate-in fade-in slide-in-from-top-2 duration-300">
+    <div className="glass-surface-strong rounded-none border-x-0 border-t-0 border-b border-white/75 text-[#12211A] pt-20 pb-5 sm:pt-24 sm:pb-7">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="flex flex-row items-center justify-between gap-3">
           <div className="min-w-0">
             {showBreadcrumb && (
-              <nav className="flex items-center gap-1.5 sm:gap-2 text-[10px] sm:text-xs font-medium text-emerald-300/90 mb-1 sm:mb-2 truncate">
+              <nav className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-medium text-[#465950] mb-1 truncate">
                 <button
                   type="button"
                   onClick={onBackHome}
-                  className="inline-flex items-center gap-1 hover:text-white transition-all duration-200 cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1 hover:text-[#0F6B43] transition-colors cursor-pointer shrink-0"
                 >
-                  <Home className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                  <Home className="w-3.5 h-3.5" />
                   <span>{homeLabel}</span>
                 </button>
-                <span className="text-emerald-600">{separator}</span>
+                <span className="text-[#8A9C93]">{separator}</span>
                 {sectionLabel !== '' && (
                   <>
-                    <span className="hidden sm:inline text-emerald-200">
+                    <span className="hidden sm:inline text-[#465950]">
                       {sectionLabel || settings.navMenuLabels?.profil || 'Profil PAC'}
                     </span>
-                    <span className="hidden sm:inline text-emerald-600">{separator}</span>
+                    <span className="hidden sm:inline text-[#8A9C93]">{separator}</span>
                   </>
                 )}
-                <span className="text-amber-300 font-bold truncate">{currentPageLabel}</span>
+                <span className="text-[#0F6B43] font-semibold truncate">{currentPageLabel}</span>
               </nav>
             )}
-            <h1 className="text-base sm:text-3xl font-extrabold tracking-tight text-white truncate">
+            <h1 className="text-lg sm:text-2xl font-bold tracking-tight text-[#12211A] truncate">
               {currentPageLabel}
             </h1>
           </div>
@@ -79,10 +78,10 @@ export const BreadcrumbBar: React.FC<{
           <button
             type="button"
             onClick={onBackHome}
-            className="shrink-0 inline-flex items-center gap-1.5 sm:gap-2 px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl bg-white/10 hover:bg-emerald-600 text-white border border-white/20 hover:border-emerald-400 text-[10px] sm:text-xs font-bold transition-all duration-300 shadow-sm hover:-translate-x-0.5 active:scale-95 cursor-pointer"
+            className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl glass-btn-secondary text-xs font-semibold cursor-pointer"
           >
-            <ArrowLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            <span>{settings.dashboardMenuLabels?.menuUtamaBtn || 'MENU UTAMA'}</span>
+            <ArrowLeft className="w-3.5 h-3.5 text-[#0F6B43]" />
+            <span>{settings.dashboardMenuLabels?.menuUtamaBtn || 'Beranda'}</span>
           </button>
         </div>
       </div>
@@ -185,7 +184,7 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 animate-in fade-in slide-in-from-bottom-2 duration-500 ease-out">
+    <div className="min-h-screen animate-in fade-in slide-in-from-bottom-2 duration-500 ease-out">
       <BreadcrumbBar
         currentPageLabel={
           settings.navMenuLabels?.profilSubSejarah ||
@@ -196,17 +195,17 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
 
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-10 space-y-4 sm:space-y-10">
         {/* Quick Switch Banner */}
-        <div className="flex flex-row items-center justify-between gap-2 bg-white p-2.5 sm:p-4 rounded-2xl border border-emerald-100 shadow-xs">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-              <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+        <div className="flex flex-row items-center justify-between gap-2 glass-surface p-3 sm:p-4 rounded-2xl">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="glass-icon-emerald w-9 h-9 sm:w-10 sm:h-10 rounded-xl shrink-0">
+              <BookOpen className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">
-                Profil, Sejarah & Data Ketua PAC IPNU IPPNU Dukun
+              <p className="text-xs sm:text-sm font-bold text-[#12211A] truncate">
+                Profil, Sejarah &amp; Data Ketua PAC IPNU IPPNU Dukun
               </p>
-              <p className="hidden sm:block text-[11px] text-slate-500">
-                Memuat Sejarah Organisasi, Visi-Misi, Foto & Biodata Ketua PAC IPNU IPPNU, serta Pengurus Harian PAC
+              <p className="hidden sm:block text-[11px] text-[#465950]">
+                Memuat Sejarah Organisasi, Visi-Misi, Foto &amp; Biodata Ketua PAC IPNU IPPNU, serta Pengurus Harian PAC
               </p>
             </div>
           </div>
@@ -214,10 +213,10 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
             <button
               type="button"
               onClick={() => onSwitchPage('pelindung-pembina')}
-              className="shrink-0 inline-flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] sm:text-xs font-bold transition-all duration-200 cursor-pointer"
+              className="shrink-0 inline-flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-xl glass-btn-secondary text-[#0F6B43] text-[10px] sm:text-xs font-bold cursor-pointer"
             >
-              <ShieldCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-700" />
-              <span>Pelindung & Pembina →</span>
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Pelindung &amp; Pembina →</span>
             </button>
           )}
         </div>
@@ -225,41 +224,45 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
         {/* Section 1: Sejarah & Visi Misi */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-7 items-start">
           <div className="lg:col-span-6 space-y-3 sm:space-y-4">
-            <div className="bg-white rounded-2xl p-3.5 sm:p-6 border border-slate-200/80 shadow-xs">
+            <div className="glass-surface rounded-3xl p-4 sm:p-6">
               <div className="flex items-center space-x-2.5 sm:space-x-3 mb-2 sm:mb-3">
-                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm shrink-0">
-                  <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <div className="glass-icon-emerald w-9 h-9 sm:w-10 sm:h-10 rounded-xl shrink-0">
+                  <BookOpen className="w-4 h-4" />
                 </div>
                 <div>
-                  <h2 className="text-sm sm:text-lg font-extrabold text-slate-900 leading-tight">
+                  <h2 className="text-sm sm:text-lg font-extrabold text-[#12211A] leading-tight">
                     {titles.profilTitle || 'Sejarah & Perjalanan Khidmat PAC Dukun'}
                   </h2>
-                  <p className="text-[10px] sm:text-[11px] font-semibold text-emerald-700">{cleanPeriod}</p>
+                  <p className="text-[10px] sm:text-[11px] font-semibold text-[#0F6B43]">{cleanPeriod}</p>
                 </div>
               </div>
-              <p className="text-slate-600 text-[11px] sm:text-sm leading-relaxed whitespace-pre-line max-h-36 overflow-y-auto sm:max-h-none sm:overflow-visible pr-1">
+              <p className="text-[#465950] text-[11px] sm:text-sm leading-relaxed whitespace-pre-line max-h-36 overflow-y-auto sm:max-h-none sm:overflow-visible pr-1">
                 {settings.historyText || settings.history}
               </p>
 
-              <div className="grid grid-cols-2 gap-2 mt-3 sm:mt-5 pt-2.5 sm:pt-4 border-t border-slate-100">
-                <div className="flex items-start space-x-2 p-2 sm:p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                  <MapPin className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <div className="grid grid-cols-2 gap-2.5 mt-3 sm:mt-5 pt-3 sm:pt-4 border-t border-white/60">
+                <div className="flex items-start space-x-2 p-2.5 rounded-2xl glass-tint">
+                  <span className="glass-icon w-7 h-7 rounded-lg shrink-0">
+                    <MapPin className="w-3.5 h-3.5" />
+                  </span>
                   <div className="min-w-0">
-                    <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                    <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-[#465950] block">
                       Wilayah Kerja
                     </span>
-                    <span className="text-[10px] sm:text-xs font-semibold text-slate-800 truncate block">
+                    <span className="text-[10px] sm:text-xs font-semibold text-[#12211A] truncate block">
                       {settings.workArea || 'Kecamatan Dukun, Kab. Gresik'}
                     </span>
                   </div>
                 </div>
-                <div className="flex items-start space-x-2 p-2 sm:p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                  <Calendar className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="flex items-start space-x-2 p-2.5 rounded-2xl glass-tint">
+                  <span className="glass-icon w-7 h-7 rounded-lg shrink-0">
+                    <Calendar className="w-3.5 h-3.5" />
+                  </span>
                   <div className="min-w-0">
-                    <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                    <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-[#465950] block">
                       Periode Kepengurusan
                     </span>
-                    <span className="text-[10px] sm:text-xs font-semibold text-slate-800 truncate block">{cleanPeriod}</span>
+                    <span className="text-[10px] sm:text-xs font-semibold text-[#12211A] truncate block">{cleanPeriod}</span>
                   </div>
                 </div>
               </div>
@@ -267,12 +270,12 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
           </div>
 
           <div className="lg:col-span-6 space-y-2.5 sm:space-y-4">
-            <div className="bg-gradient-to-br from-emerald-800 via-emerald-900 to-slate-900 rounded-2xl p-3.5 sm:p-6 text-white shadow-md relative overflow-hidden">
-              <div className="flex items-center space-x-2 mb-1.5 sm:mb-2.5">
-                <span className="p-1 sm:p-1.5 rounded-lg bg-amber-400/20 text-amber-300 border border-amber-400/30">
-                  <Target className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            <div className="glass-dark rounded-3xl p-4 sm:p-6 text-white relative overflow-hidden">
+              <div className="flex items-center space-x-2.5 mb-2">
+                <span className="glass-icon-dark w-8 h-8 rounded-xl shrink-0">
+                  <Target className="w-4 h-4" />
                 </span>
-                <h3 className="text-xs sm:text-base font-bold tracking-wide uppercase text-amber-300">
+                <h3 className="text-xs sm:text-base font-bold tracking-wide uppercase text-emerald-100">
                   Visi Organisasi
                 </h3>
               </div>
@@ -281,18 +284,18 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
               </p>
             </div>
 
-            <div className="bg-white rounded-2xl p-3.5 sm:p-6 border border-slate-200/80 shadow-xs">
-              <h3 className="text-xs sm:text-base font-bold text-slate-900 mb-2 sm:mb-3 flex items-center gap-2">
-                <span className="w-1.5 h-4 sm:w-2 sm:h-5 rounded-full bg-emerald-600 inline-block" />
-                <span>Misi Strategis & Panca Khidmat</span>
+            <div className="glass-surface rounded-3xl p-4 sm:p-6">
+              <h3 className="text-xs sm:text-base font-bold text-[#12211A] mb-2 sm:mb-3 flex items-center gap-2">
+                <span className="w-1.5 h-4 sm:w-2 sm:h-5 rounded-full bg-[#0F6B43] inline-block" />
+                <span>Misi Strategis &amp; Panca Khidmat</span>
               </h3>
               <ul className="space-y-1.5 sm:space-y-2">
                 {settings.missions.map((mission, idx) => (
-                  <li key={idx} className="flex items-start space-x-2 group">
-                    <span className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center text-[9px] sm:text-[10px] font-bold shrink-0 mt-0.5">
-                      {idx + 1}
+                  <li key={idx} className="flex items-start space-x-2.5 group">
+                    <span className="glass-icon w-5 h-5 rounded-md text-[10px] font-bold shrink-0 mt-0.5">
+                      <span>{idx + 1}</span>
                     </span>
-                    <span className="text-slate-600 text-[11px] sm:text-sm leading-relaxed">
+                    <span className="text-[#465950] text-[11px] sm:text-sm leading-relaxed">
                       {mission}
                     </span>
                   </li>
@@ -303,10 +306,10 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
         </div>
 
         {/* Section 2: SOROTAN UTAMA FOTO & DATA LENGKAP KETUA PAC IPNU & IPPNU */}
-        <div className="bg-white rounded-2xl sm:rounded-3xl p-3.5 sm:p-7 border border-emerald-200/80 shadow-sm space-y-4 sm:space-y-6">
+        <div className="glass-surface rounded-3xl p-4 sm:p-7 space-y-4 sm:space-y-6">
           <div className="text-center max-w-3xl mx-auto">
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full text-[10px] sm:text-[11px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-200 mb-1 sm:mb-2">
-              <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-700" /> Foto & Data Lengkap Ketua PAC
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] sm:text-[11px] font-bold uppercase tracking-wider glass-tint text-[#0F6B43] mb-1.5 sm:mb-2">
+              <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5" /> Foto &amp; Data Lengkap Ketua PAC
             </span>
             <h2 className="text-base sm:text-3xl font-extrabold text-slate-900">
               {titles.ketuaTitle || 'Foto dan Data Ketua PAC IPNU & IPPNU Dukun'}
@@ -754,7 +757,7 @@ export const PelindungPembinaDedicatedPage: React.FC<DedicatedPageProps> = ({
   });
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-8 sm:pb-14 animate-in fade-in slide-in-from-bottom-2 duration-500 ease-out">
+    <div className="min-h-screen pb-8 sm:pb-14 animate-in fade-in slide-in-from-bottom-2 duration-500 ease-out">
       <BreadcrumbBar
         currentPageLabel={
           settings.navMenuLabels?.profilSubPelindungPembina ||
@@ -765,15 +768,15 @@ export const PelindungPembinaDedicatedPage: React.FC<DedicatedPageProps> = ({
 
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-10 space-y-3.5 sm:space-y-6">
         {/* Header Card */}
-        <div className="bg-white rounded-2xl p-3 sm:p-6 border border-slate-200/80 shadow-xs flex flex-row items-center justify-between gap-3">
+        <div className="glass-surface rounded-3xl p-4 sm:p-6 flex flex-row items-center justify-between gap-3">
           <div className="min-w-0">
-            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] sm:text-[11px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200 mb-1">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[9px] sm:text-[11px] font-bold uppercase tracking-wider glass-tint text-[#0F6B43] mb-1.5">
               <ShieldCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5" /> Satu Folder Database Terpadu
             </div>
-            <h2 className="text-sm sm:text-2xl font-extrabold text-slate-900 truncate">
+            <h2 className="text-sm sm:text-2xl font-extrabold text-[#12211A] truncate">
               {titles.pelindungTitle || 'Dewan Pelindung & Dewan Pembina PAC IPNU IPPNU Dukun'}
             </h2>
-            <p className="hidden sm:block text-xs sm:text-sm text-slate-500 mt-1">
+            <p className="hidden sm:block text-xs sm:text-sm text-[#465950] mt-1">
               {titles.pelindungSubtitle ||
                 'Daftar Masyayikh, Pengurus MWC NU (Dewan Pelindung) serta Jajaran Majelis Alumni (Dewan Pembina) dalam satu direktori.'}
             </p>
@@ -783,24 +786,24 @@ export const PelindungPembinaDedicatedPage: React.FC<DedicatedPageProps> = ({
             <button
               type="button"
               onClick={() => onSwitchPage('profil-pac')}
-              className="shrink-0 inline-flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 border border-slate-200 text-[10px] sm:text-xs font-bold transition-all duration-200 cursor-pointer"
+              className="shrink-0 inline-flex items-center gap-1 sm:gap-1.5 px-3 py-2 rounded-xl glass-btn-secondary text-[#0F6B43] text-[10px] sm:text-xs font-bold cursor-pointer"
             >
-              <BookOpen className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-600" />
-              <span>Profil & Ketua →</span>
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Profil &amp; Ketua →</span>
             </button>
           )}
         </div>
 
         {/* Category Filter Tabs & Search */}
-        <div className="bg-white rounded-2xl p-2.5 sm:p-4 border border-slate-200/80 shadow-xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2 sm:gap-3">
-          <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
+        <div className="glass-surface rounded-2xl p-3 sm:p-4 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2 sm:gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => setCategoryFilter('ALL')}
-              className={`px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-[10px] sm:text-xs font-bold transition cursor-pointer ${
+              className={`px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-[10px] sm:text-xs font-bold transition cursor-pointer ${
                 categoryFilter === 'ALL'
-                  ? 'bg-emerald-700 text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  ? 'glass-btn-primary'
+                  : 'glass-btn-secondary text-[#465950]'
               }`}
             >
               Semua ({unifiedList.length})
@@ -808,10 +811,10 @@ export const PelindungPembinaDedicatedPage: React.FC<DedicatedPageProps> = ({
             <button
               type="button"
               onClick={() => setCategoryFilter('PELINDUNG')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-[10px] sm:text-xs font-bold transition cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-[10px] sm:text-xs font-bold transition cursor-pointer ${
                 categoryFilter === 'PELINDUNG'
-                  ? 'bg-emerald-700 text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  ? 'glass-btn-primary'
+                  : 'glass-btn-secondary text-[#465950]'
               }`}
             >
               <ShieldCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
@@ -820,10 +823,10 @@ export const PelindungPembinaDedicatedPage: React.FC<DedicatedPageProps> = ({
             <button
               type="button"
               onClick={() => setCategoryFilter('PEMBINA')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-[10px] sm:text-xs font-bold transition cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-[10px] sm:text-xs font-bold transition cursor-pointer ${
                 categoryFilter === 'PEMBINA'
-                  ? 'bg-blue-700 text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  ? 'glass-btn-primary'
+                  : 'glass-btn-secondary text-[#465950]'
               }`}
             >
               <Users className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
@@ -832,13 +835,13 @@ export const PelindungPembinaDedicatedPage: React.FC<DedicatedPageProps> = ({
           </div>
 
           <div className="relative w-full md:w-72">
-            <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#465950] absolute left-3 top-1/2 -translate-y-1/2 z-10 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari nama tokoh / jabatan..."
-              className="w-full pl-8 sm:pl-9 pr-3 py-1.5 sm:py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-500"
+              className="w-full pl-8 sm:pl-9 pr-3 py-1.5 sm:py-2 text-xs rounded-xl glass-input text-[#12211A]"
             />
           </div>
         </div>
@@ -855,7 +858,7 @@ export const PelindungPembinaDedicatedPage: React.FC<DedicatedPageProps> = ({
             return (
               <div
                 key={`${item.category}-${item.id}`}
-                className="bg-white rounded-xl sm:rounded-2xl p-2.5 sm:p-4 border border-slate-200/80 shadow-xs hover:shadow-md hover:border-emerald-300 transition flex flex-col justify-between"
+                className="glass-card rounded-2xl p-3 sm:p-4 hover:-translate-y-0.5 flex flex-col justify-between"
               >
                 <div>
                   <div className="flex items-start gap-2 sm:gap-3.5 mb-2 sm:mb-3">

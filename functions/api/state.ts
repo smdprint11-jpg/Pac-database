@@ -7,7 +7,7 @@ import {
   getD1,
   getKv,
   getSession,
-  hashPasswordPbkdf2,
+  hashIncomingUsers,
   isAdminSession,
   jsonResponse,
   mergeBranchScopedCollection,
@@ -69,28 +69,6 @@ async function syncOfficersToD1(env: PagesContext['env'], officersData: unknown)
   if (statements.length > 0) {
     await d1.batch(statements);
   }
-}
-
-async function hashIncomingUsers(incoming: unknown, existing: unknown): Promise<any[]> {
-  if (!Array.isArray(incoming)) return [];
-  const prevList = Array.isArray(existing) ? existing : [];
-  const result = [];
-  for (const user of incoming) {
-    if (!user || typeof user !== 'object') continue;
-    const prev = prevList.find((u: any) => String(u?.id) === String(user.id));
-    const nextUser: any = { ...user };
-    if (user.password && typeof user.password === 'string' && user.password.trim().length > 0) {
-      nextUser.passwordHash = await hashPasswordPbkdf2(user.password);
-      delete nextUser.password;
-    } else if (!nextUser.passwordHash && prev?.passwordHash) {
-      nextUser.passwordHash = prev.passwordHash;
-    } else if (!nextUser.passwordHash && prev?.password) {
-      nextUser.passwordHash = await hashPasswordPbkdf2(String(prev.password));
-    }
-    delete nextUser.password;
-    result.push(nextUser);
-  }
-  return result;
 }
 
 export async function onRequestOptions(context: PagesContext) {

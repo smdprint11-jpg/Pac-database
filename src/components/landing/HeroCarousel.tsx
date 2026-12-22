@@ -1,175 +1,254 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
-import { ChevronLeft, ChevronRight, ArrowRight, ShieldCheck, Sparkles, Database } from 'lucide-react';
+import { ArrowRight, LogIn, ChevronLeft, ChevronRight } from 'lucide-react';
+import {
+  handleImageError,
+  LOCAL_FALLBACK_IMAGES,
+  resolveImageUrl,
+} from '../../utils/rbac';
 
 interface HeroCarouselProps {
   onOpenLogin: () => void;
 }
 
+interface HeroPhotoSlide {
+  id: string;
+  imageUrl: string;
+  title: string;
+  caption?: string;
+}
+
 export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
-  const { slides, settings } = useApp();
-  const activeSlides = slides
-    .filter((s) => s.isActive !== false)
-    .sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0));
+  const { slides, activities, settings } = useApp();
   const [currentIdx, setCurrentIdx] = useState(0);
 
+  // Build auto-sliding photo deck from real activity photos, gallery, and configured hero slides
+  const photoSlides = useMemo<HeroPhotoSlide[]>(() => {
+    const list: HeroPhotoSlide[] = [];
+    const seen = new Set<string>();
+
+    const pushSlide = (id: string, rawUrl: string | undefined, title: string, caption?: string) => {
+      if (!rawUrl || typeof rawUrl !== 'string') return;
+      const trimmed = rawUrl.trim();
+      if (!trimmed || seen.has(trimmed)) return;
+      seen.add(trimmed);
+      list.push({
+        id,
+        imageUrl: resolveImageUrl(trimmed, LOCAL_FALLBACK_IMAGES.activity),
+        title,
+        caption,
+      });
+    };
+
+    // 1. Curated gallery items
+    if (Array.isArray(settings.activityGallery)) {
+      settings.activityGallery.forEach((item, idx) => {
+        pushSlide(
+          `gal-${item.id || idx}`,
+          item.imageUrl,
+          item.title,
+          item.unitName || item.category
+        );
+      });
+    }
+
+    // 2. Published activity documentation photos
+    activities
+      .filter((a) => a.publicationStatus !== 'DRAFT')
+      .forEach((act) => {
+        pushSlide(
+          `act-${act.id}`,
+          act.coverImage || act.imageUrl,
+          act.title,
+          act.organizer || act.category
+        );
+        if (Array.isArray(act.photos)) {
+          act.photos.slice(0, 2).forEach((p, idx) => {
+            pushSlide(`actp-${act.id}-${idx}`, p, act.title, act.organizer || act.category);
+          });
+        }
+      });
+
+    // 3. Configured hero slides
+    slides
+      .filter((s) => s.isActive !== false)
+      .sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0))
+      .forEach((s) => {
+        pushSlide(`hero-${s.id}`, s.imageUrl, s.title, s.tagline || s.subtitle);
+      });
+
+    if (list.length === 0) {
+      list.push({
+        id: 'fallback-hero',
+        imageUrl: LOCAL_FALLBACK_IMAGES.activity,
+        title: settings.navbarBrandTitle || 'PAC IPNU IPPNU Dukun',
+        caption: settings.period || '2024 – 2026',
+      });
+    }
+
+    return list.slice(0, 8);
+  }, [activities, settings.activityGallery, settings.navbarBrandTitle, settings.period, slides]);
+
+  const activeHeroConfig = useMemo(() => {
+    const active = slides
+      .filter((s) => s.isActive !== false)
+      .sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0));
+    return active[0];
+  }, [slides]);
+
   useEffect(() => {
-    if (activeSlides.length <= 1) return;
+    if (photoSlides.length <= 1) return;
     const timer = setInterval(() => {
-      setCurrentIdx((prev) => (prev + 1) % activeSlides.length);
-    }, 6000);
+      setCurrentIdx((prev) => (prev + 1) % photoSlides.length);
+    }, 4500);
     return () => clearInterval(timer);
-  }, [activeSlides.length]);
+  }, [photoSlides.length]);
 
-  if (activeSlides.length === 0) {
-    return null;
-  }
+  useEffect(() => {
+    if (currentIdx >= photoSlides.length) setCurrentIdx(0);
+  }, [currentIdx, photoSlides.length]);
 
-  const slide = activeSlides[currentIdx] || activeSlides[0];
   const cta = settings.heroCtaConfig || {};
-
   const formattedPeriod = settings.period
     ? settings.period.toLowerCase().includes('masa khidmat')
       ? settings.period
       : `Masa Khidmat ${settings.period}`
     : 'Masa Khidmat 2024 – 2026';
 
-  const badgeLabel =
+  const kickerText =
     cta.badgeText ||
-    `${settings.organizationName || 'PAC IPNU IPPNU DUKUN'} • ${formattedPeriod}`;
+    `${settings.navbarBrandSubtitle || settings.organization || 'PAC IPNU IPPNU Dukun'} · ${formattedPeriod}`;
 
-  const handlePrev = () => {
-    setCurrentIdx((prev) => (prev - 1 + activeSlides.length) % activeSlides.length);
-  };
+  const headline =
+    activeHeroConfig?.title || 'Pangkalan Data Pelajar NU Dukun';
+  const shortDescription =
+    activeHeroConfig?.description ||
+    'Data anggota, pengurus, arsip SP, dan dokumentasi kegiatan dalam satu portal terpadu.';
 
-  const handleNext = () => {
-    setCurrentIdx((prev) => (prev + 1) % activeSlides.length);
+  const currentSlide = photoSlides[currentIdx] || photoSlides[0];
+
+  const handleScrollToDirectory = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    const el = document.getElementById('ranting-pk');
+    if (el) {
+      const offset = el.getBoundingClientRect().top + window.pageYOffset - 72;
+      window.scrollTo({ top: offset, behavior: 'smooth' });
+    }
   };
 
   return (
-    <section
-      id="beranda"
-      className="relative pt-16 pb-6 sm:pt-28 sm:pb-20 lg:pt-32 lg:pb-24 overflow-hidden bg-slate-900 text-white"
-    >
-      {/* Background slide images with crossfade */}
-      <div className="absolute inset-0 z-0">
-        {activeSlides.map((s, idx) => (
+    <section id="beranda" className="relative pt-16 overflow-hidden">
+      <div className="relative w-full min-h-[380px] sm:min-h-[470px] lg:min-h-[540px] flex items-center bg-[#0D2B1E]">
+        {/* Full-bleed Auto-sliding Activity Photo Background */}
+        {photoSlides.map((slide, idx) => (
           <div
-            key={s.id}
+            key={slide.id}
             className={`absolute inset-0 transition-opacity duration-1000 ease-in-out ${
-              idx === currentIdx ? 'opacity-35 scale-100' : 'opacity-0 scale-105 pointer-events-none'
+              idx === currentIdx ? 'opacity-100' : 'opacity-0 pointer-events-none'
             }`}
-            style={{
-              backgroundImage: `url(${s.imageUrl})`,
-              backgroundSize: 'cover',
-              backgroundPosition: 'center',
-              transform: idx === currentIdx ? 'scale(1)' : 'scale(1.05)',
-              transition: 'transform 7s ease, opacity 1s ease',
-            }}
-          />
+          >
+            <img
+              src={slide.imageUrl}
+              alt={slide.title}
+              onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
+              className={`w-full h-full object-cover object-center transition-transform duration-[4500ms] ease-out ${
+                idx === currentIdx ? 'scale-105' : 'scale-100'
+              }`}
+            />
+          </div>
         ))}
-        {/* Islamic gradient and vignette overlay */}
-        <div className="absolute inset-0 bg-gradient-to-b from-slate-950/85 via-emerald-950/85 to-slate-950/95" />
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-emerald-500/20 via-transparent to-transparent" />
-      </div>
 
-      <div className="relative z-10 max-w-5xl mx-auto px-3 sm:px-6 lg:px-8">
-        <div className="max-w-4xl mx-auto flex flex-col items-center text-center">
-          {/* Organization badge */}
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 sm:px-4 sm:py-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-[10px] sm:text-sm font-semibold backdrop-blur-md mb-2.5 sm:mb-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
-            <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-300 shrink-0" />
-            <span className="truncate max-w-[260px] sm:max-w-none">{badgeLabel}</span>
-          </div>
+        {/* Calm Emerald Atmospheric Scrim */}
+        <div className="absolute inset-0 bg-[#0B261B]/52" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#092017]/80 via-transparent to-[#0B261B]/35" />
 
-          {/* Big Titles - Centered & Larger */}
-          <h1 className="text-xl sm:text-5xl md:text-6xl lg:text-7xl font-black tracking-tight leading-[1.15] sm:leading-[1.12] text-white mb-2 sm:mb-6 text-center">
-            <span className="block text-emerald-400 font-serif tracking-normal mb-1 sm:mb-2 text-xs sm:text-2xl md:text-3xl font-semibold">
-              {slide.tagline || slide.subtitle}
-            </span>
-            {slide.title}
-          </h1>
+        {/* Foreground Content inside Smoked Glass Card */}
+        <div className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-16 flex flex-col justify-between gap-6">
+          <div className="max-w-xl glass-dark rounded-3xl p-5 sm:p-8 space-y-3.5 sm:space-y-4">
+            <p className="inline-flex items-center px-3 py-1 rounded-full bg-white/15 border border-white/25 text-[11px] sm:text-xs font-semibold tracking-wide text-[#C9F0DA] max-w-full truncate">
+              {kickerText}
+            </p>
 
-          <p className="text-[11px] sm:text-lg md:text-xl text-slate-300 leading-relaxed mb-3.5 sm:mb-8 max-w-2xl mx-auto text-center font-normal line-clamp-2 sm:line-clamp-none">
-            {slide.description}
-          </p>
+            <h1 className="text-[clamp(1.5rem,3.6vw,2.75rem)] font-bold tracking-[-0.025em] leading-[1.15] text-white">
+              {headline}
+            </h1>
 
-          {/* Call to action buttons */}
-          <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-4">
-            <a
-              href={cta.primaryBtnLink || slide.buttonLink || '#profil'}
-              className="inline-flex items-center gap-1 sm:gap-1.5 px-3 py-1.5 sm:px-6 sm:py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] sm:text-sm shadow-lg shadow-emerald-900/40 hover:shadow-emerald-600/30 transition transform hover:-translate-y-0.5"
-            >
-              <span>{cta.primaryBtnText || slide.buttonText || 'Kenali Organisasi'}</span>
-              <ArrowRight className="w-3 h-3 sm:w-4 sm:h-4" />
-            </a>
+            <p className="text-xs sm:text-[15px] text-[#E4F2EA] leading-relaxed line-clamp-2 max-w-md">
+              {shortDescription}
+            </p>
 
-            <button
-              type="button"
-              onClick={onOpenLogin}
-              className="inline-flex items-center gap-1 sm:gap-1.5 px-3 py-1.5 sm:px-6 sm:py-3.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-[11px] sm:text-sm border border-white/20 backdrop-blur-md transition transform hover:-translate-y-0.5 cursor-pointer"
-            >
-              <ShieldCheck className="w-3 h-3 sm:w-4 sm:h-4 text-emerald-400" />
-              <span>{cta.secondaryBtnText || settings.navMenuLabels?.loginBtn || 'Login Pengurus'}</span>
-            </button>
-
-            <a
-              href={cta.tertiaryBtnLink || '#ranting-pk'}
-              className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 sm:px-5 sm:py-3.5 rounded-xl text-slate-300 hover:text-white font-medium text-[11px] sm:text-sm transition"
-            >
-              <Database className="w-3 h-3 sm:w-4 sm:h-4 text-emerald-400" />
-              <span>{cta.tertiaryBtnText || 'Akses Database Ranting'}</span>
-            </a>
-          </div>
-
-          {/* Quick micro highlights */}
-          <div className="mt-4 pt-3 sm:mt-12 sm:pt-8 border-t border-white/10 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 sm:gap-10 text-[10px] sm:text-sm text-slate-300">
-            <div className="flex items-center gap-1.5">
-              <div className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>{cta.highlight1 || '18 Ranting Desa Terdata'}</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <div className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-teal-400" />
-              <span>{cta.highlight2 || '6 Komisariat Lembaga'}</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <div className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-amber-400" />
-              <span>{cta.highlight3 || 'Pengesahan Dokumen SP Terintegrasi'}</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Carousel Navigation Arrows & Indicators */}
-      {activeSlides.length > 1 && (
-        <div className="absolute bottom-3 right-3 sm:bottom-6 sm:right-8 z-20 flex items-center gap-2 bg-black/40 backdrop-blur-md px-2.5 py-1.5 rounded-full border border-white/10">
-          <button
-            onClick={handlePrev}
-            className="p-1 rounded-full hover:bg-white/20 text-white/80 hover:text-white transition cursor-pointer"
-            aria-label="Slide sebelumnya"
-          >
-            <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-          </button>
-          <div className="flex gap-1">
-            {activeSlides.map((_, i) => (
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
               <button
-                key={i}
-                onClick={() => setCurrentIdx(i)}
-                className={`h-1.5 sm:h-2 rounded-full transition-all cursor-pointer ${
-                  i === currentIdx ? 'w-5 sm:w-6 bg-emerald-400' : 'w-1.5 sm:w-2 bg-white/40 hover:bg-white/70'
-                }`}
-                aria-label={`Pindah ke slide ${i + 1}`}
-              />
-            ))}
+                type="button"
+                onClick={onOpenLogin}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:px-5 rounded-xl glass-btn-primary text-xs sm:text-sm font-semibold cursor-pointer"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>{cta.secondaryBtnText || settings.navMenuLabels?.loginBtn || 'Login Pengurus'}</span>
+              </button>
+
+              <a
+                href="#ranting-pk"
+                onClick={handleScrollToDirectory}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:px-5 rounded-xl bg-white/20 hover:bg-white/30 backdrop-blur-md border border-white/35 text-white text-xs sm:text-sm font-semibold transition-all"
+              >
+                <span>Direktori</span>
+                <ArrowRight className="w-4 h-4" />
+              </a>
+            </div>
           </div>
-          <button
-            onClick={handleNext}
-            className="p-1 rounded-full hover:bg-white/20 text-white/80 hover:text-white transition cursor-pointer"
-            aria-label="Slide berikutnya"
-          >
-            <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-          </button>
+
+          {/* Bottom Caption & Glass Arrow Controls */}
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 glass-dark rounded-2xl px-3.5 py-2 max-w-sm">
+              <p className="text-[11px] sm:text-xs font-semibold text-white truncate">
+                {currentSlide.title}
+              </p>
+              {currentSlide.caption && (
+                <p className="text-[10px] sm:text-[11px] text-[#CFE7DA] truncate hidden sm:block">
+                  {currentSlide.caption}
+                </p>
+              )}
+            </div>
+
+            {photoSlides.length > 1 && (
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCurrentIdx((prev) => (prev - 1 + photoSlides.length) % photoSlides.length)
+                  }
+                  className="w-9 h-9 rounded-xl glass-icon-dark hover:scale-105 transition cursor-pointer"
+                  aria-label="Foto kegiatan sebelumnya"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-white/15 backdrop-blur-md border border-white/25">
+                  {photoSlides.map((s, i) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setCurrentIdx(i)}
+                      className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                        i === currentIdx ? 'w-5 bg-white' : 'w-1.5 bg-white/45 hover:bg-white/75'
+                      }`}
+                      aria-label={`Slide foto ${i + 1}`}
+                    />
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCurrentIdx((prev) => (prev + 1) % photoSlides.length)}
+                  className="w-9 h-9 rounded-xl glass-icon-dark hover:scale-105 transition cursor-pointer"
+                  aria-label="Foto kegiatan berikutnya"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
         </div>
-      )}
+      </div>
     </section>
   );
 };

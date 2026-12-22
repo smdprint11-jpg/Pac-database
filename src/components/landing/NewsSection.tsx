@@ -8,11 +8,8 @@ import {
   Tag,
   Users,
   ChevronRight,
-  ChevronLeft,
+  ArrowRight,
   BookOpen,
-  Sparkles,
-  Play,
-  Pause,
   Loader2,
   AlertCircle,
 } from 'lucide-react';
@@ -41,8 +38,6 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
   const [isReaderOpen, setIsReaderOpen] = useState(false);
   const [isReaderLoading, setIsReaderLoading] = useState(false);
   const [readerError, setReaderError] = useState<string | null>(null);
-  const [slideOffset, setSlideOffset] = useState(0);
-  const [isPaused, setIsPaused] = useState(false);
 
   const openArticleDetail = async (articleOrId: Activity | string) => {
     const key =
@@ -105,228 +100,120 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialDetailId]);
 
-  // Show all non-draft articles on public landing page so Admin & Ranting/PK updates appear in real time
-  const published = activities.filter(
-    (a) => a.publicationStatus !== 'DRAFT'
+  const published = activities.filter((a) => a.publicationStatus !== 'DRAFT');
+  const filtered = published.filter((a) =>
+    selectedCategory === 'ALL' ? true : a.category === selectedCategory
   );
-
-  const filtered = published.filter((a) => {
-    if (selectedCategory === 'ALL') return true;
-    return a.category === selectedCategory;
-  });
-
-  const categories = [
-    'ALL',
-    'Kaderisasi',
-    'Organisasi',
-    'Keagamaan',
-    'Sosial',
-    'Kegiatan PAC',
-    'Kegiatan Ranting',
-    'Kegiatan PK',
-  ];
-
-  // Single-row smooth slideshow (3 cards visible on desktop, sliding 1 by 1)
-  const maxOffset = Math.max(0, filtered.length - 3);
-
-  useEffect(() => {
-    setSlideOffset(0);
-  }, [selectedCategory]);
-
-  useEffect(() => {
-    if (isPaused || maxOffset <= 0) return;
-    const timer = setInterval(() => {
-      setSlideOffset((prev) => (prev >= maxOffset ? 0 : prev + 1));
-    }, 4000);
-    return () => clearInterval(timer);
-  }, [isPaused, maxOffset]);
+  const categories = ['ALL', 'Kaderisasi', 'Organisasi', 'Keagamaan', 'Sosial', 'Kegiatan PAC'];
+  const previewItems = filtered.slice(0, 3);
 
   return (
-    <section
-      id="kegiatan"
-      onMouseEnter={() => setIsPaused(true)}
-      onMouseLeave={() => setIsPaused(false)}
-      className="py-4 sm:py-14 bg-white border-b border-slate-200/60"
-    >
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
-        {/* Section Header */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between mb-3.5 sm:mb-7 gap-2 sm:gap-3">
-          <div className="max-w-2xl">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider mb-1">
-              <BookOpen className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-              <span>Kabar Pelajar NU • Satu Baris Slideshow</span>
-            </div>
-            <h2 className="text-lg sm:text-4xl font-extrabold text-slate-900 tracking-tight leading-snug">
-              {settings.sectionTitles?.kegiatanTitle || 'Berita & Dokumentasi Kegiatan'}
+    <section id="kegiatan" className="py-12 sm:py-20 border-b border-white/50">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
+        {/* Header */}
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div className="max-w-2xl space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#0F6B43]">
+              Berita &amp; Kegiatan
+            </p>
+            <h2 className="text-2xl sm:text-3xl font-bold text-[#12211A] tracking-tight leading-snug">
+              {settings.sectionTitles?.kegiatanTitle || 'Kabar & Dokumentasi Kegiatan'}
             </h2>
-            <p className="mt-0.5 sm:mt-1 text-slate-600 text-[11px] sm:text-sm line-clamp-2 sm:line-clamp-none">
+            <p className="text-sm text-[#465950]">
               {settings.sectionTitles?.kegiatanSubtitle ||
-                'Rekam jejak perkhidmatan, dinamika kaderisasi, dan ragam kegiatan positif pelajar Nahdlatul Ulama se-Kecamatan Dukun.'}
+                'Laporan kegiatan, dinamika kaderisasi, dan agenda pelajar NU se-Kecamatan Dukun.'}
             </p>
           </div>
 
-          {/* Categories Tab & Slider Controls */}
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 self-start md:self-auto">
-            {onViewAll && (
-              <button
-                type="button"
-                onClick={onViewAll}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white border border-emerald-200 text-[11px] sm:text-xs font-bold transition cursor-pointer"
-              >
-                <span>Lihat Semua</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            )}
-            <div className="flex flex-wrap items-center gap-1 p-0.5 sm:p-1 bg-slate-100 rounded-xl border border-slate-200">
-              {categories.map((cat) => (
-                <button
-                  key={cat}
-                  onClick={() => setSelectedCategory(cat)}
-                  className={`px-2 py-1 sm:px-2.5 rounded-lg text-[10px] sm:text-[11px] font-semibold transition cursor-pointer ${
-                    selectedCategory === cat
-                      ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {cat === 'ALL' ? 'Semua' : cat}
-                </button>
-              ))}
-            </div>
-
-            {filtered.length > 1 && (
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setIsPaused(!isPaused)}
-                  className="p-1 sm:p-1.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 transition cursor-pointer"
-                  title={isPaused ? 'Putar Slideshow' : 'Jeda Slideshow'}
-                >
-                  {isPaused ? (
-                    <Play className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-600" />
-                  ) : (
-                    <Pause className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-600" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSlideOffset((prev) => (prev <= 0 ? maxOffset : prev - 1))}
-                  className="p-1 sm:p-1.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 transition cursor-pointer"
-                  aria-label="Berita sebelumnya"
-                >
-                  <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSlideOffset((prev) => (prev >= maxOffset ? 0 : prev + 1))}
-                  className="p-1 sm:p-1.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 transition cursor-pointer"
-                  aria-label="Berita berikutnya"
-                >
-                  <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                </button>
-              </div>
-            )}
-          </div>
+          {onViewAll && (
+            <button
+              type="button"
+              onClick={onViewAll}
+              className="self-start md:self-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl glass-btn-secondary text-xs font-semibold cursor-pointer shrink-0"
+            >
+              <span>Lihat Semua</span>
+              <span className="glass-icon w-5 h-5 rounded-md">
+                <ArrowRight className="w-3 h-3" />
+              </span>
+            </button>
+          )}
         </div>
 
-        {/* SINGLE-ROW SMOOTH SLIDESHOW (Satu Baris Saja, 2 Kartu di Seluler & 3 di Desktop) */}
-        {filtered.length > 0 ? (
-          <div className="overflow-hidden">
-            <div
-              className="flex transition-transform duration-700 ease-in-out"
-              style={{
-                transform: `translateX(-${slideOffset * (100 / Math.min(3, Math.max(1, filtered.length)))}%)`,
-              }}
+        {/* Clean Filter Bar */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+          {categories.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setSelectedCategory(cat)}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                selectedCategory === cat
+                  ? 'glass-btn-primary'
+                  : 'glass-btn-secondary text-[#465950] hover:text-[#12211A]'
+              }`}
             >
-              {filtered.map((item) => (
-                <div
-                  key={item.id}
-                  className="w-1/2 sm:w-1/2 lg:w-1/3 shrink-0 px-1 sm:px-2.5"
-                >
-                  <article
-                    onClick={() => openArticleDetail(item)}
-                    className="h-full bg-white rounded-xl sm:rounded-2xl border border-slate-200/80 hover:border-emerald-300 overflow-hidden shadow-xs hover:shadow-lg transition-all duration-300 flex flex-col justify-between group cursor-pointer"
-                  >
-                    <div>
-                      {/* Thumbnail */}
-                      <div className="relative aspect-[16/10] sm:aspect-[16/9] overflow-hidden bg-slate-100">
-                        <img
-                          src={resolveImageUrl(item.coverImage || item.imageUrl, LOCAL_FALLBACK_IMAGES.activity)}
-                          alt={item.title}
-                          onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
-                          className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
-                        />
-                        <div className="absolute top-1.5 left-1.5 sm:top-2 sm:left-2 flex gap-1">
-                          <span className="px-1.5 py-0.5 sm:px-2 rounded-md text-[8px] sm:text-[9px] font-bold uppercase bg-emerald-600 text-white shadow">
-                            {item.category}
-                          </span>
-                          {item.isFeatured && (
-                            <span className="hidden sm:flex px-2 py-0.5 rounded-md text-[9px] font-bold bg-amber-500 text-white shadow items-center gap-0.5">
-                              <Sparkles className="w-2.5 h-2.5" />
-                              Unggulan
-                            </span>
-                          )}
-                        </div>
-                      </div>
+              {cat === 'ALL' ? 'Semua' : cat}
+            </button>
+          ))}
+        </div>
 
-                      {/* Content */}
-                      <div className="p-2.5 sm:p-4">
-                        <div className="flex items-center gap-2 sm:gap-3 text-[9px] sm:text-[11px] text-slate-500 mb-1 sm:mb-2">
-                          <div className="flex items-center gap-1 shrink-0">
-                            <Calendar className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-emerald-600" />
-                            <span>{item.date}</span>
-                          </div>
-                          <div className="hidden sm:flex items-center gap-1 truncate">
-                            <MapPin className="w-3 h-3 text-emerald-600" />
-                            <span className="truncate">{item.location}</span>
-                          </div>
-                        </div>
+        {/* Clean 1-col mobile / 2-col tablet / 3-col desktop grid */}
+        {previewItems.length > 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+            {previewItems.map((item) => (
+              <article
+                key={item.id}
+                onClick={() => openArticleDetail(item)}
+                className="glass-card rounded-2xl overflow-hidden hover:-translate-y-0.5 flex flex-col justify-between group cursor-pointer"
+              >
+                <div>
+                  <div className="aspect-[16/10] overflow-hidden bg-white/40 border-b border-white/60">
+                    <img
+                      src={resolveImageUrl(
+                        item.coverImage || item.imageUrl,
+                        LOCAL_FALLBACK_IMAGES.activity
+                      )}
+                      alt={item.title}
+                      onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
 
-                        <h3 className="text-xs sm:text-base font-bold text-slate-900 group-hover:text-emerald-700 transition leading-snug mb-1 sm:mb-1.5 line-clamp-2">
-                          {item.title}
-                        </h3>
+                  <div className="p-4 sm:p-5 space-y-2">
+                    <p className="text-[11px] font-medium text-[#465950]">
+                      <span className="font-semibold text-[#0F6B43]">{item.category}</span>
+                      {' · '}
+                      <span>{item.date}</span>
+                    </p>
 
-                        <p className="hidden sm:block text-xs text-slate-600 leading-relaxed line-clamp-2">
-                          {item.description}
-                        </p>
-                      </div>
-                    </div>
+                    <h3 className="text-base font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors leading-snug line-clamp-2">
+                      {item.title}
+                    </h3>
 
-                    {/* Card Footer */}
-                    <div className="px-2.5 sm:px-4 pb-2 sm:pb-3 pt-1.5 sm:pt-2 border-t border-slate-100 flex items-center justify-between text-[10px] sm:text-[11px]">
-                      <span className="font-semibold text-emerald-800 truncate max-w-[95px] sm:max-w-[160px]">
-                        {item.organizer}
-                      </span>
-                      <span className="text-emerald-600 font-bold group-hover:translate-x-0.5 transition flex items-center gap-0.5 shrink-0">
-                        <span>Baca</span>
-                        <ChevronRight className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
-                      </span>
-                    </div>
-                  </article>
+                    <p className="text-xs text-[#465950] leading-relaxed line-clamp-2">
+                      {item.description || item.summary}
+                    </p>
+                  </div>
                 </div>
-              ))}
-            </div>
 
-            {/* Dots Indicator */}
-            {maxOffset > 0 && (
-              <div className="flex items-center justify-center gap-1.5 mt-3 sm:mt-4">
-                {Array.from({ length: maxOffset + 1 }).map((_, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={() => setSlideOffset(i)}
-                    className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
-                      i === slideOffset ? 'w-5 sm:w-6 bg-emerald-600' : 'w-1.5 bg-slate-300 hover:bg-slate-400'
-                    }`}
-                    aria-label={`Slide berita ${i + 1}`}
-                  />
-                ))}
-              </div>
-            )}
+                <div className="px-4 sm:px-5 py-3 border-t border-white/60 flex items-center justify-between text-xs">
+                  <span className="text-[#465950] truncate">{item.organizer}</span>
+                  <span className="inline-flex items-center gap-1 font-semibold text-[#0F6B43] shrink-0">
+                    <span>Baca</span>
+                    <span className="glass-icon w-5 h-5 rounded-md">
+                      <ChevronRight className="w-3 h-3" />
+                    </span>
+                  </span>
+                </div>
+              </article>
+            ))}
           </div>
         ) : (
-          <div className="text-center py-6 bg-slate-50 rounded-2xl border border-slate-200">
-            <BookOpen className="w-7 h-7 text-slate-300 mx-auto mb-1" />
-            <p className="text-xs font-semibold text-slate-700">Belum ada berita pada kategori ini</p>
+          <div className="text-center py-10 glass-surface rounded-2xl">
+            <span className="glass-icon w-11 h-11 rounded-2xl mx-auto mb-2.5">
+              <BookOpen className="w-5 h-5" />
+            </span>
+            <p className="text-sm font-semibold text-[#12211A]">Belum ada berita pada kategori ini</p>
           </div>
         )}
       </div>
@@ -337,24 +224,24 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
           isOpen={isReaderOpen}
           onClose={closeArticleDetail}
           title={activeArticle?.title || 'Detail Berita & Kegiatan'}
-          subtitle={activeArticle ? `${activeArticle.organizer} • ${activeArticle.date}` : 'Memuat artikel'}
+          subtitle={activeArticle ? `${activeArticle.organizer} · ${activeArticle.date}` : 'Memuat artikel'}
           maxWidth="4xl"
         >
           {isReaderLoading && !activeArticle ? (
-            <div className="py-10 text-center space-y-2 text-slate-500">
-              <Loader2 className="w-7 h-7 animate-spin text-emerald-600 mx-auto" />
-              <p className="text-xs font-semibold">Memuat isi berita & dokumentasi...</p>
+            <div className="py-10 text-center space-y-2 text-[#465950]">
+              <Loader2 className="w-7 h-7 animate-spin text-[#0F6B43] mx-auto" />
+              <p className="text-xs font-semibold">Memuat isi berita &amp; dokumentasi...</p>
             </div>
           ) : readerError && !activeArticle ? (
             <div className="py-8 text-center space-y-3">
-              <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
+              <div className="w-12 h-12 rounded-2xl bg-amber-50/80 border border-amber-200/80 text-amber-700 flex items-center justify-center mx-auto">
                 <AlertCircle className="w-6 h-6" />
               </div>
-              <p className="text-xs font-semibold text-slate-700">{readerError}</p>
+              <p className="text-xs font-semibold text-[#12211A]">{readerError}</p>
               <button
                 type="button"
                 onClick={closeArticleDetail}
-                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                className="px-4 py-2 rounded-xl glass-btn-secondary text-xs font-semibold cursor-pointer"
               >
                 Tutup
               </button>
@@ -362,66 +249,61 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
           ) : activeArticle ? (
             <div className="space-y-5">
               {isReaderLoading && (
-                <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-lg border border-emerald-100">
+                <div className="flex items-center gap-1.5 text-[11px] text-[#0F6B43] glass-tint px-3 py-1.5 rounded-xl">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   <span>Menyinkronkan artikel terbaru...</span>
                 </div>
               )}
 
-              <div className="aspect-video w-full rounded-2xl overflow-hidden bg-slate-100 shadow-md">
+              <div className="aspect-video w-full rounded-2xl overflow-hidden bg-white/40 border border-white/70">
                 <img
-                  src={resolveImageUrl(activeArticle.coverImage || activeArticle.imageUrl, LOCAL_FALLBACK_IMAGES.activity)}
+                  src={resolveImageUrl(
+                    activeArticle.coverImage || activeArticle.imageUrl,
+                    LOCAL_FALLBACK_IMAGES.activity
+                  )}
                   alt={activeArticle.title}
                   onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
                   className="w-full h-full object-cover"
                 />
               </div>
 
-              <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-                <div className="flex items-center gap-1.5">
-                  <Calendar className="w-4 h-4 text-emerald-600" />
-                  <span>
-                    Tanggal: <strong>{activeArticle.date}</strong>
+              <div className="flex flex-wrap items-center gap-3 text-xs text-[#465950] glass-tint p-3.5 rounded-2xl">
+                <div className="flex items-center gap-2">
+                  <span className="glass-icon w-7 h-7 rounded-lg">
+                    <Calendar className="w-3.5 h-3.5" />
                   </span>
+                  <strong className="text-[#12211A]">{activeArticle.date}</strong>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <MapPin className="w-4 h-4 text-emerald-600" />
-                  <span>
-                    Lokasi: <strong>{activeArticle.location || '-'}</strong>
+                <div className="flex items-center gap-2">
+                  <span className="glass-icon w-7 h-7 rounded-lg">
+                    <MapPin className="w-3.5 h-3.5" />
                   </span>
+                  <strong className="text-[#12211A]">{activeArticle.location || '-'}</strong>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <Tag className="w-4 h-4 text-emerald-600" />
-                  <span>
-                    Kategori: <strong>{activeArticle.category}</strong>
+                <div className="flex items-center gap-2">
+                  <span className="glass-icon w-7 h-7 rounded-lg">
+                    <Tag className="w-3.5 h-3.5" />
                   </span>
+                  <strong className="text-[#12211A]">{activeArticle.category}</strong>
                 </div>
                 {activeArticle.participantCount && (
-                  <div className="flex items-center gap-1.5">
-                    <Users className="w-4 h-4 text-emerald-600" />
-                    <span>
-                      Peserta: <strong>{activeArticle.participantCount} Orang</strong>
+                  <div className="flex items-center gap-2">
+                    <span className="glass-icon w-7 h-7 rounded-lg">
+                      <Users className="w-3.5 h-3.5" />
                     </span>
+                    <strong className="text-[#12211A]">{activeArticle.participantCount} Orang</strong>
                   </div>
                 )}
               </div>
 
               {activeArticle.summary &&
                 activeArticle.summary !== (activeArticle.content || activeArticle.description) && (
-                  <p className="text-sm font-semibold text-emerald-950 bg-emerald-50/70 p-3.5 rounded-xl border border-emerald-100 leading-relaxed">
+                  <p className="text-sm font-medium text-[#12211A] glass-card p-3.5 rounded-2xl leading-relaxed">
                     {activeArticle.summary}
                   </p>
                 )}
 
-              <div
-                className={`prose prose-slate max-w-none text-sm text-slate-700 leading-relaxed whitespace-pre-line ${
-                  activeArticle.fontFamily || ''
-                } ${
-                  activeArticle.paragraphStyle === 'quote'
-                    ? 'border-l-4 border-emerald-600 pl-4 italic bg-slate-50 py-3 rounded-r-xl'
-                    : ''
-                }`}
-              >
+              <div className="text-sm text-[#12211A] leading-relaxed whitespace-pre-line">
                 {activeArticle.content ||
                   activeArticle.description ||
                   activeArticle.summary ||
@@ -429,21 +311,21 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
               </div>
 
               {activeArticle.photos && activeArticle.photos.length > 0 && (
-                <div className="pt-4 border-t border-slate-200">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-3">
-                    Galeri Foto Dokumentasi Kegiatan ({activeArticle.photos.length}):
+                <div className="pt-4 border-t border-white/60">
+                  <h4 className="text-xs font-semibold uppercase tracking-wider text-[#465950] mb-3">
+                    Galeri Foto ({activeArticle.photos.length})
                   </h4>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     {activeArticle.photos.map((photo, i) => (
                       <div
                         key={i}
-                        className="aspect-4/3 rounded-xl overflow-hidden bg-slate-100 border border-slate-200"
+                        className="aspect-[4/3] rounded-xl overflow-hidden bg-white/40 border border-white/70"
                       >
                         <img
                           src={resolveImageUrl(photo, LOCAL_FALLBACK_IMAGES.activity)}
                           alt={`Dokumentasi ${i + 1}`}
                           onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
-                          className="w-full h-full object-cover hover:scale-105 transition"
+                          className="w-full h-full object-cover"
                         />
                       </div>
                     ))}
@@ -454,13 +336,13 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
               <button
                 type="button"
                 onClick={closeArticleDetail}
-                className="w-full py-2.5 rounded-xl border border-slate-300 font-semibold text-xs text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                className="w-full py-2.5 rounded-xl glass-btn-secondary font-semibold text-xs cursor-pointer"
               >
                 Tutup Berita
               </button>
             </div>
           ) : (
-            <div className="py-8 text-center text-xs text-slate-500">
+            <div className="py-8 text-center text-xs text-[#465950]">
               Data berita/kegiatan tidak tersedia.
             </div>
           )}

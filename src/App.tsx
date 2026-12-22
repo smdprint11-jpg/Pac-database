@@ -208,22 +208,23 @@ const MainApp: React.FC = () => {
   `;
 
   return (
-    <div className="app-typography-root min-h-screen bg-slate-50 text-slate-800 antialiased selection:bg-emerald-500 selection:text-white">
+    <div className="app-typography-root min-h-screen glass-canvas text-[#12211A] antialiased selection:bg-[#0F6B43] selection:text-white">
       <style>{dynamicStyleContent}</style>
 
-      {/* Smooth Login Welcome Overlay */}
+      {/* Smooth Glass Login Welcome Overlay */}
       {isLoginTransitioning && (
-        <div className="fixed inset-0 z-[100] bg-emerald-950/90 backdrop-blur-md flex items-center justify-center animate-in fade-in duration-300">
-          <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-2xl border border-emerald-100 max-w-sm w-full mx-4 text-center animate-in zoom-in-95 duration-300">
-            <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto mb-3 shadow-inner">
-              <CheckCircle2 className="w-8 h-8 animate-bounce" />
+        <div className="fixed inset-0 z-[100] bg-[#0B2318]/45 backdrop-blur-md flex items-center justify-center animate-in fade-in duration-200">
+          <div className="glass-surface-strong rounded-3xl p-6 sm:p-8 max-w-sm w-full mx-4 text-center">
+            <div className="w-14 h-14 rounded-2xl glass-icon-emerald mx-auto mb-3.5">
+              <CheckCircle2 className="w-7 h-7" />
             </div>
-            <h3 className="text-lg font-extrabold text-slate-900">Otentikasi Berhasil</h3>
-            <p className="text-xs text-slate-500 mt-1">
-              Menyiapkan ruang kerja manajemen <span className="font-bold text-emerald-700">{currentUser?.fullName}</span>...
+            <h3 className="text-base font-bold text-[#12211A]">Otentikasi Berhasil</h3>
+            <p className="text-xs text-[#465950] mt-1">
+              Menyiapkan ruang kerja{' '}
+              <span className="font-semibold text-[#0F6B43]">{currentUser?.fullName}</span>...
             </p>
-            <div className="mt-4 w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
-              <div className="bg-emerald-600 h-full w-full animate-pulse rounded-full" />
+            <div className="mt-4 w-full bg-white/60 border border-white/80 h-2 rounded-full overflow-hidden">
+              <div className="bg-[#0F6B43] h-full w-full animate-pulse rounded-full" />
             </div>
           </div>
         </div>
@@ -280,7 +281,7 @@ const MainApp: React.FC = () => {
             ) : (
               <>
                 <HeroCarousel onOpenLogin={() => setIsLoginModalOpen(true)} />
-                <QuickStats />
+                <QuickStats onSelectUnit={(unitId) => setInitialUnitDetailId(unitId)} />
                 <AboutSection
                   onOpenDedicatedPage={(page) => handleSmoothPageChange(page)}
                 />

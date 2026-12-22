@@ -1,23 +1,18 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
-import { getGradeBadgeColor, getActiveStatusBadge, evaluateUnitIndicators } from '../../utils/scoring';
+import { getActiveStatusBadge, evaluateUnitIndicators } from '../../utils/scoring';
 import {
   Building2,
   School,
   Users,
   UserCheck,
-  FileText,
   Calendar,
   CheckCircle2,
   AlertCircle,
-  Clock,
-  ArrowRight,
-  ShieldCheck,
   Upload,
   UserPlus,
   MessageCircle,
 } from 'lucide-react';
-
 import { getUserScopeId, matchesUnitScope } from '../../utils/rbac';
 
 interface BranchOverviewProps {
@@ -25,7 +20,7 @@ interface BranchOverviewProps {
 }
 
 export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab }) => {
-  const { currentUser, units, members, officers, spDocuments, activities, weights, settings } = useApp();
+  const { currentUser, units, members, officers, activities, weights, settings } = useApp();
 
   // Strictly match the unit assigned to this operator's scopeId (never fall back to units[0])
   const scopeId = getUserScopeId(currentUser);
@@ -33,13 +28,15 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
 
   if (!unit) {
     return (
-      <div className="bg-white rounded-3xl border border-amber-200 p-8 text-center shadow-xs">
-        <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto mb-3">
+      <div className="glass-surface rounded-3xl p-8 text-center border border-amber-200/80">
+        <div className="w-12 h-12 rounded-2xl bg-amber-50/80 text-amber-700 flex items-center justify-center mx-auto mb-3 border border-amber-200/80">
           <AlertCircle className="w-6 h-6" />
         </div>
-        <h3 className="text-base font-bold text-slate-900">Pangkalan Ranting/PK Belum Terhubung</h3>
-        <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-          Akun operator Anda belum memiliki penugasan pangkalan (scopeId) yang valid. Silakan hubungi Admin PAC untuk memverifikasi hak akses akun ini.
+        <h3 className="text-base font-bold text-[#12211A]">
+          Pangkalan Belum Terhubung
+        </h3>
+        <p className="text-xs text-[#465950] mt-1 max-w-md mx-auto">
+          Akun operator belum memiliki penugasan pangkalan (scopeId) yang valid. Hubungi Admin PAC untuk verifikasi hak akses.
         </p>
       </div>
     );
@@ -47,7 +44,6 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
 
   const unitMembers = members.filter((m) => matchesUnitScope(m, unit));
   const unitOfficers = officers.filter((o) => matchesUnitScope(o, unit));
-  const unitSps = spDocuments.filter((s) => matchesUnitScope(s, unit));
   const unitActs = activities.filter((a) => matchesUnitScope(a, unit));
 
   const indicators = evaluateUnitIndicators({
@@ -62,7 +58,6 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
     hasDocumentation: unitActs.some((a) => a.photos && a.photos.length > 0),
   });
 
-  const gradeStyle = getGradeBadgeColor(unit.completenessGrade);
   const statusStyle = getActiveStatusBadge(unit.activeStatus);
 
   const checklistItems = [
@@ -70,206 +65,212 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
       title: 'Profil Organisasi',
       weight: weights.profile,
       isComplete: indicators.profile,
-      desc: 'Nama ketua IPNU/IPPNU, kontak, dan alamat sekretariat',
+      desc: 'Ketua IPNU/IPPNU & alamat',
     },
     {
-      title: 'Data Pengurus Ranting/PK',
+      title: 'Pengurus Unit',
       weight: weights.officers,
       isComplete: indicators.officers,
-      desc: `Minimal 3 pengurus terdaftar (Saat ini: ${unitOfficers.length})`,
+      desc: `${unitOfficers.length} terdaftar (min. 3)`,
     },
     {
-      title: 'Database Anggota Kader',
+      title: 'Anggota Kader',
       weight: weights.members,
       isComplete: indicators.members,
-      desc: `Minimal 5 anggota terdaftar (Saat ini: ${unitMembers.length})`,
+      desc: `${unitMembers.length} terdaftar (min. 5)`,
     },
     {
-      title: 'Surat Pengesahan (SP) Sah',
+      title: 'Surat Pengesahan (SP)',
       weight: weights.sp,
       isComplete: indicators.sp,
-      desc: `Status SP IPNU/IPPNU sah dan aktif (Status: ${unit.spIpnuStatus})`,
+      desc: `Status: ${unit.spIpnuStatus}`,
     },
     {
-      title: 'Laporan Agenda & Kegiatan',
+      title: 'Laporan Kegiatan',
       weight: weights.activities,
       isComplete: indicators.activities,
-      desc: `Minimal 1 kegiatan terinput (Saat ini: ${unitActs.length})`,
+      desc: `${unitActs.length} agenda tercatat`,
     },
     {
-      title: 'Dokumentasi Foto Kegiatan',
+      title: 'Dokumentasi Foto',
       weight: weights.documentation,
       isComplete: indicators.documentation,
-      desc: 'Foto kegiatan diunggah dan terverifikasi',
+      desc: 'Foto kegiatan terunggah',
     },
   ];
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-200">
-      {/* Welcome Banner */}
-      <div className="bg-gradient-to-r from-emerald-800 via-emerald-900 to-green-950 rounded-3xl p-6 sm:p-8 text-white shadow-xl shadow-emerald-950/20 relative overflow-hidden">
-        <div className="relative z-10 max-w-2xl">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-700/60 text-emerald-200 text-xs font-semibold mb-3 border border-emerald-600/40">
-            {unit.type === 'RANTING' ? <Building2 className="w-3.5 h-3.5" /> : <School className="w-3.5 h-3.5" />}
-            <span>{unit.type} • Wilayah {unit.villageOrSchool}</span>
+    <div className="space-y-4 sm:space-y-6">
+      {/* Smoked Emerald Glass Welcome Banner */}
+      <div className="glass-dark rounded-3xl p-5 sm:p-6 text-white">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="glass-icon-dark w-12 h-12 rounded-2xl shrink-0">
+              {unit.type === 'RANTING' ? (
+                <Building2 className="w-5 h-5" />
+              ) : (
+                <School className="w-5 h-5" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium text-emerald-100/80 mb-0.5 truncate">
+                {unit.type} · {unit.villageOrSchool}
+              </p>
+              <h2 className="text-xl sm:text-2xl font-bold tracking-tight truncate">
+                {unit.name}
+              </h2>
+            </div>
           </div>
 
-          <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight mb-2">
-            Selamat Datang di Portal {unit.name}
-          </h2>
-
-          <p className="text-slate-300 text-xs sm:text-sm leading-relaxed mb-6">
-            Kelola data kader santri, ajukan perpanjangan SP pengurus, dan laporkan kegiatan pimpinan ranting/komisariat secara mandiri dan terintegrasi dengan PAC Dukun.
-          </p>
-
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
+              type="button"
               onClick={() => onNavigateTab('members')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl text-xs transition shadow-sm cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 glass-btn-secondary text-[#0F6B43] font-semibold rounded-xl text-xs cursor-pointer"
             >
-              <UserPlus className="w-4 h-4" />
-              <span>Input Anggota Baru</span>
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>Input Anggota</span>
             </button>
 
             <button
+              type="button"
               onClick={() => onNavigateTab('sp')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white font-bold rounded-xl text-xs border border-white/20 transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white/15 hover:bg-white/25 backdrop-blur-md text-white font-semibold rounded-xl text-xs border border-white/25 transition-colors cursor-pointer"
             >
-              <Upload className="w-4 h-4 text-emerald-300" />
-              <span>Unggah Dokumen SP</span>
+              <Upload className="w-3.5 h-3.5" />
+              <span>Upload SP</span>
             </button>
 
             <a
-              href={`https://wa.me/${((settings.footerPhone || settings.phone || '6281234567890').replace(/[^0-9]/g, '').replace(/^0/, '62'))}?text=${encodeURIComponent(
-                `Assalamu'alaikum Admin PAC IPNU IPPNU Dukun, kami dari *${unit.name}* mengonfirmasi telah mengisi dan memperbarui data pangkalan (Skor Kelengkapan: ${unit.completenessScore}%, Anggota: ${unitMembers.length} kader, Pengurus: ${unitOfficers.length} orang). Mohon verifikasi. Terima kasih.`
+              href={`https://wa.me/${(settings.footerPhone || settings.phone || '6281234567890')
+                .replace(/[^0-9]/g, '')
+                .replace(/^0/, '62')}?text=${encodeURIComponent(
+                `Assalamu'alaikum Admin PAC IPNU IPPNU Dukun, kami dari *${unit.name}* mengonfirmasi telah memperbarui data pangkalan (Kelengkapan: ${unit.completenessScore}%, Anggota: ${unitMembers.length}, Pengurus: ${unitOfficers.length}). Mohon verifikasi.`
               )}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold rounded-xl text-xs transition shadow-sm"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 glass-btn-primary font-semibold rounded-xl text-xs"
             >
-              <MessageCircle className="w-4 h-4" />
-              <span>Konfirmasi Selesai Isi Data ke WA PAC</span>
+              <MessageCircle className="w-3.5 h-3.5" />
+              <span>Konfirmasi WA</span>
             </a>
           </div>
         </div>
       </div>
 
-      {/* Score Meter & Checklist Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Score Card */}
-        <div className="lg:col-span-5 bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-6">
-          <div>
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-500 block">
-              Indeks Kelengkapan Database Anda
+      {/* 3 Glass KPI Tiles */}
+      <div className="grid grid-cols-3 gap-3 sm:gap-4">
+        <button
+          type="button"
+          onClick={() => onNavigateTab('members')}
+          className="text-left p-4 rounded-2xl glass-card hover:-translate-y-0.5 cursor-pointer"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-medium text-[#465950]">Anggota</span>
+            <span className="glass-icon w-8 h-8 rounded-xl shrink-0">
+              <Users className="w-4 h-4" />
             </span>
-            <div className="flex items-baseline justify-between mt-2">
-              <span className="text-4xl font-black text-slate-900 tracking-tight">
+          </div>
+          <div className="text-2xl font-bold text-[#12211A] tabular-nums">{unitMembers.length}</div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('pac-officers')}
+          className="text-left p-4 rounded-2xl glass-card hover:-translate-y-0.5 cursor-pointer"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-medium text-[#465950]">Pengurus</span>
+            <span className="glass-icon w-8 h-8 rounded-xl shrink-0">
+              <UserCheck className="w-4 h-4" />
+            </span>
+          </div>
+          <div className="text-2xl font-bold text-[#12211A] tabular-nums">{unitOfficers.length}</div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('activities')}
+          className="text-left p-4 rounded-2xl glass-card hover:-translate-y-0.5 cursor-pointer"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-medium text-[#465950]">Kegiatan</span>
+            <span className="glass-icon w-8 h-8 rounded-xl shrink-0">
+              <Calendar className="w-4 h-4" />
+            </span>
+          </div>
+          <div className="text-2xl font-bold text-[#12211A] tabular-nums">{unitActs.length}</div>
+        </button>
+      </div>
+
+      {/* Progress Meter & 6-Indicator Glass Checklist */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
+        <div className="lg:col-span-5 glass-surface p-5 rounded-3xl space-y-4">
+          <div className="flex items-baseline justify-between">
+            <div>
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#465950] block">
+                Kelengkapan Data
+              </span>
+              <span className="text-4xl font-bold text-[#12211A] tracking-tight tabular-nums">
                 {unit.completenessScore}%
               </span>
-              <span
-                className={`px-3 py-1 rounded-xl text-xs font-extrabold border ${gradeStyle.bg} ${gradeStyle.text} ${gradeStyle.border}`}
-              >
-                {unit.completenessGrade}
-              </span>
             </div>
-            <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden mt-3">
-              <div
-                className={`h-full rounded-full transition-all duration-700 ${gradeStyle.barColor}`}
-                style={{ width: `${unit.completenessScore}%` }}
-              />
-            </div>
-          </div>
-
-          {/* Active status note */}
-          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-slate-700">Status Keaktifan:</span>
-              <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold ${statusStyle.bg} ${statusStyle.text}`}
-              >
-                <span className={`w-1.5 h-1.5 rounded-full ${statusStyle.dotColor}`} />
-                {statusStyle.label}
-              </span>
-            </div>
-            {unit.statusNotes && (
-              <p className="text-xs text-slate-600 pt-2 border-t border-slate-200 leading-relaxed">
-                <strong>Catatan PAC:</strong> {unit.statusNotes}
-              </p>
-            )}
-          </div>
-
-          {/* Quick counts */}
-          <div className="grid grid-cols-3 gap-3 text-center">
-            <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-100">
-              <span className="text-[11px] font-semibold text-emerald-800 block">Anggota</span>
-              <strong className="text-lg font-bold text-emerald-950">{unitMembers.length}</strong>
-            </div>
-            <div className="p-3 rounded-2xl bg-teal-50 border border-teal-100">
-              <span className="text-[11px] font-semibold text-teal-800 block">Pengurus</span>
-              <strong className="text-lg font-bold text-teal-950">{unitOfficers.length}</strong>
-            </div>
-            <div className="p-3 rounded-2xl bg-blue-50 border border-blue-100">
-              <span className="text-[11px] font-semibold text-blue-800 block">Kegiatan</span>
-              <strong className="text-lg font-bold text-blue-950">{unitActs.length}</strong>
-            </div>
-          </div>
-        </div>
-
-        {/* Right: 6-Indicator Checklist */}
-        <div className="lg:col-span-7 bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="text-base font-bold text-slate-900">
-                Checklist Indikator Standar Administrasi
-              </h3>
-              <p className="text-xs text-slate-500">
-                Penuhi seluruh indikator berikut agar persentase ranting Anda mencapai 100%
-              </p>
-            </div>
-            <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
-              Total Bobot: 100%
+            <span className="px-2.5 py-1 rounded-xl glass-tint text-xs font-bold text-[#0F6B43]">
+              Grade {unit.completenessGrade}
             </span>
           </div>
 
-          <div className="space-y-3">
+          <div className="w-full h-2.5 bg-white/60 border border-white/80 rounded-full overflow-hidden">
+            <div
+              className="h-full rounded-full bg-[#0F6B43] transition-all duration-500"
+              style={{ width: `${unit.completenessScore}%` }}
+            />
+          </div>
+
+          <div className="pt-3 border-t border-white/60 flex items-center justify-between text-xs">
+            <span className="text-[#465950]">Status Unit</span>
+            <span className="font-semibold text-[#0F6B43]">{statusStyle.label}</span>
+          </div>
+
+          {unit.statusNotes && (
+            <p className="text-xs text-[#465950] glass-tint p-3 rounded-xl leading-relaxed">
+              <strong className="text-[#12211A]">Catatan PAC:</strong> {unit.statusNotes}
+            </p>
+          )}
+        </div>
+
+        <div className="lg:col-span-7 glass-surface p-5 rounded-3xl">
+          <div className="flex items-center justify-between mb-3.5">
+            <h3 className="text-sm sm:text-base font-bold text-[#12211A]">
+              Indikator Administrasi
+            </h3>
+            <span className="text-[11px] font-semibold text-[#465950]">Bobot 100%</span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {checklistItems.map((item, idx) => (
               <div
                 key={idx}
-                className={`p-3.5 rounded-2xl border transition flex items-start gap-3.5 ${
-                  item.isComplete
-                    ? 'bg-emerald-50/50 border-emerald-200'
-                    : 'bg-slate-50 border-slate-200/80'
+                className={`p-3 rounded-2xl flex items-start gap-2.5 ${
+                  item.isComplete ? 'glass-tint' : 'glass-card'
                 }`}
               >
                 <div
-                  className={`p-1.5 rounded-xl shrink-0 mt-0.5 ${
-                    item.isComplete
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-slate-200 text-slate-500'
-                  }`}
+                  className={`${
+                    item.isComplete ? 'glass-icon-emerald' : 'glass-icon'
+                  } w-8 h-8 rounded-xl shrink-0 mt-0.5`}
                 >
                   <CheckCircle2 className="w-4 h-4" />
                 </div>
-
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-900">{item.title}</span>
-                    <span className="text-[11px] font-semibold text-slate-500 font-mono">
-                      Bobot: {item.weight}%
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#12211A] truncate">{item.title}</span>
+                    <span className="text-[10px] font-mono text-[#465950] shrink-0">
+                      {item.weight}%
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-0.5">{item.desc}</p>
+                  <p className="text-[11px] text-[#465950] truncate mt-0.5">{item.desc}</p>
                 </div>
-
-                <span
-                  className={`text-[10px] font-bold px-2 py-0.5 rounded-md shrink-0 uppercase ${
-                    item.isComplete
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-amber-100 text-amber-800'
-                  }`}
-                >
-                  {item.isComplete ? 'Terpenuhi' : 'Belum'}
-                </span>
               </div>
             ))}
           </div>

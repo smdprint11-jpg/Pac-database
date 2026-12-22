@@ -47,7 +47,7 @@ export const Modal: React.FC<ModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center p-4 sm:p-6 bg-slate-900/65 backdrop-blur-xs animate-in fade-in duration-150"
+      className="fixed inset-0 z-[70] flex items-center justify-center p-4 sm:p-6 bg-[#0B2318]/45 backdrop-blur-md animate-in fade-in duration-150"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
@@ -58,24 +58,24 @@ export const Modal: React.FC<ModalProps> = ({
         aria-hidden="true"
       />
       <div
-        className={`relative w-full ${widthClasses} bg-white rounded-2xl shadow-2xl border border-slate-200 max-h-[90dvh] flex flex-col overflow-hidden z-10`}
+        className={`relative w-full ${widthClasses} glass-surface-strong rounded-3xl max-h-[90dvh] flex flex-col overflow-hidden z-10`}
       >
-        <div className="shrink-0 flex items-center justify-between gap-3 px-5 sm:px-6 py-4 bg-slate-50 border-b border-slate-200">
+        <div className="shrink-0 flex items-center justify-between gap-3 px-5 sm:px-6 py-4 bg-white/45 backdrop-blur-md border-b border-white/70">
           <div className="min-w-0">
-            <h3 id="modal-title" className="text-base sm:text-lg font-bold text-slate-900 leading-snug">
+            <h3 id="modal-title" className="text-base sm:text-lg font-bold text-[#12211A] leading-snug">
               {title}
             </h3>
             {subtitle && (
-              <p className="text-xs text-slate-500 mt-0.5 truncate">{subtitle}</p>
+              <p className="text-xs text-[#465950] mt-0.5 truncate">{subtitle}</p>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="shrink-0 p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-200 rounded-lg transition cursor-pointer"
+            className="shrink-0 w-9 h-9 rounded-xl glass-icon text-[#12211A] hover:scale-105 transition cursor-pointer"
             aria-label="Tutup jendela modal"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
         <div className="flex-1 p-5 sm:p-6 overflow-y-auto overscroll-contain">

@@ -28,6 +28,7 @@ export interface Env {
   PAC_D1?: CloudflareD1Database;
   DB?: CloudflareD1Database;
   SESSION_SECRET?: string;
+  ADMIN_RESET_TOKEN?: string;
   ALLOWED_ORIGIN?: string;
 }
 

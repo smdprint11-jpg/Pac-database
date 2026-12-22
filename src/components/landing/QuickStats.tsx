@@ -1,106 +1,235 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Building2, School, Users, UserCheck, CheckCircle2, AlertCircle, CalendarCheck, FileCheck } from 'lucide-react';
+import { Building2, School, Users, FileCheck, UserCheck, ArrowUpRight } from 'lucide-react';
+import { sortByDisplayOrder } from '../../utils/rbac';
 
-export const QuickStats: React.FC = () => {
-  const { units, members, officers, activities, spDocuments } = useApp();
+interface QuickStatsProps {
+  onSelectUnit?: (unitId: string) => void;
+}
 
-  const rantingUnits = units.filter((u) => u.type === 'RANTING');
-  const pkUnits = units.filter((u) => u.type === 'KOMISARIAT');
-  const activeRanting = rantingUnits.filter((u) => u.activeStatus === 'AKTIF');
-  const attentionRanting = rantingUnits.filter((u) => u.activeStatus !== 'AKTIF');
-  const activeSps = spDocuments.filter((s) => s.status === 'AKTIF');
+export const QuickStats: React.FC<QuickStatsProps> = ({ onSelectUnit }) => {
+  const { units, members, officers, activities, spDocuments, settings } = useApp();
 
-  const statItems = [
+  const orderedUnits = useMemo(() => sortByDisplayOrder(units), [units]);
+  const rantingUnits = useMemo(() => orderedUnits.filter((u) => u.type === 'RANTING'), [orderedUnits]);
+  const pkUnits = useMemo(() => orderedUnits.filter((u) => u.type === 'KOMISARIAT'), [orderedUnits]);
+  const activeRanting = rantingUnits.filter((u) => u.activeStatus === 'AKTIF').length;
+  const activeSps = spDocuments.filter((s) => s.status === 'AKTIF').length;
+  const pendingSps = spDocuments.filter((s) => s.status === 'MENUNGGU_VERIFIKASI').length;
+  const pacOfficersCount = officers.filter((o) => !o.unitId).length;
+  const totalUnitMembers = useMemo(() => {
+    const sum = units.reduce((acc, u) => acc + (Number(u.membersCount) || 0), 0);
+    return Math.max(sum, members.length);
+  }, [units, members.length]);
+
+  const metrics = [
     {
-      label: 'Pimpinan Ranting',
-      value: rantingUnits.length,
-      sublabel: `${activeRanting.length} ranting aktif beroperasi`,
-      icon: <Building2 className="w-5 h-5 text-emerald-600" />,
-      bg: 'bg-emerald-50 border-emerald-200/80',
-    },
-    {
-      label: 'Pimpinan Komisariat',
-      value: pkUnits.length,
-      sublabel: 'SLTP & SLTA se-Kecamatan',
-      icon: <School className="w-5 h-5 text-teal-600" />,
-      bg: 'bg-teal-50 border-teal-200/80',
-    },
-    {
-      label: 'Database Anggota',
-      value: members.length,
-      sublabel: 'Kader santri & pelajar tercatat',
-      icon: <Users className="w-5 h-5 text-blue-600" />,
-      bg: 'bg-blue-50 border-blue-200/80',
-    },
-    {
-      label: 'Pengurus Terdaftar',
+      label: 'Pengurus Terdata',
       value: officers.length,
-      sublabel: 'PAC, Ranting & Komisariat',
-      icon: <UserCheck className="w-5 h-5 text-indigo-600" />,
-      bg: 'bg-indigo-50 border-indigo-200/80',
+      detail: `${pacOfficersCount} PAC · ${Math.max(0, officers.length - pacOfficersCount)} Unit`,
+      icon: <UserCheck className="w-4 h-4 text-[#0F6B43]" />,
+    },
+    {
+      label: 'Ranting & PK',
+      value: units.length,
+      detail: `${rantingUnits.length} PR · ${pkUnits.length} PK`,
+      icon: <Building2 className="w-4 h-4 text-[#0F6B43]" />,
     },
     {
       label: 'Dokumen SP Sah',
-      value: activeSps.length,
-      sublabel: `${spDocuments.length} total pengajuan persuratan`,
-      icon: <FileCheck className="w-5 h-5 text-amber-600" />,
-      bg: 'bg-amber-50 border-amber-200/80',
+      value: activeSps,
+      detail: pendingSps > 0 ? `${pendingSps} menunggu verifikasi` : `${spDocuments.length} total arsip SP`,
+      icon: <FileCheck className="w-4 h-4 text-[#0F6B43]" />,
     },
     {
-      label: 'Agenda & Kegiatan',
-      value: activities.length,
-      sublabel: 'Kaderisasi, sosial & keagamaan',
-      icon: <CalendarCheck className="w-5 h-5 text-emerald-700" />,
-      bg: 'bg-emerald-50 border-emerald-300',
+      label: 'Anggota Terdata',
+      value: totalUnitMembers,
+      detail: `${activities.length} laporan kegiatan`,
+      icon: <Users className="w-4 h-4 text-[#0F6B43]" />,
     },
   ];
 
+  // Mini bar chart comparing real organizational data
+  const chartBars = [
+    { label: 'Ranting Aktif', value: activeRanting, color: '#0F6B43' },
+    { label: 'Komisariat (PK)', value: pkUnits.length, color: '#2F7D59' },
+    { label: 'SP Aktif / Sah', value: activeSps, color: '#539677' },
+    { label: 'SP Menunggu', value: pendingSps, color: '#94B8A7' },
+    { label: 'Kegiatan', value: activities.length, color: '#1F5C41' },
+  ];
+  const maxBar = Math.max(1, ...chartBars.map((b) => b.value));
+
+  // Top 5 units sorted by completeness score for the preview table
+  const previewUnits = useMemo(
+    () => [...orderedUnits].slice(0, 4),
+    [orderedUnits]
+  );
+
+  const handleUnitChipClick = (unitId: string) => {
+    if (onSelectUnit) {
+      onSelectUnit(unitId);
+    }
+    const el = document.getElementById('ranting-pk');
+    if (el) {
+      const offset = el.getBoundingClientRect().top + window.pageYOffset - 72;
+      window.scrollTo({ top: offset, behavior: 'smooth' });
+    }
+  };
+
   return (
-    <div className="relative -mt-4 sm:-mt-10 z-20 max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
-      <div className="bg-white rounded-2xl shadow-xl shadow-slate-200/60 border border-slate-200/80 p-3 sm:p-8">
-        <div className="flex flex-row items-center justify-between pb-2.5 mb-2.5 sm:pb-6 sm:mb-6 border-b border-slate-100 gap-2">
-          <div className="min-w-0">
-            <h2 className="text-xs sm:text-xl font-bold text-slate-900 tracking-tight flex items-center gap-1.5 sm:gap-2 truncate">
-              <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-emerald-500 animate-ping shrink-0" />
-              <span className="truncate">Statistik Real-Time Organisasi</span>
-            </h2>
-            <p className="hidden sm:block text-xs text-slate-500 mt-0.5">
-              Data terintegrasi langsung dengan database ranting dan komisariat se-Kecamatan Dukun
-            </p>
+    <section className="py-8 sm:py-12 border-b border-white/60">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
+        {/* Frosted Glass Summary Panel */}
+        <div className="glass-surface rounded-3xl overflow-hidden">
+          <div className="px-4 sm:px-6 py-3 border-b border-white/70 bg-white/35 flex items-center justify-between gap-2">
+            <span className="text-xs sm:text-[13px] font-semibold text-[#12211A] truncate">
+              Ringkasan Database {settings.navbarBrandTitle || 'PAC IPNU IPPNU Dukun'}
+            </span>
+            <span className="text-[11px] font-medium text-[#465950] tabular-nums shrink-0">
+              {settings.period || '2024–2026'}
+            </span>
           </div>
-          <div className="flex items-center gap-1 sm:gap-2 text-[10px] sm:text-xs font-semibold text-emerald-800 bg-emerald-50 px-2 py-1 sm:px-3 sm:py-1.5 rounded-full border border-emerald-200 shrink-0">
-            <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-600 shrink-0" />
-            <span className="hidden xs:inline sm:inline">Terverifikasi PAC</span>
+
+          {/* Glass KPI Grid with Specular Glass Icons */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-y lg:divide-y-0 divide-white/70 border-b border-white/70">
+            {metrics.map((item) => (
+              <div key={item.label} className="p-4 sm:p-5 bg-white/25 hover:bg-white/40 transition-colors">
+                <div className="flex items-center justify-between gap-2 mb-2.5">
+                  <span className="text-[11px] sm:text-xs font-medium text-[#465950] truncate">
+                    {item.label}
+                  </span>
+                  <span className="w-8 h-8 rounded-xl glass-icon shrink-0">
+                    {item.icon}
+                  </span>
+                </div>
+                <div className="text-xl sm:text-3xl font-bold text-[#12211A] tracking-tight tabular-nums leading-none">
+                  {item.value.toLocaleString('id-ID')}
+                </div>
+                <p className="hidden sm:block text-[11px] text-[#465950] mt-1.5 truncate">
+                  {item.detail}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          {/* Lower Split: Mini Bar Chart + Unit Snapshot */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-white/70">
+            <div className="lg:col-span-7 p-4 sm:p-6">
+              <div className="mb-3 sm:mb-4">
+                <h3 className="text-xs sm:text-sm font-semibold text-[#12211A]">
+                  Distribusi Basis &amp; Status SP
+                </h3>
+                <p className="hidden sm:block text-xs text-[#465950] mt-0.5">
+                  Perbandingan data ranting, komisariat, SP, dan kegiatan tercatat
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                {chartBars.map((bar) => {
+                  const pct = Math.max(bar.value > 0 ? 8 : 2, Math.round((bar.value / maxBar) * 100));
+                  return (
+                    <div key={bar.label} className="grid grid-cols-12 items-center gap-3">
+                      <span className="col-span-4 sm:col-span-3 text-xs text-[#465950] truncate">
+                        {bar.label}
+                      </span>
+                      <div className="col-span-6 sm:col-span-7 h-2.5 rounded-full bg-white/60 border border-white/75 overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all duration-500"
+                          style={{ width: `${pct}%`, backgroundColor: bar.color }}
+                        />
+                      </div>
+                      <span className="col-span-2 text-right text-xs font-semibold text-[#12211A] tabular-nums">
+                        {bar.value}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="lg:col-span-5 p-4 sm:p-6 bg-white/20">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h3 className="text-sm font-semibold text-[#12211A]">Cuplikan Unit Terdata</h3>
+                <a
+                  href="#ranting-pk"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F6B43] hover:text-[#0B5635]"
+                >
+                  <span>Lihat semua</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </a>
+              </div>
+
+              <div className="space-y-2">
+                {previewUnits.length > 0 ? (
+                  previewUnits.map((unit) => (
+                    <button
+                      key={unit.id}
+                      type="button"
+                      onClick={() => handleUnitChipClick(unit.id)}
+                      className="w-full py-2.5 px-3 flex items-center justify-between gap-3 text-left glass-card rounded-2xl cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-8 h-8 rounded-xl glass-icon shrink-0">
+                          {unit.type === 'RANTING' ? (
+                            <Building2 className="w-3.5 h-3.5" />
+                          ) : (
+                            <School className="w-3.5 h-3.5" />
+                          )}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-[#12211A] truncate">
+                            {unit.name}
+                          </p>
+                          <p className="text-[11px] text-[#465950] truncate">
+                            {unit.membersCount} anggota · {unit.spIpnuStatus === 'AKTIF' ? 'SP Sah' : 'Proses SP'}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="text-xs font-semibold text-[#0F6B43] tabular-nums shrink-0">
+                        {unit.completenessScore}%
+                      </span>
+                    </button>
+                  ))
+                ) : (
+                  <p className="text-xs text-[#465950] py-4">Belum ada data unit yang dimuat.</p>
+                )}
+              </div>
+            </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-3 md:grid-cols-3 lg:grid-cols-6 gap-1.5 sm:gap-4">
-          {statItems.map((item, i) => (
-            <div
-              key={i}
-              className={`p-2 sm:p-4 rounded-xl border ${item.bg} flex flex-col justify-between transition hover:-translate-y-0.5`}
-            >
-              <div className="flex items-center justify-between gap-1 mb-1 sm:mb-3">
-                <span className="text-[10px] sm:text-xs font-semibold text-slate-700 leading-tight line-clamp-1">
-                  {item.label}
-                </span>
-                <div className="p-1 sm:p-1.5 rounded-lg bg-white shadow-xs shrink-0 scale-75 sm:scale-100 origin-right">
-                  {item.icon}
-                </div>
-              </div>
-              <div>
-                <div className="text-lg sm:text-3xl font-extrabold text-slate-900 tracking-tight leading-none">
-                  {item.value}
-                </div>
-                <div className="hidden sm:block text-[11px] text-slate-500 mt-1 truncate">
-                  {item.sublabel}
-                </div>
-              </div>
+        {/* Glass Unit / Ranting Strip */}
+        {orderedUnits.length > 0 && (
+          <div className="space-y-3">
+            <p className="text-center text-xs font-medium text-[#465950] uppercase tracking-wider">
+              Terhubung dengan {rantingUnits.length} Ranting Desa &amp; {pkUnits.length} Komisariat
+            </p>
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:flex-wrap sm:justify-center">
+              {orderedUnits.map((unit) => {
+                const shortLabel = unit.name.replace(/^PR\s+IPNU\s+IPPNU\s+|^PK\s+IPNU\s+IPPNU\s+|^PR\s+|^PK\s+/i, '');
+                const initials = shortLabel
+                  .split(/\s+/)
+                  .slice(0, 2)
+                  .map((w) => w.charAt(0).toUpperCase())
+                  .join('');
+                return (
+                  <button
+                    key={unit.id}
+                    type="button"
+                    onClick={() => handleUnitChipClick(unit.id)}
+                    className="inline-flex items-center gap-2 px-3 py-2 rounded-xl glass-card text-xs font-medium text-[#12211A] shrink-0 whitespace-nowrap cursor-pointer"
+                  >
+                    <span className="w-6 h-6 rounded-lg glass-icon text-[10px] font-bold shrink-0">
+                      <span>{initials || (unit.type === 'RANTING' ? 'PR' : 'PK')}</span>
+                    </span>
+                    <span>{shortLabel}</span>
+                  </button>
+                );
+              })}
             </div>
-          ))}
-        </div>
+          </div>
+        )}
       </div>
-    </div>
+    </section>
   );
 };

@@ -6,6 +6,7 @@ import {
   getD1,
   getKv,
   getSession,
+  hashIncomingUsers,
   isAdminSession,
   jsonResponse,
   mergeBranchScopedCollection,
@@ -83,6 +84,13 @@ export async function onRequestPut(context: PagesContext<'key'>) {
 
     if (!isAdminSession(session)) {
       return jsonResponse(request, { error: 'Akses ditolak (403)' }, 403, env);
+    }
+
+    if (key === 'users') {
+      const existingUsers = await readCollection(env, 'users');
+      const hashedUsers = await hashIncomingUsers(value, existingUsers);
+      await writeCollection(env, 'users', hashedUsers);
+      return jsonResponse(request, { ok: true, key, updatedAt: new Date().toISOString() }, 200, env);
     }
 
     await writeCollection(env, key, value);

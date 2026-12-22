@@ -130,14 +130,14 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
     {
       id: 'pac-officers',
       label: isBranchUser
-        ? 'Database Pengurus Unit'
-        : menuLabels.pacOfficers || 'Database Pengurus PAC',
+        ? 'Pengurus Unit'
+        : menuLabels.pacOfficers || 'Pengurus PAC',
       icon: <UserCheck className="w-4 h-4" />,
       allowed: true,
     },
     {
       id: 'branches',
-      label: isBranchUser ? 'Profil Organisasi' : menuLabels.branches || 'Database Ranting & PK',
+      label: isBranchUser ? 'Profil Organisasi' : menuLabels.branches || 'Ranting & PK',
       icon: <Building2 className="w-4 h-4" />,
       allowed: true,
     },
@@ -155,7 +155,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
     },
     {
       id: 'sp',
-      label: menuLabels.spDocuments || 'Database & Upload SP',
+      label: menuLabels.spDocuments || 'Dokumen & Upload SP',
       icon: <FileText className="w-4 h-4" />,
       allowed: true,
     },
@@ -248,293 +248,373 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
     }
   };
 
-  return (
-    <div className="min-h-screen bg-slate-50 flex flex-col antialiased">
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-30 bg-white border-b border-slate-200/80 px-3 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between shadow-xs">
-        <div className="flex items-center gap-2.5 sm:gap-3">
-          {/* Mobile sidebar toggle */}
-          <button
-            onClick={() => setMobileSidebarOpen(true)}
-            className="lg:hidden p-2 text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100 transition cursor-pointer"
-            aria-label="Buka menu"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
+  const activeMenuLabel =
+    navMenuItems.find((i) => i.id === currentTab)?.label || 'Dashboard Utama';
 
-          {/* Brand Logo & Name */}
-          <div className="flex items-center gap-2.5">
-            {settings.navbarLogoUrl || settings.logoUrl ? (
-              <img
-                src={settings.navbarLogoUrl || settings.logoUrl}
-                alt={settings.siteName || 'Logo'}
-                onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.logo)}
-                className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-contain bg-white border border-slate-200 p-0.5 shadow-xs shrink-0"
-              />
-            ) : (
-              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-emerald-600 to-green-800 flex items-center justify-center text-white font-bold text-xs sm:text-sm shadow-xs font-serif shrink-0">
-                NU
+  return (
+    <div className="min-h-screen glass-canvas flex antialiased text-[#12211A]">
+      {/* Full-height Smoked Emerald Glass Desktop Sidebar */}
+      <aside
+        className={`hidden lg:flex flex-col glass-dark text-white transition-all duration-200 shrink-0 sticky top-0 h-screen z-20 rounded-none border-y-0 border-l-0 border-r border-white/20 ${
+          sidebarCollapsed ? 'w-[80px]' : 'w-[252px]'
+        }`}
+      >
+        {/* User Profile Header inside glass sidebar */}
+        <div
+          className={`px-4 pt-6 pb-5 border-b border-white/15 ${
+            sidebarCollapsed ? 'flex flex-col items-center px-2' : 'flex flex-col items-center text-center'
+          }`}
+        >
+          <div className="glass-icon-dark w-12 h-12 rounded-2xl font-bold text-lg shrink-0">
+            <span>{currentUser?.fullName.charAt(0) || 'U'}</span>
+          </div>
+          {!sidebarCollapsed && (
+            <div className="mt-3 min-w-0 w-full">
+              <div className="text-sm font-bold text-white truncate">
+                {currentUser?.fullName}
               </div>
-            )}
-            <div>
-              <div className="text-xs sm:text-sm font-extrabold text-slate-900 tracking-tight leading-tight">
-                {settings.navbarBrandTitle || settings.siteTitle || 'PELAJAR NU DUKUN'}
-              </div>
-              <div className="text-[9px] sm:text-[10px] text-emerald-800 font-semibold -mt-0.5">
-                {settings.navbarBrandSubtitle || 'Dashboard Management System'}
+              <div className="text-[11px] text-emerald-100/80 truncate mt-0.5">
+                {getUserRoleLabel(currentUser?.role)}
               </div>
             </div>
-          </div>
+          )}
         </div>
 
-        {/* Top Right Controls */}
-        <div className="flex items-center gap-1.5 sm:gap-2.5">
-          {/* Account badge: clickable ONLY for super_admin; static text for non-super_admin */}
-          <div className="relative">
-            {canSwitchAccount ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setUserSwitcherOpen(!userSwitcherOpen)}
-                  className="px-2 sm:px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
-                  title="Ganti akun (khusus super_admin)"
+        {/* Navigation Links with specular glass icon pills */}
+        <nav className="flex-1 py-4 px-3 space-y-1.5 overflow-y-auto no-scrollbar">
+          {navMenuItems.map((item) => {
+            const isActive = currentTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleSelectTab(item.id)}
+                className={`w-full flex items-center gap-3 px-2.5 py-2 text-[13px] rounded-xl transition-all cursor-pointer ${
+                  isActive
+                    ? 'bg-white/88 backdrop-blur-md text-[#0F6B43] font-bold shadow-[0_8px_20px_-10px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.96)]'
+                    : 'text-emerald-50/90 hover:bg-white/12 hover:text-white font-medium'
+                } ${sidebarCollapsed ? 'justify-center px-0' : ''}`}
+                title={item.label}
+              >
+                <span
+                  className={`${
+                    isActive ? 'glass-icon-emerald' : 'glass-icon-dark'
+                  } w-8 h-8 rounded-lg shrink-0`}
                 >
-                  <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <span className="hidden md:inline">Akun:</span>
-                  <strong className="text-slate-900 truncate max-w-[90px] sm:max-w-[120px]">
+                  {item.icon}
+                </span>
+                {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Bottom Actions inside sidebar */}
+        <div className="p-3 border-t border-white/15 space-y-1.5">
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+            className="w-full flex items-center justify-center gap-2 py-2 rounded-xl text-xs text-emerald-100/85 hover:text-white hover:bg-white/12 transition-colors cursor-pointer"
+            aria-label="Perkecil sidebar"
+          >
+            <span className="glass-icon-dark w-7 h-7 rounded-lg">
+              {sidebarCollapsed ? (
+                <ChevronRight className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronLeft className="w-3.5 h-3.5" />
+              )}
+            </span>
+            {!sidebarCollapsed && <span className="text-[11px] font-medium">Perkecil Menu</span>}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              logout();
+              onBackToLanding();
+            }}
+            className="w-full flex items-center justify-center gap-2 py-2 rounded-xl text-xs text-red-100 hover:text-white hover:bg-red-500/25 transition-colors cursor-pointer"
+            title="Keluar Akun"
+          >
+            <span className="glass-icon-dark w-7 h-7 rounded-lg">
+              <LogOut className="w-3.5 h-3.5" />
+            </span>
+            {!sidebarCollapsed && <span className="text-[11px] font-medium">Keluar</span>}
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Full-Width Content Area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Full-width Frosted Glass Sticky Header */}
+        <header className="sticky top-0 z-30 glass-surface-strong rounded-none border-x-0 border-t-0 border-b border-white/75 px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen(true)}
+              className="lg:hidden glass-icon w-9 h-9 rounded-xl cursor-pointer shrink-0"
+              aria-label="Buka menu"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+
+            <div className="lg:hidden shrink-0">
+              {settings.navbarLogoUrl || settings.logoUrl ? (
+                <div className="glass-icon w-9 h-9 rounded-xl p-1">
+                  <img
+                    src={settings.navbarLogoUrl || settings.logoUrl}
+                    alt={settings.siteName || 'Logo'}
+                    onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.logo)}
+                    className="w-full h-full object-contain relative z-10"
+                  />
+                </div>
+              ) : (
+                <div className="glass-icon-emerald w-9 h-9 rounded-xl font-bold text-xs">
+                  <span>NU</span>
+                </div>
+              )}
+            </div>
+
+            <div className="min-w-0">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#0F6B43] hidden sm:block">
+                {settings.navbarBrandTitle || settings.siteTitle || 'PELAJAR NU DUKUN'}
+              </div>
+              <h1 className="text-sm sm:text-base font-bold text-[#12211A] truncate leading-tight">
+                {activeMenuLabel}
+              </h1>
+            </div>
+          </div>
+
+          {/* Top Right Controls */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Account badge: clickable ONLY for super_admin; static text for non-super_admin */}
+            <div className="relative">
+              {canSwitchAccount ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setUserSwitcherOpen(!userSwitcherOpen)}
+                    className="px-2.5 py-1.5 rounded-xl glass-btn-secondary text-[#12211A] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    title="Ganti akun (khusus super_admin)"
+                  >
+                    <strong className="truncate max-w-[85px] sm:max-w-[120px]">
+                      {currentUser?.fullName.split(' ')[0]}
+                    </strong>
+                    <span className="hidden sm:inline text-[10px] px-1.5 py-0.5 rounded-md bg-[#0F6B43]/12 text-[#0F6B43] uppercase font-mono">
+                      {getUserRoleLabel(currentUser?.role)}
+                    </span>
+                  </button>
+
+                  {userSwitcherOpen && (
+                    <div className="absolute right-0 mt-2 w-72 glass-surface-strong rounded-2xl p-3 z-50">
+                      <div className="flex items-center justify-between pb-2 mb-2 border-b border-white/60">
+                        <span className="text-xs font-bold text-[#12211A]">
+                          Ganti Perspektif Pengguna (Super Admin):
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setUserSwitcherOpen(false)}
+                          className="glass-icon w-6 h-6 rounded-lg cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <div className="space-y-1 max-h-60 overflow-y-auto">
+                        {users.map((u) => (
+                          <button
+                            key={u.id}
+                            type="button"
+                            onClick={async () => {
+                              await quickLogin(u.id);
+                              setUserSwitcherOpen(false);
+                            }}
+                            className={`w-full text-left p-2 rounded-xl text-xs transition-colors flex items-center justify-between cursor-pointer ${
+                              currentUser?.id === u.id
+                                ? 'glass-tint font-bold text-[#0F6B43]'
+                                : 'hover:bg-white/60 text-[#12211A]'
+                            }`}
+                          >
+                            <div className="truncate mr-2">
+                              <div className="truncate">{u.fullName}</div>
+                              <div className="text-[10px] text-[#465950]">
+                                {getUserRoleLabel(u.role)}
+                              </div>
+                            </div>
+                            {currentUser?.id === u.id && (
+                              <CheckCircle2 className="w-4 h-4 text-[#0F6B43] shrink-0" />
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="px-2.5 py-1.5 rounded-xl glass-tint text-[#12211A] text-xs font-semibold flex items-center gap-1.5 select-none">
+                  <strong className="truncate max-w-[85px] sm:max-w-[120px]">
                     {currentUser?.fullName.split(' ')[0]}
                   </strong>
-                  <span className="hidden sm:inline text-[10px] px-1.5 py-0.2 rounded-md bg-emerald-100 text-emerald-800 uppercase font-mono">
+                  <span className="hidden sm:inline text-[10px] px-1.5 py-0.5 rounded-md bg-white/60 text-[#0F6B43] uppercase font-mono">
                     {getUserRoleLabel(currentUser?.role)}
                   </span>
-                </button>
+                </div>
+              )}
+            </div>
 
-                {userSwitcherOpen && (
-                  <div className="absolute right-0 mt-2 w-72 bg-white rounded-2xl shadow-2xl border border-slate-200 p-3 z-50 animate-in fade-in zoom-in-95 duration-150">
-                    <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
-                      <span className="text-xs font-bold text-slate-700">Ganti Perspektif Pengguna (Super Admin):</span>
+            {/* Notification Bell & Drawer */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setNotificationDrawerOpen(!notificationDrawerOpen)}
+                className="glass-icon w-9 h-9 rounded-xl hover:scale-105 transition-transform relative cursor-pointer overflow-visible"
+                aria-label="Pusat notifikasi"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadNotifs.length > 0 && (
+                  <span className="absolute -top-1 -right-1 w-4 h-4 bg-red-600 text-white rounded-full text-[9px] font-bold flex items-center justify-center z-10 shadow-sm">
+                    {unreadNotifs.length}
+                  </span>
+                )}
+              </button>
+
+              {notificationDrawerOpen && (
+                <div className="fixed sm:absolute inset-x-3 sm:inset-x-auto sm:right-0 top-16 sm:top-full sm:mt-2 sm:w-96 glass-surface-strong rounded-2xl p-4 z-50">
+                  <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-white/60">
+                    <div className="flex items-center gap-2.5">
+                      <div className="glass-icon w-8 h-8 rounded-xl">
+                        <Bell className="w-3.5 h-3.5" />
+                      </div>
+                      <div>
+                        <span className="text-xs font-bold text-[#12211A] block">
+                          Notifikasi
+                        </span>
+                        <span className="text-[10px] text-[#465950]">
+                          {unreadNotifs.length} belum dibaca
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => setShowComposeNotif(!showComposeNotif)}
+                          className="px-2.5 py-1 rounded-lg glass-btn-secondary text-[#0F6B43] text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>Siarkan</span>
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => setUserSwitcherOpen(false)}
-                        className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                        onClick={() => setNotificationDrawerOpen(false)}
+                        className="glass-icon w-7 h-7 rounded-lg cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                    <div className="space-y-1 max-h-60 overflow-y-auto">
-                      {users.map((u) => (
-                        <button
-                          key={u.id}
-                          type="button"
-                          onClick={async () => {
-                            await quickLogin(u.id);
-                            setUserSwitcherOpen(false);
-                          }}
-                          className={`w-full text-left p-2 rounded-xl text-xs transition flex items-center justify-between cursor-pointer ${
-                            currentUser?.id === u.id
-                              ? 'bg-emerald-50 font-bold text-emerald-950'
-                              : 'hover:bg-slate-50 text-slate-700'
-                          }`}
+                  </div>
+
+                  {showComposeNotif && isAdmin && (
+                    <form
+                      onSubmit={handleSendNotification}
+                      className="mb-3 p-3 rounded-xl glass-tint space-y-2"
+                    >
+                      <input
+                        type="text"
+                        required
+                        value={newNotifTitle}
+                        onChange={(e) => setNewNotifTitle(e.target.value)}
+                        placeholder="Judul pemberitahuan..."
+                        className="w-full px-2.5 py-1.5 rounded-lg glass-input text-xs text-[#12211A]"
+                      />
+                      <textarea
+                        rows={2}
+                        required
+                        value={newNotifMessage}
+                        onChange={(e) => setNewNotifMessage(e.target.value)}
+                        placeholder="Isi pesan..."
+                        className="w-full px-2.5 py-1.5 rounded-lg glass-input text-xs text-[#12211A] resize-none"
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <select
+                          value={newNotifType}
+                          onChange={(e) => setNewNotifType(e.target.value as 'info' | 'warning' | 'success')}
+                          className="px-2 py-1 rounded-lg glass-input text-[11px] text-[#12211A]"
                         >
-                          <div className="truncate mr-2">
-                            <div className="truncate">{u.fullName}</div>
-                            <div className="text-[10px] text-slate-400">
-                              {getUserRoleLabel(u.role)}
-                            </div>
-                          </div>
-                          {currentUser?.id === u.id && (
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                          )}
+                          <option value="info">Info Umum</option>
+                          <option value="warning">Penting / SP</option>
+                          <option value="success">Selesai</option>
+                        </select>
+                        <button
+                          type="submit"
+                          className="px-3 py-1 rounded-lg glass-btn-primary text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Send className="w-3 h-3" />
+                          <span>Kirim</span>
                         </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="px-2 sm:px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 select-none">
-                <div className="w-2 h-2 rounded-full bg-emerald-500" />
-                <span className="hidden md:inline">Akun:</span>
-                <strong className="text-slate-900 truncate max-w-[90px] sm:max-w-[120px]">
-                  {currentUser?.fullName.split(' ')[0]}
-                </strong>
-                <span className="hidden sm:inline text-[10px] px-1.5 py-0.2 rounded-md bg-emerald-100 text-emerald-800 uppercase font-mono">
-                  {getUserRoleLabel(currentUser?.role)}
-                </span>
-              </div>
-            )}
-          </div>
+                      </div>
+                    </form>
+                  )}
 
-          {/* Perfected Notification Bell & Drawer */}
-          <div className="relative">
-            <button
-              onClick={() => setNotificationDrawerOpen(!notificationDrawerOpen)}
-              className="p-2 text-slate-600 hover:text-slate-900 rounded-xl hover:bg-slate-100 transition relative cursor-pointer"
-              aria-label="Pusat notifikasi"
-            >
-              <Bell className="w-4 h-4" />
-              {unreadNotifs.length > 0 && (
-                <span className="absolute top-1 right-1 w-4 h-4 bg-red-600 text-white rounded-full text-[9px] font-bold flex items-center justify-center animate-bounce">
-                  {unreadNotifs.length}
-                </span>
-              )}
-            </button>
-
-            {notificationDrawerOpen && (
-              <div className="fixed sm:absolute inset-x-3 sm:inset-x-auto sm:right-0 top-14 sm:top-full sm:mt-2 sm:w-96 bg-white rounded-2xl shadow-2xl border border-slate-200 p-4 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
-                <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-slate-100">
-                  <div className="flex items-center gap-2">
-                    <div className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                      <Bell className="w-3.5 h-3.5" />
-                    </div>
-                    <div>
-                      <span className="text-xs font-extrabold text-slate-900 block">
-                        Pusat Notifikasi Terpadu
-                      </span>
-                      <span className="text-[10px] text-slate-500">
-                        {unreadNotifs.length} belum dibaca dari {notifications.length} pesan
-                      </span>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {isAdmin && (
+                  <div className="flex items-center justify-between gap-2 mb-2.5">
+                    <div className="flex items-center gap-1 glass-tint p-0.5 rounded-xl">
                       <button
                         type="button"
-                        onClick={() => setShowComposeNotif(!showComposeNotif)}
-                        className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
+                        onClick={() => setNotifFilter('ALL')}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
+                          notifFilter === 'ALL' ? 'bg-white/85 text-[#12211A] shadow-sm' : 'text-[#465950]'
+                        }`}
                       >
-                        <Plus className="w-3 h-3" />
-                        <span>Siarkan</span>
+                        Semua
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setNotificationDrawerOpen(false)}
-                      className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Admin Broadcast Notification Composer */}
-                {showComposeNotif && isAdmin && (
-                  <form
-                    onSubmit={handleSendNotification}
-                    className="mb-3 p-3 rounded-xl bg-slate-50 border border-emerald-200 space-y-2 animate-in fade-in duration-150"
-                  >
-                    <div className="text-[11px] font-bold text-emerald-900">
-                      Kirim Pengumuman / Notifikasi ke Ranting & PK
-                    </div>
-                    <input
-                      type="text"
-                      required
-                      value={newNotifTitle}
-                      onChange={(e) => setNewNotifTitle(e.target.value)}
-                      placeholder="Judul pemberitahuan..."
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
-                    />
-                    <textarea
-                      rows={2}
-                      required
-                      value={newNotifMessage}
-                      onChange={(e) => setNewNotifMessage(e.target.value)}
-                      placeholder="Isi pesan pemberitahuan / instruksi SP..."
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white resize-none"
-                    />
-                    <div className="flex items-center justify-between gap-2">
-                      <select
-                        value={newNotifType}
-                        onChange={(e) => setNewNotifType(e.target.value as any)}
-                        className="px-2 py-1 rounded-lg border border-slate-300 text-[11px] bg-white"
-                      >
-                        <option value="info">Info Umum</option>
-                        <option value="warning">Penting / SP</option>
-                        <option value="success">Apresiasi / Selesai</option>
-                      </select>
-                      <button
-                        type="submit"
-                        className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                      >
-                        <Send className="w-3 h-3" />
-                        <span>Kirim</span>
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                {/* Filter Tabs & Quick Actions */}
-                <div className="flex items-center justify-between gap-2 mb-2.5">
-                  <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg">
-                    <button
-                      type="button"
-                      onClick={() => setNotifFilter('ALL')}
-                      className={`px-2 py-1 rounded-md text-[10px] font-bold transition cursor-pointer ${
-                        notifFilter === 'ALL'
-                          ? 'bg-white text-slate-900 shadow-2xs'
-                          : 'text-slate-600'
-                      }`}
-                    >
-                      Semua ({notifications.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setNotifFilter('UNREAD')}
-                      className={`px-2 py-1 rounded-md text-[10px] font-bold transition cursor-pointer ${
-                        notifFilter === 'UNREAD'
-                          ? 'bg-white text-emerald-700 shadow-2xs'
-                          : 'text-slate-600'
-                      }`}
-                    >
-                      Belum Baca ({unreadNotifs.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setNotifFilter('IMPORTANT')}
-                      className={`px-2 py-1 rounded-md text-[10px] font-bold transition cursor-pointer ${
-                        notifFilter === 'IMPORTANT'
-                          ? 'bg-white text-amber-700 shadow-2xs'
-                          : 'text-slate-600'
-                      }`}
-                    >
-                      Penting/SP
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    {unreadNotifs.length > 0 && (
                       <button
                         type="button"
-                        onClick={markAllNotificationsAsRead}
-                        className="text-[10px] font-bold text-emerald-700 hover:underline cursor-pointer"
+                        onClick={() => setNotifFilter('UNREAD')}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
+                          notifFilter === 'UNREAD' ? 'bg-white/85 text-[#0F6B43] shadow-sm' : 'text-[#465950]'
+                        }`}
                       >
-                        Baca Semua
+                        Baru ({unreadNotifs.length})
                       </button>
-                    )}
-                    {notifications.length > 0 && (
                       <button
                         type="button"
-                        onClick={clearAllNotifications}
-                        className="text-[10px] font-bold text-red-600 hover:underline cursor-pointer"
+                        onClick={() => setNotifFilter('IMPORTANT')}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
+                          notifFilter === 'IMPORTANT' ? 'bg-white/85 text-amber-700 shadow-sm' : 'text-[#465950]'
+                        }`}
                       >
-                        Bersihkan
+                        SP
                       </button>
-                    )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {unreadNotifs.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={markAllNotificationsAsRead}
+                          className="text-[10px] font-semibold text-[#0F6B43] hover:underline cursor-pointer"
+                        >
+                          Baca semua
+                        </button>
+                      )}
+                      {notifications.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={clearAllNotifications}
+                          className="text-[10px] font-semibold text-red-600 hover:underline cursor-pointer"
+                        >
+                          Hapus
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
 
-                {/* Notification Items */}
-                <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-                  {filteredNotifications.map((notif) => {
-                    const isWarn = notif.type === 'warning' || notif.type === 'URGENT';
-                    const isSuccess = notif.type === 'success' || notif.type === 'SUCCESS';
-                    return (
+                  <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                    {filteredNotifications.map((notif) => (
                       <div
                         key={notif.id}
-                        className={`p-2.5 rounded-xl border text-xs transition relative group ${
+                        className={`p-2.5 rounded-xl text-xs relative group ${
                           notif.isRead
-                            ? 'bg-slate-50/70 border-slate-100 text-slate-600'
-                            : 'bg-emerald-50/70 border-emerald-200 text-slate-900 shadow-2xs'
+                            ? 'glass-card text-[#465950]'
+                            : 'glass-tint text-[#12211A] border border-emerald-300/60'
                         }`}
                       >
                         <div
@@ -547,219 +627,150 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
                           }}
                           className="cursor-pointer pr-5"
                         >
-                          <div className="flex items-center gap-1.5 mb-0.5">
-                            <span
-                              className={`w-2 h-2 rounded-full shrink-0 ${
-                                isWarn
-                                  ? 'bg-amber-500'
-                                  : isSuccess
-                                  ? 'bg-emerald-500'
-                                  : 'bg-blue-500'
-                              }`}
-                            />
-                            <strong className="leading-snug text-xs truncate">
-                              {notif.title}
-                            </strong>
-                            <span className="text-[9px] text-slate-400 font-mono ml-auto shrink-0">
+                          <div className="flex items-center justify-between gap-2 mb-0.5">
+                            <strong className="leading-snug text-xs truncate">{notif.title}</strong>
+                            <span className="text-[9px] text-[#465950] font-mono shrink-0">
                               {(notif.timestamp || notif.createdAt || '').slice(11, 16) || 'Baru'}
                             </span>
                           </div>
-                          <p className="text-[11px] text-slate-600 leading-relaxed pl-3.5">
+                          <p className="text-[11px] leading-relaxed text-[#465950] line-clamp-2">
                             {notif.message}
                           </p>
                         </div>
-
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             deleteNotification(notif.id);
                           }}
-                          className="absolute top-2.5 right-2 p-1 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 opacity-70 group-hover:opacity-100 transition cursor-pointer"
+                          className="absolute top-2.5 right-2 p-1 rounded text-[#465950] hover:text-red-600 cursor-pointer"
                           title="Hapus notifikasi"
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
                       </div>
-                    );
-                  })}
-
-                  {filteredNotifications.length === 0 && (
-                    <div className="text-center py-6 text-slate-400 text-xs">
-                      Tidak ada notifikasi pada kategori ini
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Back to landing page -> MENU UTAMA */}
-          <button
-            onClick={onBackToLanding}
-            className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-extrabold flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
-          >
-            <Globe className="w-3.5 h-3.5 text-emerald-700" />
-            <span>{menuLabels.menuUtamaBtn || 'MENU UTAMA'}</span>
-          </button>
-
-          {/* Logout */}
-          <button
-            onClick={() => {
-              logout();
-              onBackToLanding();
-            }}
-            className="p-2 text-red-600 hover:bg-red-50 rounded-xl transition cursor-pointer"
-            title="Keluar Akun"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
-        </div>
-      </header>
-
-      {/* Main Body */}
-      <div className="flex-1 flex overflow-hidden">
-        {/* Desktop Sidebar */}
-        <aside
-          className={`hidden lg:flex flex-col bg-white border-r border-slate-200/80 transition-all duration-300 z-20 ${
-            sidebarCollapsed ? 'w-20' : 'w-64'
-          }`}
-        >
-          {/* User profile card inside sidebar */}
-          <div className="p-4 border-b border-slate-100">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-base shrink-0">
-                {currentUser?.fullName.charAt(0) || 'U'}
-              </div>
-              {!sidebarCollapsed && (
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-bold text-slate-900 truncate">
-                    {currentUser?.fullName}
-                  </div>
-                  <div className="text-[11px] text-emerald-700 font-medium truncate capitalize">
-                    {currentUser?.role.replace('_', ' ')}
+                    ))}
+                    {filteredNotifications.length === 0 && (
+                      <div className="text-center py-6 text-[#465950] text-xs">
+                        Tidak ada notifikasi
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
             </div>
-          </div>
 
-          {/* Nav Links */}
-          <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-            {navMenuItems.map((item) => {
-              const isActive = currentTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => handleSelectTab(item.id)}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                    isActive
-                      ? 'bg-emerald-600 text-white shadow-xs shadow-emerald-700/20'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  } ${sidebarCollapsed ? 'justify-center px-2' : ''}`}
-                  title={item.label}
-                >
-                  <span className={isActive ? 'text-white' : 'text-slate-500'}>{item.icon}</span>
-                  {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Sidebar Collapse Toggle */}
-          <div className="p-3 border-t border-slate-100">
             <button
-              onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-              className="w-full flex items-center justify-center gap-2 py-2 rounded-xl text-xs text-slate-400 hover:text-slate-700 hover:bg-slate-50 transition cursor-pointer"
-              aria-label="Perkecil sidebar"
+              type="button"
+              onClick={onBackToLanding}
+              className="px-2.5 sm:px-3 py-1.5 rounded-xl glass-btn-secondary text-[#0F6B43] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
             >
-              {sidebarCollapsed ? (
-                <ChevronRight className="w-4 h-4" />
-              ) : (
-                <ChevronLeft className="w-4 h-4" />
-              )}
-              {!sidebarCollapsed && <span className="text-[11px]">Sembunyikan Menu</span>}
+              <Globe className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{menuLabels.menuUtamaBtn || 'Beranda'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                logout();
+                onBackToLanding();
+              }}
+              className="lg:hidden glass-icon w-9 h-9 rounded-xl text-red-600 cursor-pointer"
+              title="Keluar Akun"
+            >
+              <LogOut className="w-4 h-4" />
             </button>
           </div>
-        </aside>
+        </header>
 
-        {/* Mobile Sidebar Drawer */}
-        {mobileSidebarOpen && (
-          <div className="fixed inset-0 z-50 flex lg:hidden">
-            <div
-              className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs"
-              onClick={() => setMobileSidebarOpen(false)}
-            />
-            <div className="relative w-72 max-w-[85%] bg-white h-full shadow-2xl flex flex-col z-10 animate-in slide-in-from-left duration-200">
-              <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  {settings.navbarLogoUrl || settings.logoUrl ? (
-                    <img
-                      src={settings.navbarLogoUrl || settings.logoUrl}
-                      alt="Logo"
-                      className="w-8 h-8 rounded-lg object-contain bg-white border border-slate-200 p-0.5"
-                    />
-                  ) : (
-                    <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-bold text-xs font-serif">
-                      NU
-                    </div>
-                  )}
-                  <span className="font-bold text-xs text-slate-900">Menu Manajemen</span>
-                </div>
-                <button
-                  onClick={() => setMobileSidebarOpen(false)}
-                  className="p-1 text-slate-400 cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-                {navMenuItems.map((item) => {
-                  const isActive = currentTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      onClick={() => handleSelectTab(item.id)}
-                      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                        isActive ? 'bg-emerald-600 text-white' : 'text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      <span>{item.icon}</span>
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
-              </nav>
-
-              <div className="p-4 border-t border-slate-100 space-y-2">
-                <button
-                  onClick={onBackToLanding}
-                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-emerald-50 text-emerald-800 font-bold text-xs cursor-pointer"
-                >
-                  <Globe className="w-4 h-4" />
-                  <span>{menuLabels.menuUtamaBtn || 'MENU UTAMA'}</span>
-                </button>
-                <button
-                  onClick={() => {
-                    logout();
-                    onBackToLanding();
-                  }}
-                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-red-50 text-red-600 font-bold text-xs cursor-pointer"
-                >
-                  <LogOut className="w-4 h-4" />
-                  <span>Keluar Akun</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Main Content Workspace */}
-        <main className="flex-1 p-3 sm:p-6 lg:p-8 overflow-y-auto">
+        {/* Scrollable Workspace Body */}
+        <main className="flex-1 p-3 sm:p-5 lg:p-6 overflow-y-auto">
           <div className="max-w-7xl mx-auto">{renderActiveView()}</div>
         </main>
       </div>
+
+      {/* Mobile Glass Sidebar Drawer */}
+      {mobileSidebarOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-[#0B2318]/45 backdrop-blur-md"
+            onClick={() => setMobileSidebarOpen(false)}
+          />
+          <div className="relative w-72 max-w-[82%] glass-dark text-white h-full shadow-2xl flex flex-col z-10 border-r border-white/25">
+            <div className="p-4 border-b border-white/15 flex items-center justify-between">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="glass-icon-dark w-9 h-9 rounded-xl font-bold text-sm shrink-0">
+                  <span>{currentUser?.fullName.charAt(0) || 'U'}</span>
+                </div>
+                <div className="min-w-0">
+                  <div className="font-bold text-xs text-white truncate">
+                    {currentUser?.fullName}
+                  </div>
+                  <div className="text-[10px] text-emerald-100/80 truncate">
+                    {getUserRoleLabel(currentUser?.role)}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileSidebarOpen(false)}
+                className="glass-icon-dark w-8 h-8 rounded-xl cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <nav className="flex-1 py-3 px-3 space-y-1 overflow-y-auto">
+              {navMenuItems.map((item) => {
+                const isActive = currentTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSelectTab(item.id)}
+                    className={`w-full flex items-center gap-3 px-2.5 py-2 text-xs rounded-xl transition-all cursor-pointer ${
+                      isActive
+                        ? 'bg-white/90 text-[#0F6B43] font-bold shadow-sm'
+                        : 'text-emerald-50/90 hover:bg-white/12 font-medium'
+                    }`}
+                  >
+                    <span
+                      className={`${
+                        isActive ? 'glass-icon-emerald' : 'glass-icon-dark'
+                      } w-7 h-7 rounded-lg shrink-0`}
+                    >
+                      {item.icon}
+                    </span>
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="p-4 border-t border-white/15 space-y-2">
+              <button
+                type="button"
+                onClick={onBackToLanding}
+                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white font-semibold text-xs cursor-pointer"
+              >
+                <Globe className="w-4 h-4" />
+                <span>{menuLabels.menuUtamaBtn || 'Beranda'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  logout();
+                  onBackToLanding();
+                }}
+                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-red-500/25 border border-red-300/25 text-red-100 font-semibold text-xs cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Keluar Akun</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

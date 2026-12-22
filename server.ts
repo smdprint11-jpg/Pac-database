@@ -78,32 +78,94 @@ function isSuperAdminSession(session: ServerSession | null): boolean {
   return !!session && session.canonicalRole === 'super_admin';
 }
 
-function hashPasswordScrypt(password: string, existingSalt?: string): string {
-  const salt = existingSalt || crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
-  return `scrypt$${salt}$${derived}`;
+function normalizeLoginIdentifier(value: unknown): string {
+  return String(value ?? '').trim().toLowerCase();
+}
+
+function getStoredPassword(user: any): string {
+  if (!user || typeof user !== 'object') return '';
+  return String(user.passwordHash || user.password_hash || user.password || '');
+}
+
+function isUserAccountDisabled(user: any): boolean {
+  if (!user || typeof user !== 'object') return true;
+  if (user.isActive === false || user.isActive === 0) return true;
+  if (typeof user.isActive === 'string' && user.isActive.trim().toLowerCase() === 'false') {
+    return true;
+  }
+  return false;
+}
+
+function matchesUserRecord(u: any, identifier: string): boolean {
+  const clean = normalizeLoginIdentifier(identifier);
+  if (!clean || !u || typeof u !== 'object') return false;
+  return (
+    normalizeLoginIdentifier(u.username) === clean ||
+    normalizeLoginIdentifier(u.email) === clean
+  );
+}
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function hashPasswordPbkdf2Node(password: string, existingSaltHex?: string, iterations = 100000): string {
+  const saltHex = existingSaltHex || crypto.randomBytes(16).toString('hex');
+  const saltBuf = Buffer.from(saltHex, 'hex');
+  const derived = crypto.pbkdf2Sync(password, saltBuf, iterations, 32, 'sha256').toString('hex');
+  return `pbkdf2$${saltHex}$${derived}`;
+}
+
+function needsPasswordRehash(stored?: string | null): boolean {
+  if (!stored) return false;
+  const s = String(stored);
+  if (s.startsWith('pbkdf2$')) {
+    return s.split('$').length !== 3;
+  }
+  return true;
 }
 
 function verifyPassword(password: string, stored?: string | null): boolean {
   if (!password || !stored) return false;
-  if (stored.startsWith('scrypt$')) {
-    const parts = stored.split('$');
+  const s = String(stored);
+  if (s.startsWith('pbkdf2$')) {
+    const parts = s.split('$');
+    if (parts.length === 3) {
+      const computed = hashPasswordPbkdf2Node(password, parts[1], 100000);
+      return timingSafeEqualStr(computed, s);
+    }
+    if (parts.length === 4) {
+      const iter = Number(parts[1]);
+      if (!Number.isInteger(iter) || iter < 1 || iter > 500000) return false;
+      const computed = hashPasswordPbkdf2Node(password, parts[2], iter);
+      return timingSafeEqualStr(computed, `pbkdf2$${parts[2]}$${parts[3]}`);
+    }
+    return false;
+  }
+  if (s.startsWith('scrypt$')) {
+    const parts = s.split('$');
     if (parts.length !== 3) return false;
     const computed = crypto.scryptSync(password, parts[1], 64);
     const expected = Buffer.from(parts[2], 'hex');
     if (computed.length !== expected.length) return false;
     return crypto.timingSafeEqual(computed, expected);
   }
-  const a = Buffer.from(password, 'utf8');
-  const b = Buffer.from(stored, 'utf8');
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
+  if (s.startsWith('sha256$')) {
+    const expectedHex = s.slice(7).trim().toLowerCase();
+    if (!/^[a-f0-9]{64}$/.test(expectedHex)) return false;
+    const computedHex = crypto.createHash('sha256').update(password, 'utf8').digest('hex');
+    return timingSafeEqualStr(computedHex, expectedHex);
+  }
+  return timingSafeEqualStr(password, s);
 }
 
 function toSafePublicUser(user: any) {
   if (!user || typeof user !== 'object') return null;
   const scopeId = String(user.scopeId || user.targetUnitId || '').trim();
-  const { password: _pw, passwordHash: _pwh, ...rest } = user;
+  const { password: _pw, passwordHash: _pwh, password_hash: _pwh2, ...rest } = user;
   return {
     ...rest,
     scopeId: scopeId || undefined,
@@ -286,16 +348,35 @@ function hashIncomingUsers(incoming: unknown, existing: unknown): any[] {
   return incoming
     .filter((u) => u && typeof u === 'object')
     .map((u: any) => {
-      const prev = prevList.find((x: any) => String(x?.id) === String(u.id));
+      const uId = String(u.id || '').trim();
+      const uName = normalizeLoginIdentifier(u.username);
+      const uEmail = normalizeLoginIdentifier(u.email);
+      const prev = prevList.find((x: any) => {
+        if (!x || typeof x !== 'object') return false;
+        if (uId && String(x.id || '').trim() === uId) return true;
+        if (uName && normalizeLoginIdentifier(x.username) === uName) return true;
+        if (uEmail && normalizeLoginIdentifier(x.email) === uEmail) return true;
+        return false;
+      });
       const next: any = { ...u };
+      if (u.username !== undefined) next.username = normalizeLoginIdentifier(u.username);
+      if (u.email !== undefined) next.email = normalizeLoginIdentifier(u.email);
+      const prevHash = prev ? getStoredPassword(prev) : '';
       if (u.password && typeof u.password === 'string' && u.password.trim()) {
-        next.passwordHash = hashPasswordScrypt(u.password);
-      } else if (!next.passwordHash && prev?.passwordHash) {
-        next.passwordHash = prev.passwordHash;
-      } else if (!next.passwordHash && prev?.password) {
-        next.passwordHash = hashPasswordScrypt(String(prev.password));
+        next.passwordHash = hashPasswordPbkdf2Node(u.password);
+      } else if (!next.passwordHash && prevHash) {
+        if (
+          prevHash.startsWith('pbkdf2$') ||
+          prevHash.startsWith('scrypt$') ||
+          prevHash.startsWith('sha256$')
+        ) {
+          next.passwordHash = prevHash;
+        } else {
+          next.passwordHash = hashPasswordPbkdf2Node(prevHash);
+        }
       }
       delete next.password;
+      delete next.password_hash;
       return next;
     });
 }
@@ -348,41 +429,38 @@ async function startServer() {
     next();
   });
 
-  // Server-side login endpoint (scrypt hashed verification + in-memory session token)
+  // Server-side login endpoint (universal PBKDF2 + legacy scrypt/sha256/plaintext migration)
   app.post('/api/auth/login', async (req, res) => {
     try {
-      const cleanUser = String(req.body?.username || '').trim().toLowerCase();
-      const password = String(req.body?.password || '');
+      const cleanUser = normalizeLoginIdentifier(req.body?.username || req.body?.email);
+      const password = String(req.body?.password ?? '');
       if (!cleanUser || !password) {
-        return res.status(400).json({ error: 'Username dan password wajib diisi' });
+        return res.status(400).json({ ok: false, error: 'Username dan password wajib diisi.' });
       }
       const users = await readUsersFromSql();
       if (users.length === 0) {
-        return res.status(401).json({ error: 'Data akun belum tersedia di server' });
+        return res.status(401).json({ ok: false, error: 'Data akun belum tersedia di server.' });
       }
-      const idx = users.findIndex(
-        (u: any) =>
-          String(u?.username || '').toLowerCase() === cleanUser ||
-          String(u?.email || '').toLowerCase() === cleanUser
-      );
+      const idx = users.findIndex((u: any) => matchesUserRecord(u, cleanUser));
       if (idx === -1) {
-        return res.status(401).json({ error: 'Username atau kata sandi tidak sesuai' });
+        return res.status(401).json({ ok: false, error: 'Username atau password salah.' });
       }
       const user = users[idx];
-      if (!user.isActive) {
-        return res.status(403).json({ error: 'Akun ini sedang dinonaktifkan oleh administrator' });
+      if (isUserAccountDisabled(user)) {
+        return res.status(403).json({ ok: false, error: 'Akun sedang dinonaktifkan.' });
       }
-      const storedPw = user.passwordHash || user.password;
+      const storedPw = getStoredPassword(user);
       if (!verifyPassword(password, storedPw)) {
-        return res.status(401).json({ error: 'Username atau kata sandi tidak sesuai' });
+        return res.status(401).json({ ok: false, error: 'Username atau password salah.' });
       }
       const updatedUser: any = {
         ...user,
         lastLogin: new Date().toISOString().replace('T', ' ').substring(0, 16),
       };
-      if (storedPw && !String(storedPw).startsWith('scrypt$')) {
-        updatedUser.passwordHash = hashPasswordScrypt(password);
+      if (needsPasswordRehash(storedPw) || user.password || user.password_hash) {
+        updatedUser.passwordHash = hashPasswordPbkdf2Node(password);
         delete updatedUser.password;
+        delete updatedUser.password_hash;
       }
       const nextUsers = [...users];
       nextUsers[idx] = updatedUser;
@@ -398,8 +476,63 @@ async function startServer() {
         scopeId: session.scopeId,
       });
     } catch (error: any) {
-      res.status(500).json({ error: error?.message || 'Gagal autentikasi' });
+      res.status(500).json({ ok: false, error: error?.message || 'Gagal autentikasi.' });
     }
+  });
+
+  // Secret-protected server-side super_admin password reset endpoint
+  app.post('/api/auth/admin-reset-password', async (req, res) => {
+    const configuredToken = String(process.env.ADMIN_RESET_TOKEN || '').trim();
+    if (!configuredToken) {
+      return res.status(503).json({
+        ok: false,
+        error: 'Endpoint reset password dinonaktifkan (ADMIN_RESET_TOKEN belum diatur).',
+      });
+    }
+    const customHeader = String(req.headers['x-admin-reset-token'] || '').trim();
+    const providedToken = customHeader || extractBearer(req) || '';
+    if (!providedToken || !timingSafeEqualStr(providedToken, configuredToken)) {
+      return res.status(401).json({ ok: false, error: 'Token otorisasi tidak valid.' });
+    }
+    const newPassword = String(req.body?.newPassword ?? '');
+    if (newPassword.length < 8) {
+      return res.status(400).json({ ok: false, error: 'Password baru minimal 8 karakter.' });
+    }
+    const targetIdentifier = normalizeLoginIdentifier(req.body?.username);
+    const users = await readUsersFromSql();
+    if (users.length === 0) {
+      return res.status(404).json({ ok: false, error: 'Data akun belum tersedia di server.' });
+    }
+    const idx = users.findIndex((u: any) =>
+      targetIdentifier
+        ? u?.role === 'super_admin' && matchesUserRecord(u, targetIdentifier)
+        : u?.role === 'super_admin'
+    );
+    if (idx === -1) {
+      return res.status(404).json({ ok: false, error: 'Akun super_admin tidak ditemukan.' });
+    }
+    const target = users[idx];
+    const updatedUser: any = {
+      ...target,
+      username: normalizeLoginIdentifier(target.username),
+      passwordHash: hashPasswordPbkdf2Node(newPassword),
+      isActive: true,
+      passwordUpdatedAt: new Date().toISOString(),
+    };
+    delete updatedUser.password;
+    delete updatedUser.password_hash;
+    const nextUsers = [...users];
+    nextUsers[idx] = updatedUser;
+    await upsertCollection('users', nextUsers);
+    for (const [tok, sess] of sessionsMap.entries()) {
+      if (sess.userId === String(target.id)) sessionsMap.delete(tok);
+    }
+    res.json({
+      ok: true,
+      username: updatedUser.username,
+      role: 'super_admin',
+      updatedAt: updatedUser.passwordUpdatedAt,
+    });
   });
 
   app.post('/api/auth/logout', (req, res) => {
@@ -657,6 +790,11 @@ async function startServer() {
         return res.json({ ok: true, key: saved.collectionKey, updatedAt: saved.updatedAt });
       }
       if (!isAdminSession(session)) return res.status(403).json({ error: 'Akses ditolak (403)' });
+      if (key === 'users') {
+        const existingUsers = await readUsersFromSql();
+        const saved = await upsertCollection('users', hashIncomingUsers(value, existingUsers));
+        return res.json({ ok: true, key: saved.collectionKey, updatedAt: saved.updatedAt });
+      }
       const saved = await upsertCollection(key, value);
       if (key === 'officers') await syncOfficersArrayToRelational(value);
       res.json({ ok: true, key: saved.collectionKey, updatedAt: saved.updatedAt });

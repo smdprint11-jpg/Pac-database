@@ -101,42 +101,103 @@ function hexToBytes(hex) {
   return out;
 }
 
+function normalizeLoginIdentifier(value) {
+  return String(value ?? "").trim().toLowerCase();
+}
+
+function getStoredPassword(user) {
+  if (!user || typeof user !== "object") return "";
+  return String(user.passwordHash || user.password_hash || user.password || "");
+}
+
+function isUserAccountDisabled(user) {
+  if (!user || typeof user !== "object") return true;
+  if (user.isActive === false || user.isActive === 0) return true;
+  if (typeof user.isActive === "string" && user.isActive.trim().toLowerCase() === "false") {
+    return true;
+  }
+  return false;
+}
+
+function matchesUserRecord(u, identifier) {
+  const clean = normalizeLoginIdentifier(identifier);
+  if (!clean || !u || typeof u !== "object") return false;
+  return (
+    normalizeLoginIdentifier(u.username) === clean ||
+    normalizeLoginIdentifier(u.email) === clean
+  );
+}
+
 function timingSafeEqualStr(a, b) {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  const len = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
   }
   return diff === 0;
 }
 
-async function hashPassword(password, saltHex) {
+async function sha256Hex(value) {
+  const enc = new TextEncoder();
+  const digest = await crypto.subtle.digest("SHA-256", enc.encode(value));
+  return bytesToHex(new Uint8Array(digest));
+}
+
+async function hashPassword(password, saltHex, iterations = 100000) {
   const enc = new TextEncoder();
   const salt = saltHex ? hexToBytes(saltHex) : crypto.getRandomValues(new Uint8Array(16));
   const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" },
+    { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
     key,
     256
   );
   return `pbkdf2$${bytesToHex(salt)}$${bytesToHex(new Uint8Array(bits))}`;
 }
 
+function needsPasswordRehash(stored) {
+  if (!stored) return false;
+  const s = String(stored);
+  if (s.startsWith("pbkdf2$")) {
+    return s.split("$").length !== 3;
+  }
+  return true;
+}
+
 async function verifyPassword(password, stored) {
   if (!password || !stored) return false;
-  if (String(stored).startsWith("pbkdf2$")) {
-    const parts = String(stored).split("$");
-    if (parts.length !== 3) return false;
-    const computed = await hashPassword(password, parts[1]);
-    return timingSafeEqualStr(computed, String(stored));
+  const s = String(stored);
+  if (s.startsWith("pbkdf2$")) {
+    const parts = s.split("$");
+    if (parts.length === 3) {
+      const computed = await hashPassword(password, parts[1], 100000);
+      return timingSafeEqualStr(computed, s);
+    }
+    if (parts.length === 4) {
+      const iter = Number(parts[1]);
+      if (!Number.isInteger(iter) || iter < 1 || iter > 500000) return false;
+      const computed = await hashPassword(password, parts[2], iter);
+      return timingSafeEqualStr(computed, `pbkdf2$${parts[2]}$${parts[3]}`);
+    }
+    return false;
   }
-  return timingSafeEqualStr(String(password), String(stored));
+  if (s.startsWith("sha256$")) {
+    const expectedHex = s.slice(7).trim().toLowerCase();
+    if (!/^[a-f0-9]{64}$/.test(expectedHex)) return false;
+    const computedHex = await sha256Hex(password);
+    return timingSafeEqualStr(computedHex, expectedHex);
+  }
+  // Web Crypto API cannot verify Node scrypt hashes directly; avoid comparing as plaintext.
+  if (s.startsWith("scrypt$")) {
+    return false;
+  }
+  return timingSafeEqualStr(String(password), s);
 }
 
 function toSafeUser(user) {
   if (!user || typeof user !== "object") return null;
   const scopeId = String(user.scopeId || user.targetUnitId || "").trim();
-  const { password: _pw, passwordHash: _pwh, ...rest } = user;
+  const { password: _pw, passwordHash: _pwh, password_hash: _pwh2, ...rest } = user;
   return {
     ...rest,
     scopeId: scopeId || undefined,
@@ -274,17 +335,7 @@ async function ensureD1Tables(env) {
 }
 
 async function readCol(env, key) {
-  const kv = getKv(env);
-  if (kv) {
-    for (const prefix of ["col:", "pac_state:"]) {
-      try {
-        const raw = await kv.get(`${prefix}${key}`);
-        if (raw) return JSON.parse(raw);
-      } catch {
-        // continue
-      }
-    }
-  }
+  // D1 is authoritative when present so server/CLI updates via `wrangler d1 execute` take effect immediately
   const d1 = getD1(env);
   if (d1) {
     try {
@@ -297,6 +348,17 @@ async function readCol(env, key) {
       // ignore if table absent
     }
   }
+  const kv = getKv(env);
+  if (kv) {
+    for (const prefix of ["col:", "pac_state:"]) {
+      try {
+        const raw = await kv.get(`${prefix}${key}`);
+        if (raw) return JSON.parse(raw);
+      } catch {
+        // continue
+      }
+    }
+  }
   return null;
 }
 
@@ -305,6 +367,9 @@ async function writeCol(env, key, value) {
   const kv = getKv(env);
   if (kv) {
     await kv.put(`col:${key}`, serialized);
+    if (key === "users" || env?.PAC_KV) {
+      await kv.put(`pac_state:${key}`, serialized);
+    }
   }
   const d1 = getD1(env);
   if (d1) {
@@ -338,6 +403,32 @@ async function writeCol(env, key, value) {
         .run();
     } catch {
       // KV already saved
+    }
+  }
+}
+
+async function revokeUserSessions(env, userId) {
+  const targetId = String(userId || "").trim();
+  if (!targetId) return;
+  const d1 = getD1(env);
+  const kv = getKv(env);
+  if (d1) {
+    try {
+      await ensureD1Tables(env);
+      const { results } = await d1.prepare("SELECT token, session_json FROM app_sessions").all();
+      for (const row of results || []) {
+        try {
+          const parsed = JSON.parse(row.session_json);
+          if (String(parsed?.userId || "") === targetId) {
+            await d1.prepare("DELETE FROM app_sessions WHERE token = ?").bind(row.token).run();
+            if (kv) await kv.delete(`session:${row.token}`);
+          }
+        } catch {
+          // ignore malformed row
+        }
+      }
+    } catch {
+      // ignore if sessions table unavailable
     }
   }
 }
@@ -504,16 +595,31 @@ async function hashIncomingUsers(incoming, existing) {
   const out = [];
   for (const u of incoming) {
     if (!u || typeof u !== "object") continue;
-    const prev = prevList.find((x) => String(x?.id) === String(u.id));
+    const uId = String(u.id || "").trim();
+    const uName = normalizeLoginIdentifier(u.username);
+    const uEmail = normalizeLoginIdentifier(u.email);
+    const prev = prevList.find((x) => {
+      if (!x || typeof x !== "object") return false;
+      if (uId && String(x.id || "").trim() === uId) return true;
+      if (uName && normalizeLoginIdentifier(x.username) === uName) return true;
+      if (uEmail && normalizeLoginIdentifier(x.email) === uEmail) return true;
+      return false;
+    });
     const next = { ...u };
+    if (u.username !== undefined) next.username = normalizeLoginIdentifier(u.username);
+    if (u.email !== undefined) next.email = normalizeLoginIdentifier(u.email);
+    const prevHash = prev ? getStoredPassword(prev) : "";
     if (u.password && typeof u.password === "string" && u.password.trim()) {
       next.passwordHash = await hashPassword(u.password);
-    } else if (!next.passwordHash && prev?.passwordHash) {
-      next.passwordHash = prev.passwordHash;
-    } else if (!next.passwordHash && prev?.password) {
-      next.passwordHash = await hashPassword(String(prev.password));
+    } else if (!next.passwordHash && prevHash) {
+      if (prevHash.startsWith("pbkdf2$") || prevHash.startsWith("scrypt$") || prevHash.startsWith("sha256$")) {
+        next.passwordHash = prevHash;
+      } else {
+        next.passwordHash = await hashPassword(prevHash);
+      }
     }
     delete next.password;
+    delete next.password_hash;
     out.push(next);
   }
   return out;
@@ -532,40 +638,42 @@ export default {
 
     // 1. Auth: Login
     if (pathname === "/api/auth/login" && request.method === "POST") {
+      let body;
       try {
-        const body = await request.json();
-        const cleanUser = String(body?.username || "").trim().toLowerCase();
-        const password = String(body?.password || "");
+        body = await request.json();
+      } catch {
+        return json(request, env, { ok: false, error: "Format permintaan tidak valid." }, 400);
+      }
+      try {
+        const cleanUser = normalizeLoginIdentifier(body?.username || body?.email);
+        const password = String(body?.password ?? "");
         if (!cleanUser || !password) {
-          return json(request, env, { error: "Username dan password wajib diisi" }, 400);
+          return json(request, env, { ok: false, error: "Username dan password wajib diisi." }, 400);
         }
         const users = await readCol(env, "users");
         if (!Array.isArray(users) || users.length === 0) {
-          return json(request, env, { error: "Data akun belum tersedia" }, 401);
+          return json(request, env, { ok: false, error: "Data akun belum tersedia di server." }, 401);
         }
-        const idx = users.findIndex(
-          (u) =>
-            String(u?.username || "").toLowerCase() === cleanUser ||
-            String(u?.email || "").toLowerCase() === cleanUser
-        );
+        const idx = users.findIndex((u) => matchesUserRecord(u, cleanUser));
         if (idx === -1) {
-          return json(request, env, { error: "Username atau kata sandi tidak sesuai" }, 401);
+          return json(request, env, { ok: false, error: "Username atau password salah." }, 401);
         }
         const user = users[idx];
-        if (!user.isActive) {
-          return json(request, env, { error: "Akun sedang dinonaktifkan" }, 403);
+        if (isUserAccountDisabled(user)) {
+          return json(request, env, { ok: false, error: "Akun sedang dinonaktifkan." }, 403);
         }
-        const storedPw = user.passwordHash || user.password;
+        const storedPw = getStoredPassword(user);
         if (!(await verifyPassword(password, storedPw))) {
-          return json(request, env, { error: "Username atau kata sandi tidak sesuai" }, 401);
+          return json(request, env, { ok: false, error: "Username atau password salah." }, 401);
         }
         const updatedUser = {
           ...user,
           lastLogin: new Date().toISOString().replace("T", " ").substring(0, 16),
         };
-        if (storedPw && !String(storedPw).startsWith("pbkdf2$")) {
+        if (needsPasswordRehash(storedPw) || user.password || user.password_hash) {
           updatedUser.passwordHash = await hashPassword(password);
           delete updatedUser.password;
+          delete updatedUser.password_hash;
         }
         const nextUsers = [...users];
         nextUsers[idx] = updatedUser;
@@ -581,8 +689,69 @@ export default {
           scopeId: session.scopeId,
         });
       } catch (err) {
-        return json(request, env, { error: err?.message || "Gagal login" }, 500);
+        return json(request, env, { ok: false, error: err?.message || "Gagal login." }, 500);
       }
+    }
+
+    // 1b. Auth: Secret-protected server-side super_admin password reset
+    if (pathname === "/api/auth/admin-reset-password" && request.method === "POST") {
+      const configuredToken = String(env?.ADMIN_RESET_TOKEN || "").trim();
+      if (!configuredToken) {
+        return json(
+          request,
+          env,
+          { ok: false, error: "Endpoint reset password dinonaktifkan (ADMIN_RESET_TOKEN belum diatur)." },
+          503
+        );
+      }
+      const customHeader = request.headers.get("X-Admin-Reset-Token") || "";
+      const providedToken = customHeader.trim() || extractBearer(request) || "";
+      if (!providedToken || !timingSafeEqualStr(providedToken, configuredToken)) {
+        return json(request, env, { ok: false, error: "Token otorisasi tidak valid." }, 401);
+      }
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json(request, env, { ok: false, error: "Format permintaan tidak valid." }, 400);
+      }
+      const newPassword = String(body?.newPassword ?? "");
+      if (newPassword.length < 8) {
+        return json(request, env, { ok: false, error: "Password baru minimal 8 karakter." }, 400);
+      }
+      const targetIdentifier = normalizeLoginIdentifier(body?.username);
+      const users = await readCol(env, "users");
+      if (!Array.isArray(users) || users.length === 0) {
+        return json(request, env, { ok: false, error: "Data akun belum tersedia di server." }, 404);
+      }
+      const idx = users.findIndex((u) =>
+        targetIdentifier
+          ? u?.role === "super_admin" && matchesUserRecord(u, targetIdentifier)
+          : u?.role === "super_admin"
+      );
+      if (idx === -1) {
+        return json(request, env, { ok: false, error: "Akun super_admin tidak ditemukan." }, 404);
+      }
+      const target = users[idx];
+      const updatedUser = {
+        ...target,
+        username: normalizeLoginIdentifier(target.username),
+        passwordHash: await hashPassword(newPassword),
+        isActive: true,
+        passwordUpdatedAt: new Date().toISOString(),
+      };
+      delete updatedUser.password;
+      delete updatedUser.password_hash;
+      const nextUsers = [...users];
+      nextUsers[idx] = updatedUser;
+      await writeCol(env, "users", nextUsers);
+      await revokeUserSessions(env, String(target.id));
+      return json(request, env, {
+        ok: true,
+        username: updatedUser.username,
+        role: "super_admin",
+        updatedAt: updatedUser.passwordUpdatedAt,
+      });
     }
 
     // 2. Auth: Logout

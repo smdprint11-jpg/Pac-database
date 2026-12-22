@@ -160,7 +160,7 @@ export const BeritaDedicatedPage: React.FC<BeritaDedicatedPageProps> = ({
     'Berita & Kegiatan';
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-16">
+    <div className="min-h-screen pb-16">
       <BreadcrumbBar
         currentPageLabel={activeArticle ? activeArticle.title : pageTitle}
         sectionLabel={activeArticle ? pageTitle : ''}
@@ -318,25 +318,25 @@ export const BeritaDedicatedPage: React.FC<BeritaDedicatedPageProps> = ({
         ) : (
           /* List View with Filter & Search */
           <div className="space-y-5">
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-4">
+            <div className="glass-surface rounded-2xl p-4 sm:p-5 space-y-4">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-lg sm:text-xl font-extrabold text-slate-900">
+                  <h2 className="text-lg sm:text-xl font-bold text-[#12211A]">
                     {settings.sectionTitles?.kegiatanTitle || 'Arsip Berita & Dokumentasi Kegiatan'}
                   </h2>
-                  <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                  <p className="text-xs sm:text-sm text-[#465950] mt-0.5">
                     {settings.sectionTitles?.kegiatanSubtitle ||
                       'Telusuri seluruh laporan kegiatan, kabar organisasi, dan liputan pelajar NU Dukun.'}
                   </p>
                 </div>
                 <div className="relative w-full md:w-80">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                  <Search className="w-4 h-4 text-[#465950] absolute left-3 top-2.5 z-10 pointer-events-none" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Cari judul, lokasi, penyelenggara..."
-                    className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                    className="w-full pl-9 pr-3 py-2 rounded-xl glass-input text-xs sm:text-sm text-[#12211A] placeholder:text-[#667870]"
                   />
                 </div>
               </div>
@@ -347,10 +347,10 @@ export const BeritaDedicatedPage: React.FC<BeritaDedicatedPageProps> = ({
                     key={cat}
                     type="button"
                     onClick={() => setSelectedCategory(cat)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                       selectedCategory === cat
-                        ? 'bg-emerald-600 text-white shadow-xs'
-                        : 'bg-slate-100 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700'
+                        ? 'glass-btn-primary'
+                        : 'glass-btn-secondary text-[#465950] hover:text-[#12211A]'
                     }`}
                   >
                     {cat === 'ALL' ? `Semua (${published.length})` : cat}
@@ -365,10 +365,10 @@ export const BeritaDedicatedPage: React.FC<BeritaDedicatedPageProps> = ({
                   <article
                     key={item.id}
                     onClick={() => openArticle(item)}
-                    className="bg-white rounded-2xl border border-slate-200 hover:border-emerald-300 overflow-hidden shadow-xs hover:shadow-lg transition-all duration-300 flex flex-col justify-between group cursor-pointer"
+                    className="glass-card rounded-2xl overflow-hidden hover:-translate-y-0.5 flex flex-col justify-between group cursor-pointer"
                   >
                     <div>
-                      <div className="relative aspect-[16/10] overflow-hidden bg-slate-100">
+                      <div className="aspect-[16/10] overflow-hidden bg-white/40 border-b border-white/60">
                         <img
                           src={resolveImageUrl(
                             item.coverImage || item.imageUrl,
@@ -376,57 +376,46 @@ export const BeritaDedicatedPage: React.FC<BeritaDedicatedPageProps> = ({
                           )}
                           alt={item.title}
                           onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
-                          className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
+                          className="w-full h-full object-cover"
                         />
-                        <div className="absolute top-2.5 left-2.5 flex gap-1.5">
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-emerald-600 text-white shadow">
-                            {item.category}
-                          </span>
-                          {item.isFeatured && (
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500 text-white shadow inline-flex items-center gap-0.5">
-                              <Sparkles className="w-2.5 h-2.5" />
-                              Unggulan
-                            </span>
-                          )}
-                        </div>
                       </div>
                       <div className="p-4 space-y-2">
-                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
-                          <span className="inline-flex items-center gap-1">
-                            <Calendar className="w-3.5 h-3.5 text-emerald-600" />
-                            {item.date}
-                          </span>
-                          <span className="inline-flex items-center gap-1 truncate max-w-[170px]">
-                            <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                            <span className="truncate">{item.location || '-'}</span>
-                          </span>
-                        </div>
-                        <h3 className="text-base font-bold text-slate-900 group-hover:text-emerald-700 transition leading-snug line-clamp-2">
+                        <p className="text-[11px] font-medium text-[#465950]">
+                          <span className="font-semibold text-[#0F6B43]">{item.category}</span>
+                          {' · '}
+                          <span>{item.date}</span>
+                        </p>
+                        <h3 className="text-base font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors leading-snug line-clamp-2">
                           {item.title}
                         </h3>
-                        <p className="text-xs text-slate-600 leading-relaxed line-clamp-3">
+                        <p className="text-xs text-[#465950] leading-relaxed line-clamp-2">
                           {item.description || item.summary || item.content}
                         </p>
                       </div>
                     </div>
-                    <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                      <span className="font-semibold text-emerald-800 truncate max-w-[190px]">
+                    <div className="px-4 py-3 border-t border-white/60 flex items-center justify-between text-xs">
+                      <span className="font-medium text-[#465950] truncate max-w-[190px]">
                         {item.organizer}
                       </span>
-                      <span className="text-emerald-600 font-bold inline-flex items-center gap-0.5 group-hover:translate-x-0.5 transition shrink-0">
-                        Baca Detail <ChevronRight className="w-3.5 h-3.5" />
+                      <span className="text-[#0F6B43] font-semibold inline-flex items-center gap-1 shrink-0">
+                        <span>Baca Detail</span>
+                        <span className="glass-icon w-5 h-5 rounded-md">
+                          <ChevronRight className="w-3 h-3" />
+                        </span>
                       </span>
                     </div>
                   </article>
                 ))}
               </div>
             ) : (
-              <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center">
-                <BookOpen className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-                <h3 className="text-sm font-bold text-slate-800">
+              <div className="glass-surface rounded-2xl p-12 text-center">
+                <span className="glass-icon w-12 h-12 rounded-2xl mx-auto mb-3">
+                  <BookOpen className="w-6 h-6" />
+                </span>
+                <h3 className="text-sm font-bold text-[#12211A]">
                   Tidak ada berita yang cocok
                 </h3>
-                <p className="text-xs text-slate-500 mt-1">
+                <p className="text-xs text-[#465950] mt-1">
                   Coba ubah kategori atau kata kunci pencarian.
                 </p>
               </div>
@@ -551,24 +540,24 @@ export const GaleriDedicatedPage: React.FC<DedicatedPageBaseProps> = ({ onBackHo
     settings.navMenuLabels?.galeri || settings.sectionTitles?.galeriTitle || 'Galeri Kegiatan';
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-16">
+    <div className="min-h-screen pb-16">
       <BreadcrumbBar currentPageLabel={pageTitle} sectionLabel="" onBackHome={onBackHome} />
 
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-6 sm:pt-8 space-y-5">
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-4">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 space-y-5">
+        <div className="glass-surface rounded-2xl p-4 sm:p-5 space-y-4">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div>
-              <h2 className="text-lg sm:text-xl font-extrabold text-slate-900">
+              <h2 className="text-lg sm:text-xl font-bold text-[#12211A]">
                 {settings.sectionTitles?.galeriTitle || 'Galeri Foto & Dokumentasi'}
               </h2>
-              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+              <p className="text-xs sm:text-sm text-[#465950] mt-0.5">
                 {settings.sectionTitles?.galeriSubtitle ||
                   'Arsip visual kegiatan PAC, ranting desa, dan komisariat se-Kecamatan Dukun.'}
               </p>
             </div>
             <div className="flex flex-col sm:flex-row gap-2 w-full md:w-auto">
               <div className="relative flex-1 sm:w-64">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <Search className="w-4 h-4 text-[#465950] absolute left-3 top-2.5 z-10 pointer-events-none" />
                 <input
                   type="text"
                   value={searchQuery}
@@ -577,7 +566,7 @@ export const GaleriDedicatedPage: React.FC<DedicatedPageBaseProps> = ({ onBackHo
                     setLightboxIndex(null);
                   }}
                   placeholder="Cari judul foto / kegiatan..."
-                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                  className="w-full pl-9 pr-3 py-2 rounded-xl glass-input text-xs sm:text-sm text-[#12211A] placeholder:text-[#667870]"
                 />
               </div>
               <select
@@ -586,7 +575,7 @@ export const GaleriDedicatedPage: React.FC<DedicatedPageBaseProps> = ({ onBackHo
                   setSelectedAlbum(e.target.value);
                   setLightboxIndex(null);
                 }}
-                className="px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                className="px-3 py-2 rounded-xl glass-input text-xs sm:text-sm text-[#12211A]"
                 aria-label="Filter album penyelenggara"
               >
                 {albums.map((alb) => (
@@ -607,10 +596,10 @@ export const GaleriDedicatedPage: React.FC<DedicatedPageBaseProps> = ({ onBackHo
                   setSelectedCategory(cat);
                   setLightboxIndex(null);
                 }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                   selectedCategory === cat
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700'
+                    ? 'glass-btn-primary'
+                    : 'glass-btn-secondary text-[#465950] hover:text-[#12211A]'
                 }`}
               >
                 {cat === 'ALL' ? `Semua (${allPhotos.length})` : cat}
@@ -620,42 +609,43 @@ export const GaleriDedicatedPage: React.FC<DedicatedPageBaseProps> = ({ onBackHo
         </div>
 
         {filteredPhotos.length > 0 ? (
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {filteredPhotos.map((photo, idx) => (
               <button
                 key={`${photo.url}-${idx}`}
                 type="button"
                 onClick={() => setLightboxIndex(idx)}
-                className="group relative aspect-[4/3] rounded-2xl overflow-hidden bg-slate-900 text-left shadow-xs hover:shadow-lg transition-all duration-300 cursor-pointer border border-slate-200"
+                className="group glass-card rounded-2xl overflow-hidden text-left hover:-translate-y-0.5 cursor-pointer flex flex-col"
               >
-                <img
-                  src={resolveImageUrl(photo.url, LOCAL_FALLBACK_IMAGES.activity)}
-                  alt={photo.title}
-                  onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
-                  className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/20 to-transparent flex flex-col justify-end p-3 text-white">
-                  <span className="self-start px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-600/90 text-white mb-1">
-                    {photo.category}
-                  </span>
-                  <div className="text-xs font-bold line-clamp-1">{photo.title}</div>
-                  <div className="text-[10px] text-emerald-300 line-clamp-1 mt-0.5">
-                    {photo.organizer} • {photo.date}
-                  </div>
+                <div className="aspect-[16/10] w-full overflow-hidden bg-white/40 border-b border-white/60">
+                  <img
+                    src={resolveImageUrl(photo.url, LOCAL_FALLBACK_IMAGES.activity)}
+                    alt={photo.title}
+                    onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
+                    className="w-full h-full object-cover"
+                  />
                 </div>
-                <div className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-slate-950/60 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition">
-                  <ZoomIn className="w-3.5 h-3.5" />
+                <div className="p-3.5 space-y-1">
+                  <p className="text-[11px] font-medium text-[#465950] truncate">
+                    {photo.category} · {photo.date}
+                  </p>
+                  <div className="text-sm font-semibold text-[#12211A] group-hover:text-[#0F6B43] transition-colors line-clamp-1">
+                    {photo.title}
+                  </div>
+                  <div className="text-xs text-[#465950] truncate">{photo.organizer}</div>
                 </div>
               </button>
             ))}
           </div>
         ) : (
-          <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center">
-            <Camera className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-            <h3 className="text-sm font-bold text-slate-800">
+          <div className="glass-surface rounded-2xl p-12 text-center">
+            <span className="glass-icon w-12 h-12 rounded-2xl mx-auto mb-3">
+              <Camera className="w-6 h-6" />
+            </span>
+            <h3 className="text-sm font-bold text-[#12211A]">
               Belum ada foto pada filter ini
             </h3>
-            <p className="text-xs text-slate-500 mt-1">
+            <p className="text-xs text-[#465950] mt-1">
               Coba pilih album atau kategori lain untuk melihat dokumentasi kegiatan.
             </p>
           </div>
@@ -855,28 +845,28 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
     settings.navMenuLabels?.pengurus || 'Kepengurusan PAC';
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-16">
+    <div className="min-h-screen pb-16">
       <BreadcrumbBar currentPageLabel={pageTitle} sectionLabel="" onBackHome={onBackHome} />
 
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-6 sm:pt-8 space-y-5">
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-4">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 space-y-5">
+        <div className="glass-surface rounded-2xl p-4 sm:p-5 space-y-4">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div>
-              <h2 className="text-lg sm:text-xl font-extrabold text-slate-900">
+              <h2 className="text-lg sm:text-xl font-bold text-[#12211A]">
                 {settings.sectionTitles?.pengurusTitle || 'Struktur Pengurus Harian PAC'}
               </h2>
-              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                {formattedPeriod} • Total {pacOfficers.length} pengurus terdaftar. Klik kartu untuk melihat profil lengkap.
+              <p className="text-xs sm:text-sm text-[#465950] mt-0.5">
+                {formattedPeriod} · Total {pacOfficers.length} pengurus terdaftar. Klik kartu untuk melihat profil lengkap.
               </p>
             </div>
             <div className="relative w-full md:w-80">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+              <Search className="w-4 h-4 text-[#465950] absolute left-3 top-2.5 z-10 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari nama, jabatan, NIA..."
-                className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                className="w-full pl-9 pr-3 py-2 rounded-xl glass-input text-xs sm:text-sm text-[#12211A] placeholder:text-[#667870]"
               />
             </div>
           </div>
@@ -897,10 +887,10 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setOrgFilter(tab.id)}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                   orgFilter === tab.id
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700'
+                    ? 'glass-btn-primary'
+                    : 'glass-btn-secondary text-[#465950] hover:text-[#12211A]'
                 }`}
               >
                 {tab.label}
@@ -912,63 +902,54 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
         {filteredOfficers.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {filteredOfficers.map((officer) => {
-              const isIpnu = officer.organization === 'IPNU';
               return (
                 <div
                   key={officer.id}
                   onClick={() => openOfficerDetail(officer)}
-                  className="bg-white rounded-2xl border border-slate-200 border-t-4 border-t-emerald-600 p-4 shadow-xs hover:shadow-lg transition-all duration-300 flex flex-col justify-between group cursor-pointer"
+                  className="glass-card rounded-2xl p-4 hover:-translate-y-0.5 flex flex-col justify-between group cursor-pointer"
                 >
                   <div className="space-y-3">
                     <div className="flex items-center gap-3">
-                      <div className="relative shrink-0">
-                        <img
-                          src={resolveImageUrl(
-                            officer.photoUrl || officer.avatar,
-                            getOfficerFallbackAvatar(officer.organization)
-                          )}
-                          alt={officer.fullName}
-                          onError={(e) =>
-                            handleImageError(e, getOfficerFallbackAvatar(officer.organization))
-                          }
-                          className="w-14 h-16 rounded-xl object-cover border border-emerald-200 bg-slate-50 group-hover:scale-105 transition"
-                        />
-                        <span
-                          className={`absolute -bottom-1 -right-1 px-1.5 py-0.5 rounded text-[8px] font-black uppercase border ${
-                            isIpnu
-                              ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                              : 'bg-teal-100 text-teal-800 border-teal-200'
-                          }`}
-                        >
-                          {officer.organization}
-                        </span>
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider truncate">
-                          {officer.position}
+                      <img
+                        src={resolveImageUrl(
+                          officer.photoUrl || officer.avatar,
+                          getOfficerFallbackAvatar(officer.organization)
+                        )}
+                        alt={officer.fullName}
+                        onError={(e) =>
+                          handleImageError(e, getOfficerFallbackAvatar(officer.organization))
+                        }
+                        className="w-14 h-16 rounded-xl object-cover border border-white/80 bg-white/40 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="text-[11px] font-semibold text-[#0F6B43] truncate">
+                          {officer.organization} · {officer.position}
                         </div>
-                        <h3 className="text-sm font-bold text-slate-900 group-hover:text-emerald-700 transition leading-snug line-clamp-2">
+                        <h3 className="text-sm font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors leading-snug line-clamp-2">
                           {officer.fullName}
                         </h3>
-                        <div className="text-[10px] font-mono text-slate-400 truncate mt-0.5">
+                        <div className="text-[11px] font-mono text-[#465950] truncate">
                           NIA: {officer.nia || '-'}
                         </div>
                       </div>
                     </div>
 
                     {(officer.bio || officer.description) && (
-                      <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
+                      <p className="text-xs text-[#465950] line-clamp-2 leading-relaxed">
                         {officer.bio || officer.description}
                       </p>
                     )}
                   </div>
 
-                  <div className="pt-2.5 mt-3 border-t border-slate-100 flex items-center justify-between text-[11px]">
-                    <span className="text-slate-400 truncate max-w-[150px]">
+                  <div className="pt-2.5 mt-3 border-t border-white/60 flex items-center justify-between text-xs">
+                    <span className="text-[#465950] truncate max-w-[150px]">
                       {officer.department || 'Pengurus Harian'}
                     </span>
-                    <span className="inline-flex items-center gap-0.5 font-bold text-emerald-700 group-hover:translate-x-0.5 transition shrink-0">
-                      Detail <ChevronRight className="w-3.5 h-3.5" />
+                    <span className="inline-flex items-center gap-1 font-semibold text-[#0F6B43] shrink-0">
+                      <span>Detail</span>
+                      <span className="glass-icon w-5 h-5 rounded-md">
+                        <ChevronRight className="w-3 h-3" />
+                      </span>
                     </span>
                   </div>
                 </div>
@@ -976,12 +957,14 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
             })}
           </div>
         ) : (
-          <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center">
-            <Users className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-            <h3 className="text-sm font-bold text-slate-800">
+          <div className="glass-surface rounded-2xl p-12 text-center">
+            <span className="glass-icon w-12 h-12 rounded-2xl mx-auto mb-3">
+              <Users className="w-6 h-6" />
+            </span>
+            <h3 className="text-sm font-bold text-[#12211A]">
               Tidak ada pengurus yang cocok
             </h3>
-            <p className="text-xs text-slate-500 mt-1">
+            <p className="text-xs text-[#465950] mt-1">
               Coba ubah filter organisasi atau kata kunci pencarian.
             </p>
           </div>
