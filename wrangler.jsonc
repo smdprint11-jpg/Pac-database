@@ -5,19 +5,17 @@
   "assets": {
     "directory": "./dist",
     "not_found_handling": "single-page-application"
-  }
-}
+  },
   "kv_namespaces": [
     {
       "binding": "SETTINGS_KV",
       "id": "e7d196acabb342718e78aafa2a7d262c"
     }
-  ]
+  ],
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "WEB_MAIN_DB",
-      "database_id": "e0aaa909-77ef-46a5-8770-ee2de595182d"
+      "database_name": "WEB_MAIN_DB"
     }
   ]
 }
