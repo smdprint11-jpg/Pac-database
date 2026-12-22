@@ -1,95 +1,615 @@
+const SESSION_TTL_SECONDS = 60 * 60 * 12; // 12 hours
+
+const STATE_KEYS = [
+  "settings",
+  "slides",
+  "units",
+  "officers",
+  "members",
+  "supervisors",
+  "alumni",
+  "spDocs",
+  "activities",
+  "users",
+  "logs",
+  "notifications",
+  "weights",
+];
+
+const ADMIN_ONLY_KEYS = new Set([
+  "settings",
+  "slides",
+  "supervisors",
+  "alumni",
+  "users",
+  "logs",
+  "weights",
+  "notifications",
+]);
+
+const BRANCH_SCOPED_KEYS = new Set([
+  "units",
+  "officers",
+  "members",
+  "spDocs",
+  "activities",
+]);
+
+function getKv(env) {
+  return env.SETTINGS_KV || env.PAC_KV;
+}
+
+function getD1(env) {
+  return env.DB || env.PAC_D1;
+}
+
+function normalizeCanonicalRole(role) {
+  if (role === "super_admin") return "super_admin";
+  if (role === "admin_pac") return "admin_pac";
+  return "operator_ranting";
+}
+
+function isSuperAdmin(session) {
+  return !!session && session.canonicalRole === "super_admin";
+}
+
+function isAdmin(session) {
+  return !!session && (session.canonicalRole === "super_admin" || session.canonicalRole === "admin_pac");
+}
+
+function buildCorsHeaders(request, env) {
+  const reqUrl = new URL(request.url);
+  const origin = request.headers.get("Origin") || "";
+  const allowedOrigin = env?.ALLOWED_ORIGIN || reqUrl.origin;
+  return {
+    "Content-Type": "application/json; charset=utf-8",
+    "Access-Control-Allow-Origin": origin && (origin === allowedOrigin || origin === reqUrl.origin) ? origin : reqUrl.origin,
+    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Allow-Credentials": "true",
+    "Vary": "Origin",
+    "Cache-Control": "no-store",
+  };
+}
+
+function json(request, env, data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: buildCorsHeaders(request, env),
+  });
+}
+
+function bytesToHex(bytes) {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function hexToBytes(hex) {
+  const out = new Uint8Array(Math.floor(hex.length / 2));
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.substr(i * 2, 2), 16);
+  }
+  return out;
+}
+
+function timingSafeEqualStr(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function hashPassword(password, saltHex) {
+  const enc = new TextEncoder();
+  const salt = saltHex ? hexToBytes(saltHex) : crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" },
+    key,
+    256
+  );
+  return `pbkdf2$${bytesToHex(salt)}$${bytesToHex(new Uint8Array(bits))}`;
+}
+
+async function verifyPassword(password, stored) {
+  if (!password || !stored) return false;
+  if (String(stored).startsWith("pbkdf2$")) {
+    const parts = String(stored).split("$");
+    if (parts.length !== 3) return false;
+    const computed = await hashPassword(password, parts[1]);
+    return timingSafeEqualStr(computed, String(stored));
+  }
+  return timingSafeEqualStr(String(password), String(stored));
+}
+
+function toSafeUser(user) {
+  if (!user || typeof user !== "object") return null;
+  const scopeId = String(user.scopeId || user.targetUnitId || "").trim();
+  const { password: _pw, passwordHash: _pwh, ...rest } = user;
+  return {
+    ...rest,
+    scopeId: scopeId || undefined,
+    targetUnitId: user.targetUnitId || scopeId || undefined,
+  };
+}
+
+function extractBearer(request) {
+  const h = request.headers.get("Authorization") || "";
+  if (h.startsWith("Bearer ")) {
+    const token = h.slice(7).trim();
+    return token || null;
+  }
+  return null;
+}
+
+function getRecordScopeId(record) {
+  if (!record || typeof record !== "object") return "";
+  return String(record.unitId || record.ranting_id || record.targetUnitId || "").trim();
+}
+
+async function readCol(env, key) {
+  const kv = getKv(env);
+  if (kv) {
+    for (const prefix of ["col:", "pac_state:"]) {
+      try {
+        const raw = await kv.get(`${prefix}${key}`);
+        if (raw) return JSON.parse(raw);
+      } catch {
+        // continue
+      }
+    }
+  }
+  const d1 = getD1(env);
+  if (d1) {
+    try {
+      const row = await d1
+        .prepare("SELECT data_json FROM app_state_collections WHERE collection_key = ?")
+        .bind(key)
+        .first();
+      if (row?.data_json) return JSON.parse(row.data_json);
+    } catch {
+      // ignore if table absent
+    }
+  }
+  return null;
+}
+
+async function writeCol(env, key, value) {
+  const serialized = JSON.stringify(value);
+  const kv = getKv(env);
+  if (kv) {
+    await kv.put(`col:${key}`, serialized);
+  }
+  const d1 = getD1(env);
+  if (d1) {
+    try {
+      await d1
+        .prepare("INSERT OR REPLACE INTO records (id, payload) VALUES (?, ?)")
+        .bind(key, serialized)
+        .run();
+    } catch {
+      // optional backup table
+    }
+    try {
+      await d1
+        .prepare(
+          `CREATE TABLE IF NOT EXISTS app_state_collections (
+            collection_key TEXT PRIMARY KEY,
+            data_json TEXT NOT NULL,
+            updated_at TEXT DEFAULT (datetime('now'))
+          )`
+        )
+        .run();
+      await d1
+        .prepare(
+          `INSERT INTO app_state_collections (collection_key, data_json, updated_at)
+           VALUES (?, ?, datetime('now'))
+           ON CONFLICT(collection_key) DO UPDATE SET
+             data_json = excluded.data_json,
+             updated_at = datetime('now')`
+        )
+        .bind(key, serialized)
+        .run();
+    } catch {
+      // KV already saved
+    }
+  }
+}
+
+async function createSession(env, user, impersonatedBy) {
+  const token = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
+  const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString();
+  const scopeId = String(user.scopeId || user.targetUnitId || "").trim();
+  const session = {
+    token,
+    userId: String(user.id),
+    username: String(user.username),
+    fullName: String(user.fullName || user.username),
+    role: String(user.role || "operator_ranting"),
+    canonicalRole: normalizeCanonicalRole(user.role),
+    scopeId,
+    unitName: user.targetUnitName ? String(user.targetUnitName) : undefined,
+    unitType: user.targetUnitType ? String(user.targetUnitType) : undefined,
+    email: user.email ? String(user.email) : undefined,
+    impersonatedBy: impersonatedBy || undefined,
+    expiresAt,
+  };
+  const kv = getKv(env);
+  if (kv) {
+    await kv.put(`session:${token}`, JSON.stringify(session), {
+      expirationTtl: SESSION_TTL_SECONDS,
+    });
+  }
+  return session;
+}
+
+async function getSession(request, env) {
+  const token = extractBearer(request);
+  if (!token) return null;
+  const kv = getKv(env);
+  if (!kv) return null;
+  try {
+    const raw = await kv.get(`session:${token}`);
+    if (!raw) return null;
+    const session = JSON.parse(raw);
+    if (!session?.expiresAt || new Date(session.expiresAt).getTime() <= Date.now()) {
+      await kv.delete(`session:${token}`);
+      return null;
+    }
+    return session;
+  } catch {
+    return null;
+  }
+}
+
+function filterCollection(key, data, session) {
+  if (key === "users") {
+    if (!isAdmin(session)) return undefined;
+    return Array.isArray(data) ? data.map(toSafeUser).filter(Boolean) : [];
+  }
+  if (key === "logs") {
+    if (!isAdmin(session)) return undefined;
+    return Array.isArray(data) ? data : [];
+  }
+  if (!Array.isArray(data)) return data;
+  if (!session) {
+    if (key === "activities") {
+      return data.filter((a) => !a?.publicationStatus || a.publicationStatus === "PUBLISHED");
+    }
+    if (key === "members" || key === "spDocs" || key === "notifications") return [];
+    return data;
+  }
+  if (isAdmin(session)) return data;
+
+  const scopeId = session.scopeId;
+  if (!scopeId) return [];
+  switch (key) {
+    case "units":
+      return data.filter((u) => String(u?.id || "") === scopeId);
+    case "officers":
+    case "members":
+    case "spDocs":
+    case "activities":
+      return data.filter((r) => getRecordScopeId(r) === scopeId);
+    case "notifications":
+      return data.filter(
+        (n) => n?.targetRole === "all" || n?.targetUnitId === scopeId || n?.targetRole === session.role
+      );
+    default:
+      return data;
+  }
+}
+
+function mergeBranchScoped(key, existing, incoming, session) {
+  const scopeId = session.scopeId;
+  if (!scopeId) return { ok: false, error: "Akun tidak memiliki scopeId ranting yang valid." };
+  if (!Array.isArray(incoming)) return { ok: false, error: "Payload tidak valid." };
+  for (const item of incoming) {
+    const itemScope = key === "units" ? String(item?.id || "").trim() : getRecordScopeId(item);
+    if (itemScope && itemScope !== scopeId) {
+      return { ok: false, error: `Akses ditolak (403): Dilarang mengubah data unit lain (${itemScope}).` };
+    }
+  }
+  const prevList = Array.isArray(existing) ? existing : [];
+  const otherUnits = prevList.filter((item) => {
+    const itemScope = key === "units" ? String(item?.id || "").trim() : getRecordScopeId(item);
+    return itemScope !== scopeId;
+  });
+  const ownUnits = incoming.map((item) =>
+    key === "units"
+      ? { ...item, id: scopeId }
+      : { ...item, unitId: scopeId, ranting_id: scopeId, unitName: session.unitName || item?.unitName }
+  );
+  return { ok: true, merged: [...otherUnits, ...ownUnits] };
+}
+
+async function hashIncomingUsers(incoming, existing) {
+  if (!Array.isArray(incoming)) return [];
+  const prevList = Array.isArray(existing) ? existing : [];
+  const out = [];
+  for (const u of incoming) {
+    if (!u || typeof u !== "object") continue;
+    const prev = prevList.find((x) => String(x?.id) === String(u.id));
+    const next = { ...u };
+    if (u.password && typeof u.password === "string" && u.password.trim()) {
+      next.passwordHash = await hashPassword(u.password);
+    } else if (!next.passwordHash && prev?.passwordHash) {
+      next.passwordHash = prev.passwordHash;
+    } else if (!next.passwordHash && prev?.password) {
+      next.passwordHash = await hashPassword(String(prev.password));
+    }
+    delete next.password;
+    out.push(next);
+  }
+  return out;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const pathname = url.pathname;
 
-    // 1. Endpoint Sinkronisasi Login Google OAuth
-    if (url.pathname === "/api/auth/sync" && request.method === "POST") {
-      return new Response(JSON.stringify({ success: true }), {
-        headers: { "Content-Type": "application/json" },
+    if (pathname.startsWith("/api/") && request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: buildCorsHeaders(request, env) });
+    }
+
+    // 1. Auth: Login
+    if (pathname === "/api/auth/login" && request.method === "POST") {
+      try {
+        const body = await request.json();
+        const cleanUser = String(body?.username || "").trim().toLowerCase();
+        const password = String(body?.password || "");
+        if (!cleanUser || !password) {
+          return json(request, env, { error: "Username dan password wajib diisi" }, 400);
+        }
+        const users = await readCol(env, "users");
+        if (!Array.isArray(users) || users.length === 0) {
+          return json(request, env, { error: "Data akun belum tersedia" }, 401);
+        }
+        const idx = users.findIndex(
+          (u) =>
+            String(u?.username || "").toLowerCase() === cleanUser ||
+            String(u?.email || "").toLowerCase() === cleanUser
+        );
+        if (idx === -1) {
+          return json(request, env, { error: "Username atau kata sandi tidak sesuai" }, 401);
+        }
+        const user = users[idx];
+        if (!user.isActive) {
+          return json(request, env, { error: "Akun sedang dinonaktifkan" }, 403);
+        }
+        const storedPw = user.passwordHash || user.password;
+        if (!(await verifyPassword(password, storedPw))) {
+          return json(request, env, { error: "Username atau kata sandi tidak sesuai" }, 401);
+        }
+        const updatedUser = {
+          ...user,
+          lastLogin: new Date().toISOString().replace("T", " ").substring(0, 16),
+        };
+        if (storedPw && !String(storedPw).startsWith("pbkdf2$")) {
+          updatedUser.passwordHash = await hashPassword(password);
+          delete updatedUser.password;
+        }
+        const nextUsers = [...users];
+        nextUsers[idx] = updatedUser;
+        await writeCol(env, "users", nextUsers);
+
+        const session = await createSession(env, updatedUser);
+        return json(request, env, {
+          ok: true,
+          token: session.token,
+          expiresAt: session.expiresAt,
+          user: toSafeUser(updatedUser),
+          role: session.canonicalRole,
+          scopeId: session.scopeId,
+        });
+      } catch (err) {
+        return json(request, env, { error: err?.message || "Gagal login" }, 500);
+      }
+    }
+
+    // 2. Auth: Logout
+    if (pathname === "/api/auth/logout" && request.method === "POST") {
+      const token = extractBearer(request);
+      const kv = getKv(env);
+      if (token && kv) await kv.delete(`session:${token}`);
+      return json(request, env, { ok: true });
+    }
+
+    // 3. Auth: Me
+    if (pathname === "/api/auth/me" && request.method === "GET") {
+      const session = await getSession(request, env);
+      if (!session) {
+        return json(request, env, { error: "Sesi tidak valid" }, 401);
+      }
+      const users = await readCol(env, "users");
+      const matched = Array.isArray(users) ? users.find((u) => String(u?.id) === session.userId) : null;
+      return json(request, env, {
+        ok: true,
+        user: matched ? toSafeUser(matched) : toSafeUser({ ...session, id: session.userId, isActive: true }),
+        role: session.canonicalRole,
+        scopeId: session.scopeId,
+        impersonatedBy: session.impersonatedBy || null,
       });
     }
 
-    // 2. Endpoint Utama State Aplikasi (GET & POST untuk /api/state dan /api/protected/state)
-    if (url.pathname === "/api/state" || url.pathname === "/api/protected/state") {
-      // AMBIL SEMUA DATA SAAT HALAMAN DIMUAT (GET)
+    // 4. Auth: Switch Role (super_admin ONLY, 403 for everyone else)
+    if (pathname === "/api/auth/switch-role" && request.method === "POST") {
+      const session = await getSession(request, env);
+      if (!session) {
+        return json(request, env, { error: "Autentikasi diperlukan (401)" }, 401);
+      }
+      if (!isSuperAdmin(session) && !session.impersonatedBy) {
+        return json(request, env, { error: "Akses ditolak (403): Hanya super_admin yang boleh berganti peran." }, 403);
+      }
+      try {
+        const body = await request.json();
+        const targetUserId = String(body?.targetUserId || "").trim();
+        const users = await readCol(env, "users");
+        const target = Array.isArray(users) ? users.find((u) => String(u?.id) === targetUserId) : null;
+        if (!target) return json(request, env, { error: "Akun tujuan tidak ditemukan" }, 404);
+        const rootAdminId = session.impersonatedBy || session.userId;
+        const nextSession = await createSession(env, target, String(target.id) === rootAdminId ? undefined : rootAdminId);
+        return json(request, env, {
+          ok: true,
+          token: nextSession.token,
+          expiresAt: nextSession.expiresAt,
+          user: toSafeUser(target),
+          role: nextSession.canonicalRole,
+          scopeId: nextSession.scopeId,
+          impersonatedBy: nextSession.impersonatedBy || null,
+        });
+      } catch (err) {
+        return json(request, env, { error: err?.message || "Gagal berganti akun" }, 500);
+      }
+    }
+
+    // 5. Reject unverified legacy sync endpoint
+    if (pathname === "/api/auth/sync" && request.method === "POST") {
+      const session = await getSession(request, env);
+      if (!session) {
+        return json(request, env, { error: "Autentikasi diperlukan (401)" }, 401);
+      }
+      return json(request, env, { success: true, user: toSafeUser({ ...session, id: session.userId }) });
+    }
+
+    // 6. Officer detail lookup by ID or NIA
+    if (pathname.startsWith("/api/officers/") && request.method === "GET") {
+      const rawId = decodeURIComponent(pathname.replace("/api/officers/", "")).trim();
+      const normNia = rawId.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const session = await getSession(request, env);
+      const officers = await readCol(env, "officers");
+      const matched = Array.isArray(officers)
+        ? officers.find(
+            (o) =>
+              String(o?.id || "").toLowerCase() === rawId.toLowerCase() ||
+              (normNia && String(o?.nia || "").toLowerCase().replace(/[^a-z0-9]/g, "") === normNia)
+          )
+        : null;
+      if (!matched) return json(request, env, { error: "Pengurus tidak ditemukan" }, 404);
+      if (matched.unitId && session && !isAdmin(session) && matched.unitId !== session.scopeId) {
+        return json(request, env, { error: "Akses ditolak (403)" }, 403);
+      }
+      return json(request, env, { officer: matched });
+    }
+
+    // 7. Reset state (super_admin ONLY)
+    if (pathname === "/api/state/reset" && request.method === "POST") {
+      const session = await getSession(request, env);
+      if (!session) return json(request, env, { error: "Autentikasi diperlukan (401)" }, 401);
+      if (!isSuperAdmin(session)) {
+        return json(request, env, { error: "Akses ditolak (403): Hanya super_admin yang dapat mereset database." }, 403);
+      }
+      const kv = getKv(env);
+      if (kv) {
+        for (const key of STATE_KEYS) {
+          await kv.delete(`col:${key}`);
+          await kv.delete(`pac_state:${key}`);
+        }
+      }
+      return json(request, env, { ok: true, resetAt: new Date().toISOString() });
+    }
+
+    // 8. Main State Endpoint (/api/state & /api/protected/state)
+    if (pathname === "/api/state" || pathname === "/api/protected/state") {
+      const session = await getSession(request, env);
+      if (pathname === "/api/protected/state" && !session) {
+        return json(request, env, { error: "Autentikasi diperlukan (401)" }, 401);
+      }
+
       if (request.method === "GET") {
         try {
-          const list = await env.SETTINGS_KV.list({ prefix: "col:" });
           const collections = {};
-
-          for (const keyObj of list.keys) {
-            const colName = keyObj.name.replace("col:", "");
-            const val = await env.SETTINGS_KV.get(keyObj.name);
-            if (val) {
-              collections[colName] = JSON.parse(val);
+          for (const colName of STATE_KEYS) {
+            const val = await readCol(env, colName);
+            if (val !== null && val !== undefined) {
+              const filtered = filterCollection(colName, val, session);
+              if (filtered !== undefined) {
+                collections[colName] = filtered;
+              }
             }
           }
-
-          return new Response(JSON.stringify({ collections }), {
-            headers: { "Content-Type": "application/json" },
+          return json(request, env, {
+            collections,
+            role: session ? session.canonicalRole : "public",
+            scopeId: session ? session.scopeId : null,
           });
         } catch (err) {
-          return new Response(JSON.stringify({ error: err.message }), {
-            status: 500,
-            headers: { "Content-Type": "application/json" },
-          });
+          return json(request, env, { error: err?.message || "Gagal memuat data" }, 500);
         }
       }
 
-      // SIMPAN PERUBAHAN LOGO, HEADER, ATAU DATABASE ANGGOTA (POST)
       if (request.method === "POST") {
         try {
           const body = await request.json();
-
-          // Kasus A: Inisialisasi awal seluruh collections sekaligus
-          if (body.collections && typeof body.collections === "object") {
-            for (const [colKey, colData] of Object.entries(body.collections)) {
-              await env.SETTINGS_KV.put(`col:${colKey}`, JSON.stringify(colData));
-            }
-            return new Response(JSON.stringify({ success: true }), {
-              headers: { "Content-Type": "application/json" },
-            });
+          const existingUsers = await readCol(env, "users");
+          const isInitialBootstrap = !existingUsers && body?.collections && typeof body.collections === "object" && !session;
+          if (!session && !isInitialBootstrap) {
+            return json(request, env, { error: "Autentikasi diperlukan (401)" }, 401);
           }
 
-          // Kasus B: Update per koleksi (misal: collectionKey = "settings", "members", "units", dll.)
-          if (body.collectionKey && body.data !== undefined) {
-            await env.SETTINGS_KV.put(
-              `col:${body.collectionKey}`,
-              JSON.stringify(body.data)
-            );
-
-            // Cadangkan juga ke D1 jika tabel records tersedia
-            if (env.DB) {
-              try {
-                await env.DB.prepare(
-                  "INSERT OR REPLACE INTO records (id, payload) VALUES (?, ?)"
-                )
-                  .bind(body.collectionKey, JSON.stringify(body.data))
-                  .run();
-              } catch {
-                // Abaikan jika tabel records belum dibuat, KV sudah tersimpan aman
-              }
+          const saveOne = async (key, val) => {
+            if (key === "currentUser") return { ok: true };
+            if (isInitialBootstrap) {
+              const finalVal = key === "users" ? await hashIncomingUsers(val, []) : val;
+              await writeCol(env, key, finalVal);
+              return { ok: true };
             }
+            if (ADMIN_ONLY_KEYS.has(key) && !isAdmin(session)) {
+              return { ok: false, status: 403, error: `Akses ditolak (403): Hanya admin yang dapat mengubah ${key}.` };
+            }
+            if (key === "users") {
+              await writeCol(env, "users", await hashIncomingUsers(val, existingUsers));
+              return { ok: true };
+            }
+            if (!isAdmin(session) && BRANCH_SCOPED_KEYS.has(key)) {
+              const existingCol = await readCol(env, key);
+              const merged = mergeBranchScoped(key, existingCol, val, session);
+              if (!merged.ok) return { ok: false, status: 403, error: merged.error };
+              await writeCol(env, key, merged.merged);
+              return { ok: true };
+            }
+            if (!isAdmin(session)) {
+              return { ok: false, status: 403, error: "Akses ditolak (403)" };
+            }
+            await writeCol(env, key, val);
+            return { ok: true };
+          };
 
-            return new Response(JSON.stringify({ success: true }), {
-              headers: { "Content-Type": "application/json" },
-            });
+          if (body?.collections && typeof body.collections === "object") {
+            for (const [k, v] of Object.entries(body.collections)) {
+              const r = await saveOne(k, v);
+              if (!r.ok) return json(request, env, { error: r.error }, r.status || 403);
+            }
+            return json(request, env, { success: true, ok: true });
           }
 
-          return new Response(JSON.stringify({ error: "Format payload tidak sesuai" }), {
-            status: 400,
-            headers: { "Content-Type": "application/json" },
-          });
+          if (body?.collectionKey && body.data !== undefined) {
+            const r = await saveOne(body.collectionKey, body.data);
+            if (!r.ok) return json(request, env, { error: r.error }, r.status || 403);
+            return json(request, env, { success: true, ok: true, collectionKey: body.collectionKey });
+          }
+
+          return json(request, env, { error: "Format payload tidak sesuai" }, 400);
         } catch (err) {
-          return new Response(JSON.stringify({ error: err.message }), {
-            status: 500,
-            headers: { "Content-Type": "application/json" },
-          });
+          return json(request, env, { error: err?.message || "Gagal menyimpan data" }, 500);
         }
       }
     }
 
-    // 3. Layani file frontend (HTML/JS/CSS) untuk semua rute lainnya
-    return env.ASSETS.fetch(request);
+    // 9. Block unknown API endpoints from falling through to HTML
+    if (pathname.startsWith("/api/")) {
+      return json(request, env, { error: "Endpoint API tidak ditemukan" }, 404);
+    }
+
+    // 10. Serve static assets & safe SPA fallback
+    const assetRes = await env.ASSETS.fetch(request);
+    if (assetRes.status === 404 && request.method === "GET" && !pathname.includes(".")) {
+      return env.ASSETS.fetch(new Request(new URL("/index.html", url.origin), request));
+    }
+    return assetRes;
   },
 };

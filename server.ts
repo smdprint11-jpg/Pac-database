@@ -1,5 +1,6 @@
 import express from 'express';
 import path from 'path';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import * as dotenv from 'dotenv';
 import { requireAuth, AuthRequest } from './src/middleware/auth.ts';
@@ -21,6 +22,252 @@ dotenv.config();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+type CanonicalRole = 'super_admin' | 'admin_pac' | 'operator_ranting';
+
+interface ServerSession {
+  token: string;
+  userId: string;
+  username: string;
+  fullName: string;
+  role: string;
+  canonicalRole: CanonicalRole;
+  scopeId: string;
+  unitName?: string;
+  unitType?: string;
+  email?: string;
+  impersonatedBy?: string;
+  expiresAt: string;
+}
+
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const sessionsMap = new Map<string, ServerSession>();
+
+const ADMIN_ONLY_KEYS = new Set([
+  'settings',
+  'slides',
+  'supervisors',
+  'alumni',
+  'users',
+  'logs',
+  'weights',
+  'notifications',
+]);
+
+const BRANCH_SCOPED_KEYS = new Set([
+  'units',
+  'officers',
+  'members',
+  'spDocs',
+  'activities',
+]);
+
+function normalizeCanonicalRole(role?: string | null): CanonicalRole {
+  if (role === 'super_admin') return 'super_admin';
+  if (role === 'admin_pac') return 'admin_pac';
+  return 'operator_ranting';
+}
+
+function isAdminSession(session: ServerSession | null): boolean {
+  return (
+    !!session &&
+    (session.canonicalRole === 'super_admin' || session.canonicalRole === 'admin_pac')
+  );
+}
+
+function isSuperAdminSession(session: ServerSession | null): boolean {
+  return !!session && session.canonicalRole === 'super_admin';
+}
+
+function hashPasswordScrypt(password: string, existingSalt?: string): string {
+  const salt = existingSalt || crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+function verifyPassword(password: string, stored?: string | null): boolean {
+  if (!password || !stored) return false;
+  if (stored.startsWith('scrypt$')) {
+    const parts = stored.split('$');
+    if (parts.length !== 3) return false;
+    const computed = crypto.scryptSync(password, parts[1], 64);
+    const expected = Buffer.from(parts[2], 'hex');
+    if (computed.length !== expected.length) return false;
+    return crypto.timingSafeEqual(computed, expected);
+  }
+  const a = Buffer.from(password, 'utf8');
+  const b = Buffer.from(stored, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function toSafePublicUser(user: any) {
+  if (!user || typeof user !== 'object') return null;
+  const scopeId = String(user.scopeId || user.targetUnitId || '').trim();
+  const { password: _pw, passwordHash: _pwh, ...rest } = user;
+  return {
+    ...rest,
+    scopeId: scopeId || undefined,
+    targetUnitId: user.targetUnitId || scopeId || undefined,
+  };
+}
+
+function getRecordScopeId(record: any): string {
+  if (!record || typeof record !== 'object') return '';
+  return String(record.unitId || record.ranting_id || record.targetUnitId || '').trim();
+}
+
+function extractBearer(req: express.Request): string | null {
+  const header = req.headers.authorization || '';
+  if (header.startsWith('Bearer ')) {
+    const token = header.slice(7).trim();
+    return token || null;
+  }
+  return null;
+}
+
+function getSessionFromReq(req: express.Request): ServerSession | null {
+  const token = extractBearer(req);
+  if (!token) return null;
+  const session = sessionsMap.get(token);
+  if (!session) return null;
+  if (new Date(session.expiresAt).getTime() <= Date.now()) {
+    sessionsMap.delete(token);
+    return null;
+  }
+  return session;
+}
+
+function createSessionForUser(user: any, impersonatedBy?: string): ServerSession {
+  const token = crypto.randomBytes(32).toString('hex');
+  const scopeId = String(user.scopeId || user.targetUnitId || '').trim();
+  const session: ServerSession = {
+    token,
+    userId: String(user.id),
+    username: String(user.username),
+    fullName: String(user.fullName || user.username),
+    role: String(user.role || 'operator_ranting'),
+    canonicalRole: normalizeCanonicalRole(user.role),
+    scopeId,
+    unitName: user.targetUnitName ? String(user.targetUnitName) : undefined,
+    unitType: user.targetUnitType ? String(user.targetUnitType) : undefined,
+    email: user.email ? String(user.email) : undefined,
+    impersonatedBy,
+    expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString(),
+  };
+  sessionsMap.set(token, session);
+  return session;
+}
+
+function filterCollectionBySession(key: string, data: any, session: ServerSession | null): any {
+  if (key === 'users') {
+    if (!isAdminSession(session)) return undefined;
+    return Array.isArray(data) ? data.map(toSafePublicUser).filter(Boolean) : [];
+  }
+  if (key === 'logs') {
+    if (!isAdminSession(session)) return undefined;
+    return Array.isArray(data) ? data : [];
+  }
+  if (!Array.isArray(data)) return data;
+  if (!session) {
+    if (key === 'activities') {
+      return data.filter((a: any) => !a?.publicationStatus || a.publicationStatus === 'PUBLISHED');
+    }
+    if (key === 'members' || key === 'spDocs' || key === 'notifications') return [];
+    return data;
+  }
+  if (isAdminSession(session)) return data;
+
+  const scopeId = session.scopeId;
+  if (!scopeId) return [];
+  switch (key) {
+    case 'units':
+      return data.filter((u: any) => String(u?.id || '') === scopeId);
+    case 'officers':
+    case 'members':
+    case 'spDocs':
+    case 'activities':
+      return data.filter((r: any) => getRecordScopeId(r) === scopeId);
+    case 'notifications':
+      return data.filter(
+        (n: any) =>
+          n?.targetRole === 'all' ||
+          n?.targetUnitId === scopeId ||
+          n?.targetRole === session.role
+      );
+    default:
+      return data;
+  }
+}
+
+function mergeBranchScopedCollection(
+  key: string,
+  existing: any,
+  incoming: any,
+  session: ServerSession
+): { ok: boolean; merged?: any[]; error?: string } {
+  const scopeId = session.scopeId;
+  if (!scopeId) return { ok: false, error: 'Akun operator tidak memiliki scopeId ranting.' };
+  if (!Array.isArray(incoming)) return { ok: false, error: 'Payload tidak valid.' };
+
+  for (const item of incoming) {
+    const itemScope = key === 'units' ? String(item?.id || '').trim() : getRecordScopeId(item);
+    if (itemScope && itemScope !== scopeId) {
+      return {
+        ok: false,
+        error: `Akses ditolak (403): Tidak dapat mengubah data unit lain (${itemScope}).`,
+      };
+    }
+  }
+
+  const prevList = Array.isArray(existing) ? existing : [];
+  const otherUnits = prevList.filter((item: any) => {
+    const itemScope = key === 'units' ? String(item?.id || '').trim() : getRecordScopeId(item);
+    return itemScope !== scopeId;
+  });
+  const ownUnits = incoming.map((item: any) =>
+    key === 'units'
+      ? { ...item, id: scopeId }
+      : {
+          ...item,
+          unitId: scopeId,
+          ranting_id: scopeId,
+          unitName: session.unitName || item?.unitName,
+        }
+  );
+  return { ok: true, merged: [...otherUnits, ...ownUnits] };
+}
+
+function hashIncomingUsers(incoming: unknown, existing: unknown): any[] {
+  if (!Array.isArray(incoming)) return [];
+  const prevList = Array.isArray(existing) ? existing : [];
+  return incoming
+    .filter((u) => u && typeof u === 'object')
+    .map((u: any) => {
+      const prev = prevList.find((x: any) => String(x?.id) === String(u.id));
+      const next: any = { ...u };
+      if (u.password && typeof u.password === 'string' && u.password.trim()) {
+        next.passwordHash = hashPasswordScrypt(u.password);
+      } else if (!next.passwordHash && prev?.passwordHash) {
+        next.passwordHash = prev.passwordHash;
+      } else if (!next.passwordHash && prev?.password) {
+        next.passwordHash = hashPasswordScrypt(String(prev.password));
+      }
+      delete next.password;
+      return next;
+    });
+}
+
+async function readUsersFromSql(): Promise<any[]> {
+  const row = await getCollectionByKey('users');
+  if (!row?.dataJson) return [];
+  try {
+    const parsed = JSON.parse(row.dataJson);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 async function syncOfficersArrayToRelational(data: unknown) {
   if (!Array.isArray(data)) return;
   for (const off of data) {
@@ -37,7 +284,7 @@ async function syncOfficersArrayToRelational(data: unknown) {
         photoUrl: off.photoUrl || off.avatar ? String(off.photoUrl || off.avatar) : undefined,
         period: off.period ? String(off.period) : undefined,
         status: off.status ? String(off.status) : 'Aktif',
-        unitId: off.unitId ? String(off.unitId) : undefined,
+        unitId: off.unitId || off.ranting_id ? String(off.unitId || off.ranting_id) : undefined,
         unitName: off.unitName ? String(off.unitName) : undefined,
         orderIndex: typeof off.orderIndex === 'number' ? off.orderIndex : 1,
         bio: off.bio || off.description ? String(off.bio || off.description) : undefined,
@@ -51,6 +298,127 @@ async function startServer() {
   const PORT = 3000;
 
   app.use(express.json({ limit: '15mb' }));
+  app.use((req, res, next) => {
+    if (req.path.startsWith('/api/')) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
+    next();
+  });
+
+  // Server-side login endpoint (scrypt hashed verification + in-memory session token)
+  app.post('/api/auth/login', async (req, res) => {
+    try {
+      const cleanUser = String(req.body?.username || '').trim().toLowerCase();
+      const password = String(req.body?.password || '');
+      if (!cleanUser || !password) {
+        return res.status(400).json({ error: 'Username dan password wajib diisi' });
+      }
+      const users = await readUsersFromSql();
+      if (users.length === 0) {
+        return res.status(401).json({ error: 'Data akun belum tersedia di server' });
+      }
+      const idx = users.findIndex(
+        (u: any) =>
+          String(u?.username || '').toLowerCase() === cleanUser ||
+          String(u?.email || '').toLowerCase() === cleanUser
+      );
+      if (idx === -1) {
+        return res.status(401).json({ error: 'Username atau kata sandi tidak sesuai' });
+      }
+      const user = users[idx];
+      if (!user.isActive) {
+        return res.status(403).json({ error: 'Akun ini sedang dinonaktifkan oleh administrator' });
+      }
+      const storedPw = user.passwordHash || user.password;
+      if (!verifyPassword(password, storedPw)) {
+        return res.status(401).json({ error: 'Username atau kata sandi tidak sesuai' });
+      }
+      const updatedUser: any = {
+        ...user,
+        lastLogin: new Date().toISOString().replace('T', ' ').substring(0, 16),
+      };
+      if (storedPw && !String(storedPw).startsWith('scrypt$')) {
+        updatedUser.passwordHash = hashPasswordScrypt(password);
+        delete updatedUser.password;
+      }
+      const nextUsers = [...users];
+      nextUsers[idx] = updatedUser;
+      await upsertCollection('users', nextUsers);
+
+      const session = createSessionForUser(updatedUser);
+      res.json({
+        ok: true,
+        token: session.token,
+        expiresAt: session.expiresAt,
+        user: toSafePublicUser(updatedUser),
+        role: session.canonicalRole,
+        scopeId: session.scopeId,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error?.message || 'Gagal autentikasi' });
+    }
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    const token = extractBearer(req);
+    if (token) sessionsMap.delete(token);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/auth/me', async (req, res) => {
+    const session = getSessionFromReq(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir' });
+    }
+    const users = await readUsersFromSql();
+    const matched = users.find((u: any) => String(u?.id) === session.userId);
+    res.json({
+      ok: true,
+      user: matched
+        ? toSafePublicUser(matched)
+        : toSafePublicUser({ ...session, id: session.userId, isActive: true }),
+      role: session.canonicalRole,
+      scopeId: session.scopeId,
+      impersonatedBy: session.impersonatedBy || null,
+    });
+  });
+
+  // Switch role strictly restricted to super_admin
+  app.post('/api/auth/switch-role', async (req, res) => {
+    const session = getSessionFromReq(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Autentikasi diperlukan (401)' });
+    }
+    if (!isSuperAdminSession(session) && !session.impersonatedBy) {
+      return res.status(403).json({
+        error: 'Akses ditolak (403): Hanya super_admin yang diizinkan berganti perspektif akun.',
+      });
+    }
+    try {
+      const targetUserId = String(req.body?.targetUserId || '').trim();
+      const users = await readUsersFromSql();
+      const target = users.find((u: any) => String(u?.id) === targetUserId);
+      if (!target) {
+        return res.status(404).json({ error: 'Akun tujuan tidak ditemukan' });
+      }
+      const rootAdminId = session.impersonatedBy || session.userId;
+      const nextSession = createSessionForUser(
+        target,
+        String(target.id) === rootAdminId ? undefined : rootAdminId
+      );
+      res.json({
+        ok: true,
+        token: nextSession.token,
+        expiresAt: nextSession.expiresAt,
+        user: toSafePublicUser(target),
+        role: nextSession.canonicalRole,
+        scopeId: nextSession.scopeId,
+        impersonatedBy: nextSession.impersonatedBy || null,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error?.message || 'Gagal beralih akun' });
+    }
+  });
 
   // Authenticated Firebase user profile sync to SQL
   app.post('/api/auth/sync', requireAuth, async (req: AuthRequest, res) => {
@@ -69,18 +437,68 @@ async function startServer() {
     }
   });
 
-  // Protected endpoint to save state collections with Firebase Auth
-  app.post('/api/protected/state', requireAuth, async (req: AuthRequest, res) => {
+  const handleStateWrite = async (
+    req: express.Request,
+    res: express.Response,
+    forceAuth: boolean
+  ) => {
     try {
       const { collectionKey, data, collections } = req.body;
-      if (req.user?.uid && req.user?.email) {
-        await getOrCreateUser(req.user.uid, req.user.email, req.user.name);
+      const session = getSessionFromReq(req);
+      const existingUsers = await readUsersFromSql();
+      const isInitialBootstrap =
+        !forceAuth &&
+        existingUsers.length === 0 &&
+        collections &&
+        typeof collections === 'object' &&
+        !session;
+
+      if (!session && !isInitialBootstrap) {
+        return res.status(401).json({ error: 'Autentikasi diperlukan (401)' });
       }
+
+      const savePair = async (key: string, val: unknown): Promise<{ ok: boolean; status?: number; error?: string }> => {
+        if (key === 'currentUser') return { ok: true };
+        if (isInitialBootstrap) {
+          const finalVal = key === 'users' ? hashIncomingUsers(val, []) : val;
+          await upsertCollection(key, finalVal);
+          if (key === 'officers') await syncOfficersArrayToRelational(finalVal);
+          return { ok: true };
+        }
+        if (!session) return { ok: false, status: 401, error: 'Sesi tidak valid' };
+        if (ADMIN_ONLY_KEYS.has(key) && !isAdminSession(session)) {
+          return {
+            ok: false,
+            status: 403,
+            error: `Akses ditolak (403): Hanya admin yang dapat mengubah ${key}.`,
+          };
+        }
+        if (key === 'users') {
+          await upsertCollection('users', hashIncomingUsers(val, existingUsers));
+          return { ok: true };
+        }
+        if (!isAdminSession(session) && BRANCH_SCOPED_KEYS.has(key)) {
+          const existingRow = await getCollectionByKey(key);
+          const existingVal = existingRow?.dataJson ? JSON.parse(existingRow.dataJson) : [];
+          const scoped = mergeBranchScopedCollection(key, existingVal, val, session);
+          if (!scoped.ok) return { ok: false, status: 403, error: scoped.error };
+          await upsertCollection(key, scoped.merged);
+          if (key === 'officers') await syncOfficersArrayToRelational(scoped.merged);
+          return { ok: true };
+        }
+        if (!isAdminSession(session)) {
+          return { ok: false, status: 403, error: 'Akses ditolak (403)' };
+        }
+        await upsertCollection(key, val);
+        if (key === 'officers') await syncOfficersArrayToRelational(val);
+        return { ok: true };
+      };
+
       if (collections && typeof collections === 'object') {
         for (const [k, v] of Object.entries(collections)) {
-          await upsertCollection(k, v, req.user?.uid);
-          if (k === 'officers') {
-            await syncOfficersArrayToRelational(v);
+          const result = await savePair(k, v);
+          if (!result.ok) {
+            return res.status(result.status || 403).json({ error: result.error });
           }
         }
         return res.json({ ok: true, updatedAt: new Date().toISOString() });
@@ -88,137 +506,197 @@ async function startServer() {
       if (!collectionKey || data === undefined) {
         return res.status(400).json({ error: 'collectionKey and data are required' });
       }
-      const saved = await upsertCollection(collectionKey, data, req.user?.uid);
-      if (collectionKey === 'officers') {
-        await syncOfficersArrayToRelational(data);
+      const result = await savePair(collectionKey, data);
+      if (!result.ok) {
+        return res.status(result.status || 403).json({ error: result.error });
       }
-      res.json({ ok: true, collectionKey: saved.collectionKey, updatedAt: saved.updatedAt });
+      res.json({ ok: true, collectionKey, updatedAt: new Date().toISOString() });
     } catch (error: any) {
-      console.error('Failed to save protected state:', error);
+      console.error('Failed to save state:', error);
       res.status(500).json({ error: error.message || 'Failed to save state' });
     }
-  });
+  };
 
-  // Public/Internal state sync endpoint for real-time KV/D1/SQL persistence
-  app.get('/api/state', async (_req, res) => {
+  app.post('/api/protected/state', (req, res) => handleStateWrite(req, res, true));
+  app.post('/api/state', (req, res) => handleStateWrite(req, res, false));
+
+  // Public/Session-filtered state fetch (never exposes passwords or non-admin users/logs)
+  app.get('/api/state', async (req, res) => {
     try {
+      const session = getSessionFromReq(req);
       const rows = await getAllCollections();
-      const sqlOfficers = await getAllOfficersFromSql();
+      const allSqlOfficers = await getAllOfficersFromSql();
       const collections: Record<string, unknown> = {};
       for (const row of rows) {
+        if (row.collectionKey === 'currentUser') continue;
         try {
-          collections[row.collectionKey] = JSON.parse(row.dataJson);
+          const parsed = JSON.parse(row.dataJson);
+          const filtered = filterCollectionBySession(row.collectionKey, parsed, session);
+          if (filtered !== undefined) {
+            collections[row.collectionKey] = filtered;
+          }
         } catch {
           // ignore malformed JSON
         }
       }
-      res.json({ collections, sqlOfficers, engine: 'kv-d1-sql' });
+      const sqlOfficers =
+        session && !isAdminSession(session)
+          ? allSqlOfficers.filter((o: any) => String(o?.unitId || '') === session.scopeId)
+          : allSqlOfficers;
+      res.json({
+        collections,
+        sqlOfficers,
+        role: session ? session.canonicalRole : 'public',
+        scopeId: session ? session.scopeId : null,
+        engine: 'kv-d1-sql',
+      });
     } catch (error: any) {
       console.error('Failed to fetch state:', error);
       res.status(500).json({ error: error.message || 'Failed to fetch state' });
     }
   });
 
-  app.post('/api/state', async (req, res) => {
-    try {
-      const { collectionKey, data, collections } = req.body;
-      if (collections && typeof collections === 'object') {
-        for (const [k, v] of Object.entries(collections)) {
-          await upsertCollection(k, v);
-          if (k === 'officers') {
-            await syncOfficersArrayToRelational(v);
-          }
-        }
-        return res.json({ ok: true, updatedAt: new Date().toISOString() });
-      }
-
-      if (!collectionKey || data === undefined) {
-        return res.status(400).json({ error: 'collectionKey and data are required' });
-      }
-      const saved = await upsertCollection(collectionKey, data);
-
-      if (collectionKey === 'officers') {
-        await syncOfficersArrayToRelational(data);
-      }
-
-      res.json({ ok: true, collectionKey: saved.collectionKey, updatedAt: saved.updatedAt });
-    } catch (error: any) {
-      console.error('Failed to persist state:', error);
-      res.status(500).json({ error: error.message || 'Failed to persist state' });
+  // Reset strictly restricted to super_admin
+  app.post('/api/state/reset', async (req, res) => {
+    const session = getSessionFromReq(req);
+    if (!session) return res.status(401).json({ error: 'Autentikasi diperlukan (401)' });
+    if (!isSuperAdminSession(session)) {
+      return res.status(403).json({ error: 'Akses ditolak (403): Hanya super_admin yang dapat mereset database.' });
     }
-  });
-
-  // Reset all KV / D1 / SQL collections
-  app.post('/api/state/reset', async (_req, res) => {
     try {
       await deleteAllCollections();
       await deleteAllOfficersFromSql();
+      sessionsMap.clear();
       res.json({ ok: true, resetAt: new Date().toISOString() });
     } catch (error: any) {
-      console.error('Failed to reset state:', error);
       res.status(500).json({ error: error.message || 'Failed to reset state' });
     }
   });
 
-  // KV-compatible REST API endpoints (/api/kv/:key)
+  // KV-compatible REST API endpoints with session + RBAC checks
   app.get('/api/kv/:key', async (req, res) => {
+    const key = req.params.key;
+    if (key === 'currentUser') return res.status(400).json({ error: 'Key tidak valid' });
+    const session = getSessionFromReq(req);
+    if ((key === 'users' || key === 'logs') && !isAdminSession(session)) {
+      return res.status(session ? 403 : 401).json({ error: 'Akses ditolak (403)' });
+    }
     try {
-      const row = await getCollectionByKey(req.params.key);
-      if (!row) {
-        return res.status(404).json({ key: req.params.key, value: null });
-      }
+      const row = await getCollectionByKey(key);
+      if (!row) return res.status(404).json({ key, value: null });
+      const parsed = JSON.parse(row.dataJson);
       res.json({
         key: row.collectionKey,
-        value: JSON.parse(row.dataJson),
+        value: filterCollectionBySession(key, parsed, session),
         updatedAt: row.updatedAt,
       });
     } catch (error: any) {
-      console.error('Failed to read KV key:', error);
       res.status(500).json({ error: error.message || 'Failed to read KV key' });
     }
   });
 
   app.put('/api/kv/:key', async (req, res) => {
+    const key = req.params.key;
+    const session = getSessionFromReq(req);
+    if (!session) return res.status(401).json({ error: 'Autentikasi diperlukan (401)' });
+    if (ADMIN_ONLY_KEYS.has(key) && !isAdminSession(session)) {
+      return res.status(403).json({ error: `Akses ditolak (403): Hanya admin yang dapat mengubah ${key}.` });
+    }
     try {
-      const key = req.params.key;
       const value = req.body?.value !== undefined ? req.body.value : req.body;
-      const saved = await upsertCollection(key, value);
-      if (key === 'officers') {
-        await syncOfficersArrayToRelational(value);
+      if (!isAdminSession(session) && BRANCH_SCOPED_KEYS.has(key)) {
+        const existingRow = await getCollectionByKey(key);
+        const existingVal = existingRow?.dataJson ? JSON.parse(existingRow.dataJson) : [];
+        const scoped = mergeBranchScopedCollection(key, existingVal, value, session);
+        if (!scoped.ok) return res.status(403).json({ error: scoped.error });
+        const saved = await upsertCollection(key, scoped.merged);
+        if (key === 'officers') await syncOfficersArrayToRelational(scoped.merged);
+        return res.json({ ok: true, key: saved.collectionKey, updatedAt: saved.updatedAt });
       }
+      if (!isAdminSession(session)) return res.status(403).json({ error: 'Akses ditolak (403)' });
+      const saved = await upsertCollection(key, value);
+      if (key === 'officers') await syncOfficersArrayToRelational(value);
       res.json({ ok: true, key: saved.collectionKey, updatedAt: saved.updatedAt });
     } catch (error: any) {
-      console.error('Failed to write KV key:', error);
       res.status(500).json({ error: error.message || 'Failed to write KV key' });
     }
   });
 
   app.delete('/api/kv/:key', async (req, res) => {
+    const session = getSessionFromReq(req);
+    if (!session) return res.status(401).json({ error: 'Autentikasi diperlukan (401)' });
+    if (!isAdminSession(session)) return res.status(403).json({ error: 'Akses ditolak (403)' });
     try {
       await deleteCollectionByKey(req.params.key);
       res.json({ ok: true, key: req.params.key });
     } catch (error: any) {
-      console.error('Failed to delete KV key:', error);
       res.status(500).json({ error: error.message || 'Failed to delete KV key' });
     }
   });
 
-  // D1-compatible Relational API endpoints (/api/d1/officers & /api/officers/:id)
-  app.get('/api/d1/officers', async (_req, res) => {
+  // D1-compatible Relational API endpoints with session + scopeId filtering
+  app.get('/api/d1/officers', async (req, res) => {
     try {
+      const session = getSessionFromReq(req);
       const officers = await getAllOfficersFromSql();
-      res.json({ results: officers });
+      if (session && !isAdminSession(session)) {
+        return res.json({
+          results: officers.filter((o: any) => String(o?.unitId || '') === session.scopeId),
+        });
+      }
+      const filterRanting = String(req.query.ranting_id || req.query.unitId || '').trim();
+      if (filterRanting) {
+        return res.json({
+          results: officers.filter((o: any) => String(o?.unitId || '') === filterRanting),
+        });
+      }
+      const results = session && isAdminSession(session)
+        ? officers
+        : officers.filter((o: any) => !o?.unitId);
+      res.json({ results });
     } catch (error: any) {
-      console.error('Failed to query D1 officers:', error);
       res.status(500).json({ error: error.message || 'Failed to query D1 officers' });
     }
   });
 
+  app.get('/api/officers/:id', async (req, res) => {
+    try {
+      const rawId = decodeURIComponent(req.params.id || '').trim();
+      const normNia = rawId.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const session = getSessionFromReq(req);
+      const officers = await getAllOfficersFromSql();
+      const matched = officers.find(
+        (o: any) =>
+          String(o?.id || '').toLowerCase() === rawId.toLowerCase() ||
+          (normNia && String(o?.nia || '').toLowerCase().replace(/[^a-z0-9]/g, '') === normNia)
+      );
+      if (!matched) return res.status(404).json({ error: 'Pengurus tidak ditemukan' });
+      if (matched.unitId && session && !isAdminSession(session) && matched.unitId !== session.scopeId) {
+        return res.status(403).json({ error: 'Akses ditolak (403)' });
+      }
+      res.json({ officer: matched });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Gagal memuat detail pengurus' });
+    }
+  });
+
   app.post('/api/d1/officers', async (req, res) => {
+    const session = getSessionFromReq(req);
+    if (!session) return res.status(401).json({ error: 'Autentikasi diperlukan (401)' });
     try {
       const off = req.body;
       if (!off || !off.id || !off.fullName) {
         return res.status(400).json({ error: 'id and fullName are required' });
+      }
+      let unitId = off.unitId || off.ranting_id ? String(off.unitId || off.ranting_id) : undefined;
+      let unitName = off.unitName ? String(off.unitName) : undefined;
+      if (!isAdminSession(session)) {
+        if (!session.scopeId) return res.status(403).json({ error: 'Akun tidak memiliki scopeId' });
+        if (unitId && unitId !== session.scopeId) {
+          return res.status(403).json({ error: 'Akses ditolak (403): Unit tidak sesuai.' });
+        }
+        unitId = session.scopeId;
+        unitName = session.unitName || unitName;
       }
       const saved = await upsertOfficerInSql({
         id: String(off.id),
@@ -232,37 +710,37 @@ async function startServer() {
         photoUrl: off.photoUrl || off.avatar ? String(off.photoUrl || off.avatar) : undefined,
         period: off.period ? String(off.period) : undefined,
         status: off.status ? String(off.status) : 'Aktif',
-        unitId: off.unitId ? String(off.unitId) : undefined,
-        unitName: off.unitName ? String(off.unitName) : undefined,
+        unitId,
+        unitName,
         orderIndex: typeof off.orderIndex === 'number' ? off.orderIndex : 1,
         bio: off.bio || off.description ? String(off.bio || off.description) : undefined,
       });
       res.json({ ok: true, officer: saved });
     } catch (error: any) {
-      console.error('Failed to upsert D1 officer:', error);
       res.status(500).json({ error: error.message || 'Failed to upsert D1 officer' });
     }
   });
 
-  app.delete('/api/d1/officers/:id', async (req, res) => {
+  const handleDeleteOfficer = async (req: express.Request, res: express.Response) => {
+    const session = getSessionFromReq(req);
+    if (!session) return res.status(401).json({ error: 'Autentikasi diperlukan (401)' });
     try {
+      if (!isAdminSession(session)) {
+        const officers = await getAllOfficersFromSql();
+        const existing = officers.find((o: any) => String(o?.id) === req.params.id);
+        if (!existing || String(existing.unitId || '') !== session.scopeId) {
+          return res.status(403).json({ error: 'Akses ditolak (403)' });
+        }
+      }
       await deleteOfficerFromSql(req.params.id);
       res.json({ ok: true });
     } catch (error: any) {
-      console.error('Failed to delete D1 officer:', error);
-      res.status(500).json({ error: error.message || 'Failed to delete D1 officer' });
-    }
-  });
-
-  app.delete('/api/officers/:id', async (req, res) => {
-    try {
-      await deleteOfficerFromSql(req.params.id);
-      res.json({ ok: true });
-    } catch (error: any) {
-      console.error('Failed to delete officer:', error);
       res.status(500).json({ error: error.message || 'Failed to delete officer' });
     }
-  });
+  };
+
+  app.delete('/api/d1/officers/:id', handleDeleteOfficer);
+  app.delete('/api/officers/:id', handleDeleteOfficer);
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

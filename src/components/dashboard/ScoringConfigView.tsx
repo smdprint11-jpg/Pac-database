@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { CompletenessWeights, OrganizationType } from '../../types';
 import { getGradeBadgeColor, getActiveStatusBadge } from '../../utils/scoring';
+import { getUserScopeId, isAdminRole, isBranchRole } from '../../utils/rbac';
 import { Modal } from '../common/Modal';
 import {
   Award,
@@ -33,15 +34,25 @@ export const ScoringConfigView: React.FC<ScoringConfigViewProps> = ({ onNavigate
     currentUser,
   } = useApp();
 
-  const isPacAdmin = currentUser?.role === 'super_admin' || currentUser?.role === 'admin_pac';
-  const isBranchUser = currentUser?.role === 'user_ranting' || currentUser?.role === 'user_pk';
-  const targetUnitId = currentUser?.targetUnitId;
+  const isPacAdmin = isAdminRole(currentUser);
+  const isBranchUser = isBranchRole(currentUser);
+  const targetUnitId = getUserScopeId(currentUser);
+  const scopedUnits = isBranchUser
+    ? targetUnitId
+      ? units.filter((u) => u.id === targetUnitId)
+      : []
+    : units;
+  const scopedSpDocs = isBranchUser
+    ? targetUnitId
+      ? spDocuments.filter((d) => d.unitId === targetUnitId)
+      : []
+    : spDocuments;
 
   const [formWeights, setFormWeights] = useState<CompletenessWeights>({ ...weights });
   const [isQuickSpModalOpen, setIsQuickSpModalOpen] = useState(false);
   const [spUploadForm, setSpUploadForm] = useState({
     spNumber: `SP/${Math.floor(100 + Math.random() * 900)}/PC-IPNU/2026`,
-    unitId: isBranchUser && targetUnitId ? targetUnitId : units[0]?.id || '',
+    unitId: isBranchUser ? targetUnitId : units[0]?.id || '',
     organization: 'IPNU' as OrganizationType,
     validFrom: new Date().toISOString().split('T')[0],
     validUntil: '2028-12-31',
@@ -49,7 +60,7 @@ export const ScoringConfigView: React.FC<ScoringConfigViewProps> = ({ onNavigate
     secretaryName: '',
     fileName: 'SK_SP_TERBARU.pdf',
     fileSize: '1.2 MB',
-    fileUrl: 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf',
+    fileUrl: '',
   });
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -71,8 +82,12 @@ export const ScoringConfigView: React.FC<ScoringConfigViewProps> = ({ onNavigate
 
   const handleQuickSpSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const assignedUnit = units.find((u) => u.id === spUploadForm.unitId) || units[0];
-    if (!assignedUnit) return;
+    const forcedUnitId = isBranchUser ? targetUnitId : spUploadForm.unitId;
+    const assignedUnit = units.find((u) => u.id === forcedUnitId);
+    if (!assignedUnit) {
+      showToast('Pangkalan ranting/PK belum terhubung pada akun Anda', 'error');
+      return;
+    }
 
     addSpDocument({
       spNumber: spUploadForm.spNumber,
@@ -136,9 +151,9 @@ export const ScoringConfigView: React.FC<ScoringConfigViewProps> = ({ onNavigate
     });
   };
 
-  const sortedUnits = [...units].sort((a, b) => b.completenessScore - a.completenessScore);
-  const activeSpCount = spDocuments.filter((d) => d.status === 'AKTIF').length;
-  const pendingSpCount = spDocuments.filter((d) => d.status === 'MENUNGGU_VERIFIKASI').length;
+  const sortedUnits = [...scopedUnits].sort((a, b) => b.completenessScore - a.completenessScore);
+  const activeSpCount = scopedSpDocs.filter((d) => d.status === 'AKTIF').length;
+  const pendingSpCount = scopedSpDocs.filter((d) => d.status === 'MENUNGGU_VERIFIKASI').length;
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
@@ -203,7 +218,7 @@ export const ScoringConfigView: React.FC<ScoringConfigViewProps> = ({ onNavigate
         <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between">
           <div>
             <span className="text-[11px] font-bold text-slate-400 uppercase">Total Arsip Database SP</span>
-            <div className="text-2xl font-black text-slate-900 mt-0.5">{spDocuments.length} Berkas</div>
+            <div className="text-2xl font-black text-slate-900 mt-0.5">{scopedSpDocs.length} Berkas</div>
             <span className="text-[11px] text-emerald-700 font-semibold">Bobot Indikator SP: {weights.sp}%</span>
           </div>
           <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
@@ -546,11 +561,11 @@ export const ScoringConfigView: React.FC<ScoringConfigViewProps> = ({ onNavigate
               </label>
               <select
                 disabled={isBranchUser}
-                value={spUploadForm.unitId}
+                value={isBranchUser ? targetUnitId : spUploadForm.unitId}
                 onChange={(e) => setSpUploadForm({ ...spUploadForm, unitId: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white disabled:bg-slate-100"
               >
-                {units.map((u) => (
+                {scopedUnits.map((u) => (
                   <option key={u.id} value={u.id}>
                     {u.name}
                   </option>

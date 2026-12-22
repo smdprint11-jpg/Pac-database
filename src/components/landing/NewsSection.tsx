@@ -14,6 +14,11 @@ import {
   Play,
   Pause,
 } from 'lucide-react';
+import {
+  handleImageError,
+  LOCAL_FALLBACK_IMAGES,
+  resolveImageUrl,
+} from '../../utils/rbac';
 
 export const NewsSection: React.FC = () => {
   const { activities, settings } = useApp();
@@ -157,8 +162,9 @@ export const NewsSection: React.FC = () => {
                       {/* Thumbnail */}
                       <div className="relative aspect-[16/10] sm:aspect-[16/9] overflow-hidden bg-slate-100">
                         <img
-                          src={item.coverImage || item.imageUrl}
+                          src={resolveImageUrl(item.coverImage || item.imageUrl, LOCAL_FALLBACK_IMAGES.activity)}
                           alt={item.title}
+                          onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
                           className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                         />
                         <div className="absolute top-1.5 left-1.5 sm:top-2 sm:left-2 flex gap-1">
@@ -249,8 +255,9 @@ export const NewsSection: React.FC = () => {
           <div className="space-y-5">
             <div className="aspect-video w-full rounded-2xl overflow-hidden bg-slate-100 shadow-md">
               <img
-                src={activeArticle.coverImage || activeArticle.imageUrl}
+                src={resolveImageUrl(activeArticle.coverImage || activeArticle.imageUrl, LOCAL_FALLBACK_IMAGES.activity)}
                 alt={activeArticle.title}
+                onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
                 className="w-full h-full object-cover"
               />
             </div>
@@ -300,8 +307,9 @@ export const NewsSection: React.FC = () => {
                       className="aspect-4/3 rounded-xl overflow-hidden bg-slate-100 border border-slate-200"
                     >
                       <img
-                        src={photo}
+                        src={resolveImageUrl(photo, LOCAL_FALLBACK_IMAGES.activity)}
                         alt={`Dokumentasi ${i + 1}`}
+                        onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
                         className="w-full h-full object-cover hover:scale-105 transition"
                       />
                     </div>

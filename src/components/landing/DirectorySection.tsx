@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { getGradeBadgeColor, getActiveStatusBadge } from '../../utils/scoring';
+import { findUnitByIdentifier } from '../../utils/rbac';
 import { UnitOrganization } from '../../types';
 import {
   Search,
@@ -28,6 +29,11 @@ export const DirectorySection: React.FC = () => {
   const [selectedType, setSelectedType] = useState<'ALL' | 'RANTING' | 'KOMISARIAT'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'AKTIF' | 'PERLU_PERHATIAN'>('ALL');
   const [selectedUnit, setSelectedUnit] = useState<UnitOrganization | null>(null);
+  const liveSelectedUnit = selectedUnit
+    ? findUnitByIdentifier(units, selectedUnit.id) ||
+      findUnitByIdentifier(units, selectedUnit.name) ||
+      selectedUnit
+    : null;
 
   const filteredUnits = units.filter((u) => {
     const matchesSearch =
@@ -334,12 +340,12 @@ export const DirectorySection: React.FC = () => {
       </div>
 
       {/* Unit Detail Modal */}
-      {selectedUnit && (
+      {liveSelectedUnit && (
         <Modal
-          isOpen={!!selectedUnit}
+          isOpen={!!liveSelectedUnit}
           onClose={() => setSelectedUnit(null)}
-          title={selectedUnit.name}
-          subtitle={`Detail Informasi ${selectedUnit.type} • Wilayah ${selectedUnit.villageOrSchool}`}
+          title={liveSelectedUnit.name}
+          subtitle={`Detail Informasi ${liveSelectedUnit.type} • Wilayah ${liveSelectedUnit.villageOrSchool}`}
           maxWidth="2xl"
         >
           <div className="space-y-6">
@@ -351,17 +357,17 @@ export const DirectorySection: React.FC = () => {
                 </span>
                 <div className="flex items-baseline gap-2 mt-0.5">
                   <span className="text-2xl font-extrabold text-emerald-950">
-                    {selectedUnit.completenessScore}%
+                    {liveSelectedUnit.completenessScore}%
                   </span>
                   <span className="text-xs font-bold text-emerald-700">
-                    ({selectedUnit.completenessGrade})
+                    ({liveSelectedUnit.completenessGrade})
                   </span>
                 </div>
               </div>
 
               <div className="flex items-center gap-2">
-                <span className={`px-3 py-1 rounded-full text-xs font-bold ${getActiveStatusBadge(selectedUnit.activeStatus).bg} ${getActiveStatusBadge(selectedUnit.activeStatus).text}`}>
-                  {getActiveStatusBadge(selectedUnit.activeStatus).label}
+                <span className={`px-3 py-1 rounded-full text-xs font-bold ${getActiveStatusBadge(liveSelectedUnit.activeStatus).bg} ${getActiveStatusBadge(liveSelectedUnit.activeStatus).text}`}>
+                  {getActiveStatusBadge(liveSelectedUnit.activeStatus).label}
                 </span>
               </div>
             </div>
@@ -371,42 +377,42 @@ export const DirectorySection: React.FC = () => {
               <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
                 <span className="text-slate-500 font-medium block">Pimpinan IPNU</span>
                 <span className="font-bold text-slate-900 text-sm block mt-0.5">
-                  {selectedUnit.leaderIpnu || '-'}
+                  {liveSelectedUnit.leaderIpnu || '-'}
                 </span>
                 <span className="text-[11px] text-slate-500 mt-1 block">
-                  SP IPNU: {selectedUnit.spIpnuStatus} ({selectedUnit.spIpnuNumber || 'Belum ada'})
+                  SP IPNU: {liveSelectedUnit.spIpnuStatus} ({liveSelectedUnit.spIpnuNumber || 'Belum ada'})
                 </span>
               </div>
 
               <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
                 <span className="text-slate-500 font-medium block">Pimpinan IPPNU</span>
                 <span className="font-bold text-slate-900 text-sm block mt-0.5">
-                  {selectedUnit.leaderIppnu || '-'}
+                  {liveSelectedUnit.leaderIppnu || '-'}
                 </span>
                 <span className="text-[11px] text-slate-500 mt-1 block">
-                  SP IPPNU: {selectedUnit.spIppnuStatus} ({selectedUnit.spIppnuNumber || 'Belum ada'})
+                  SP IPPNU: {liveSelectedUnit.spIppnuStatus} ({liveSelectedUnit.spIppnuNumber || 'Belum ada'})
                 </span>
               </div>
 
               <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
                 <span className="text-slate-500 font-medium block">Alamat Sekretariat</span>
                 <span className="font-medium text-slate-800 block mt-0.5">
-                  {selectedUnit.address || 'Belum diisi'}
+                  {liveSelectedUnit.address || 'Belum diisi'}
                 </span>
               </div>
 
               <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
                 <span className="text-slate-500 font-medium block">Statistik Anggota & Agenda</span>
                 <span className="font-medium text-slate-800 block mt-0.5">
-                  {selectedUnit.membersCount} Anggota Terdata • {selectedUnit.activitiesCount} Kegiatan
+                  {liveSelectedUnit.membersCount} Anggota Terdata • {liveSelectedUnit.activitiesCount} Kegiatan
                 </span>
               </div>
             </div>
 
-            {selectedUnit.statusNotes && (
+            {liveSelectedUnit.statusNotes && (
               <div className="p-3.5 bg-amber-50 rounded-xl border border-amber-200 text-amber-900 text-xs">
                 <span className="font-bold block mb-0.5">Catatan Evaluasi / Pendampingan PAC:</span>
-                <p>{selectedUnit.statusNotes}</p>
+                <p>{liveSelectedUnit.statusNotes}</p>
               </div>
             )}
 

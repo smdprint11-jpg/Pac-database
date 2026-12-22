@@ -12,6 +12,12 @@ import {
   Pause,
 } from 'lucide-react';
 import { Officer, PacOfficerSlide } from '../../types';
+import {
+  findOfficerByIdentifier,
+  getOfficerFallbackAvatar,
+  handleImageError,
+  resolveImageUrl,
+} from '../../utils/rbac';
 
 export const LeadershipSection: React.FC = () => {
   const { officers, settings } = useApp();
@@ -36,23 +42,27 @@ export const LeadershipSection: React.FC = () => {
   });
 
   // Build unified photo slider directly from all filtered PAC officers (100% synchronized with main PAC data)
-  const pacSlides: (PacOfficerSlide & { rawOfficer: Officer })[] = filteredOfficers.map((o) => ({
-    id: `off-slide-${o.id}`,
-    name: o.fullName,
-    position: o.position,
-    organization: o.organization === 'IPPNU' ? 'IPPNU' : 'IPNU',
-    photo:
-      o.photoUrl ||
-      o.avatar ||
-      (o.organization === 'IPPNU'
-        ? 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=400&q=80'
-        : 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80'),
-    quote:
-      o.bio ||
-      o.description ||
-      `Pengurus Harian PAC ${o.organization} Kecamatan Dukun (${formattedPeriod})`,
-    rawOfficer: o,
-  }));
+  const pacSlides: (PacOfficerSlide & { rawOfficer: Officer })[] = filteredOfficers.map((o) => {
+    const fallback = getOfficerFallbackAvatar(o.organization);
+    return {
+      id: `off-slide-${o.id}`,
+      name: o.fullName,
+      position: o.position,
+      organization: o.organization === 'IPPNU' ? 'IPPNU' : 'IPNU',
+      photo: resolveImageUrl(o.photoUrl || o.avatar, fallback),
+      quote:
+        o.bio ||
+        o.description ||
+        `Pengurus Harian PAC ${o.organization} Kecamatan Dukun (${formattedPeriod})`,
+      rawOfficer: o,
+    };
+  });
+
+  const liveSelectedOfficer = selectedOfficer
+    ? findOfficerByIdentifier(officers, selectedOfficer.id) ||
+      findOfficerByIdentifier(officers, selectedOfficer.nia) ||
+      selectedOfficer
+    : null;
 
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
@@ -241,6 +251,7 @@ export const LeadershipSection: React.FC = () => {
                             <img
                               src={slideItem.photo}
                               alt={slideItem.name}
+                              onError={(e) => handleImageError(e, getOfficerFallbackAvatar(slideItem.organization))}
                               className="w-full h-full object-cover transition duration-500 hover:scale-105"
                             />
                             <span
@@ -370,8 +381,9 @@ export const LeadershipSection: React.FC = () => {
                           <div className="relative shrink-0">
                             {officerPhoto ? (
                               <img
-                                src={officerPhoto}
+                                src={resolveImageUrl(officerPhoto, getOfficerFallbackAvatar(officer.organization))}
                                 alt={officer.fullName}
+                                onError={(e) => handleImageError(e, getOfficerFallbackAvatar(officer.organization))}
                                 className="w-9 h-9 sm:w-14 sm:h-14 rounded-lg sm:rounded-xl object-cover border border-emerald-500/20 group-hover:scale-105 transition"
                               />
                             ) : (
@@ -426,10 +438,10 @@ export const LeadershipSection: React.FC = () => {
         </div>
       </div>
 
-      {/* Officer Detail Modal */}
-      {selectedOfficer && (
+      {/* Officer Detail Modal (resolved consistently by ID/NIA) */}
+      {liveSelectedOfficer && (
         <Modal
-          isOpen={!!selectedOfficer}
+          isOpen={!!liveSelectedOfficer}
           onClose={() => setSelectedOfficer(null)}
           title="Profil Pengurus Harian PAC"
           subtitle={formattedPeriod}
@@ -437,54 +449,60 @@ export const LeadershipSection: React.FC = () => {
         >
           <div className="space-y-4">
             <div className="flex items-center gap-4 p-4 rounded-2xl bg-emerald-50/70 border border-emerald-100">
-              {selectedOfficer.photoUrl || selectedOfficer.avatar ? (
+              {liveSelectedOfficer.photoUrl || liveSelectedOfficer.avatar ? (
                 <img
-                  src={selectedOfficer.photoUrl || selectedOfficer.avatar}
-                  alt={selectedOfficer.fullName}
+                  src={resolveImageUrl(
+                    liveSelectedOfficer.photoUrl || liveSelectedOfficer.avatar,
+                    getOfficerFallbackAvatar(liveSelectedOfficer.organization)
+                  )}
+                  alt={liveSelectedOfficer.fullName}
+                  onError={(e) =>
+                    handleImageError(e, getOfficerFallbackAvatar(liveSelectedOfficer.organization))
+                  }
                   className="w-16 h-16 rounded-2xl object-cover border-2 border-emerald-600 shadow-md shrink-0"
                 />
               ) : (
                 <div className="w-16 h-16 rounded-2xl bg-emerald-600 text-white font-bold text-xl flex items-center justify-center shrink-0 shadow-md">
-                  {selectedOfficer.fullName.charAt(0)}
+                  {liveSelectedOfficer.fullName.charAt(0)}
                 </div>
               )}
 
               <div>
                 <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-200 text-emerald-900 uppercase mb-1">
-                  {selectedOfficer.organization}
+                  {liveSelectedOfficer.organization}
                 </span>
                 <h3 className="font-extrabold text-slate-900 text-base leading-snug">
-                  {selectedOfficer.fullName}
+                  {liveSelectedOfficer.fullName}
                 </h3>
-                <p className="text-xs text-emerald-800 font-semibold">{selectedOfficer.position}</p>
-                {selectedOfficer.nia && (
+                <p className="text-xs text-emerald-800 font-semibold">{liveSelectedOfficer.position}</p>
+                {liveSelectedOfficer.nia && (
                   <p className="text-[11px] font-mono text-slate-500 mt-0.5">
-                    NIA: {selectedOfficer.nia}
+                    NIA: {liveSelectedOfficer.nia}
                   </p>
                 )}
               </div>
             </div>
 
-            {(selectedOfficer.bio || selectedOfficer.description) && (
+            {(liveSelectedOfficer.bio || liveSelectedOfficer.description) && (
               <div className="space-y-1">
                 <span className="text-xs font-bold text-slate-700">Profil & Dedikasi:</span>
                 <p className="text-xs text-slate-600 leading-relaxed bg-slate-50 p-3 rounded-xl border border-slate-100">
-                  {selectedOfficer.bio || selectedOfficer.description}
+                  {liveSelectedOfficer.bio || liveSelectedOfficer.description}
                 </p>
               </div>
             )}
 
             <div className="space-y-2 pt-2 border-t border-slate-100 text-xs text-slate-600">
-              {selectedOfficer.phone && (
+              {liveSelectedOfficer.phone && (
                 <div className="flex items-center gap-2">
                   <Phone className="w-4 h-4 text-emerald-600" />
-                  <span className="font-mono">{selectedOfficer.phone}</span>
+                  <span className="font-mono">{liveSelectedOfficer.phone}</span>
                 </div>
               )}
-              {selectedOfficer.email && (
+              {liveSelectedOfficer.email && (
                 <div className="flex items-center gap-2">
                   <Mail className="w-4 h-4 text-emerald-600" />
-                  <span className="font-mono">{selectedOfficer.email}</span>
+                  <span className="font-mono">{liveSelectedOfficer.email}</span>
                 </div>
               )}
             </div>

@@ -1,5 +1,14 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
+import {
+  canAccessTab,
+  getUserRoleLabel,
+  isAdminRole,
+  isBranchRole,
+  isSuperAdmin,
+  LOCAL_FALLBACK_IMAGES,
+  handleImageError,
+} from '../../utils/rbac';
 import { AdminOverview } from './AdminOverview';
 import { BranchOverview } from './BranchOverview';
 import { PacOfficersView } from './PacOfficersView';
@@ -44,6 +53,7 @@ interface DashboardLayoutProps {
 export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLanding }) => {
   const {
     currentUser,
+    impersonatedBy,
     users,
     quickLogin,
     logout,
@@ -67,8 +77,19 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
   const [newNotifType, setNewNotifType] = useState<'info' | 'warning' | 'success'>('info');
   const [userSwitcherOpen, setUserSwitcherOpen] = useState(false);
 
-  const isAdmin = currentUser?.role === 'super_admin' || currentUser?.role === 'admin_pac';
-  const isBranchUser = currentUser?.role === 'user_ranting' || currentUser?.role === 'user_pk';
+  const isAdmin = isAdminRole(currentUser);
+  const isBranchUser = isBranchRole(currentUser);
+  const canSwitchAccount = isSuperAdmin(currentUser) || !!impersonatedBy;
+
+  // Enforce strict RBAC redirect if non-admin attempts to open restricted tab
+  useEffect(() => {
+    if (currentUser && !canAccessTab(currentUser, currentTab)) {
+      setCurrentTab('dashboard');
+    }
+    if (!canSwitchAccount && userSwitcherOpen) {
+      setUserSwitcherOpen(false);
+    }
+  }, [currentUser, currentTab, canSwitchAccount, userSwitcherOpen]);
 
   const unreadNotifs = notifications.filter((n) => !n.isRead);
 
@@ -169,12 +190,18 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
   ].filter((item) => item.allowed);
 
   const handleSelectTab = (tabId: string) => {
+    if (!canAccessTab(currentUser, tabId)) {
+      setCurrentTab('dashboard');
+      setMobileSidebarOpen(false);
+      return;
+    }
     setCurrentTab(tabId);
     setMobileSidebarOpen(false);
   };
 
   const renderActiveView = () => {
-    switch (currentTab) {
+    const safeTab = canAccessTab(currentUser, currentTab) ? currentTab : 'dashboard';
+    switch (safeTab) {
       case 'dashboard':
         return isBranchUser ? (
           <BranchOverview onNavigateTab={handleSelectTab} />
@@ -193,17 +220,21 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
       case 'activities':
         return <ActivitiesView />;
       case 'supervisors':
-        return <SupervisorsView />;
+        return isAdmin ? <SupervisorsView /> : <BranchOverview onNavigateTab={handleSelectTab} />;
       case 'scoring-config':
         return <ScoringConfigView onNavigateTab={handleSelectTab} />;
       case 'user-management':
-        return <UserManagementView />;
+        return isAdmin ? <UserManagementView /> : <BranchOverview onNavigateTab={handleSelectTab} />;
       case 'settings':
-        return <WebsiteSettingsView />;
+        return isAdmin ? <WebsiteSettingsView /> : <BranchOverview onNavigateTab={handleSelectTab} />;
       case 'logs':
-        return <ActivityLogsView />;
+        return isAdmin ? <ActivityLogsView /> : <BranchOverview onNavigateTab={handleSelectTab} />;
       default:
-        return <AdminOverview onNavigateTab={handleSelectTab} />;
+        return isBranchUser ? (
+          <BranchOverview onNavigateTab={handleSelectTab} />
+        ) : (
+          <AdminOverview onNavigateTab={handleSelectTab} />
+        );
     }
   };
 
@@ -227,6 +258,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
               <img
                 src={settings.navbarLogoUrl || settings.logoUrl}
                 alt={settings.siteName || 'Logo'}
+                onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.logo)}
                 className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-contain bg-white border border-slate-200 p-0.5 shadow-xs shrink-0"
               />
             ) : (
@@ -247,60 +279,78 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
 
         {/* Top Right Controls */}
         <div className="flex items-center gap-1.5 sm:gap-2.5">
-          {/* Quick Account Switcher dropdown button */}
+          {/* Account badge: clickable ONLY for super_admin; static text for non-super_admin */}
           <div className="relative">
-            <button
-              onClick={() => setUserSwitcherOpen(!userSwitcherOpen)}
-              className="px-2 sm:px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
-              title="Ganti akun untuk melihat perspektif hak akses berbeda"
-            >
-              <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="hidden md:inline">Akun:</span>
-              <strong className="text-slate-900 truncate max-w-[90px] sm:max-w-[120px]">
-                {currentUser?.fullName.split(' ')[0]}
-              </strong>
-              <span className="hidden sm:inline text-[10px] px-1.5 py-0.2 rounded-md bg-emerald-100 text-emerald-800 uppercase font-mono">
-                {currentUser?.role.replace('user_', '').replace('_', ' ')}
-              </span>
-            </button>
+            {canSwitchAccount ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setUserSwitcherOpen(!userSwitcherOpen)}
+                  className="px-2 sm:px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+                  title="Ganti akun (khusus super_admin)"
+                >
+                  <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                  <span className="hidden md:inline">Akun:</span>
+                  <strong className="text-slate-900 truncate max-w-[90px] sm:max-w-[120px]">
+                    {currentUser?.fullName.split(' ')[0]}
+                  </strong>
+                  <span className="hidden sm:inline text-[10px] px-1.5 py-0.2 rounded-md bg-emerald-100 text-emerald-800 uppercase font-mono">
+                    {getUserRoleLabel(currentUser?.role)}
+                  </span>
+                </button>
 
-            {userSwitcherOpen && (
-              <div className="absolute right-0 mt-2 w-72 bg-white rounded-2xl shadow-2xl border border-slate-200 p-3 z-50 animate-in fade-in zoom-in-95 duration-150">
-                <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
-                  <span className="text-xs font-bold text-slate-700">Ganti Perspektif Pengguna:</span>
-                  <button
-                    onClick={() => setUserSwitcherOpen(false)}
-                    className="text-slate-400 hover:text-slate-600 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <div className="space-y-1 max-h-60 overflow-y-auto">
-                  {users.map((u) => (
-                    <button
-                      key={u.id}
-                      onClick={() => {
-                        quickLogin(u.id);
-                        setUserSwitcherOpen(false);
-                      }}
-                      className={`w-full text-left p-2 rounded-xl text-xs transition flex items-center justify-between cursor-pointer ${
-                        currentUser?.id === u.id
-                          ? 'bg-emerald-50 font-bold text-emerald-950'
-                          : 'hover:bg-slate-50 text-slate-700'
-                      }`}
-                    >
-                      <div className="truncate mr-2">
-                        <div className="truncate">{u.fullName}</div>
-                        <div className="text-[10px] text-slate-400 capitalize">
-                          {u.role.replace('_', ' ')}
-                        </div>
-                      </div>
-                      {currentUser?.id === u.id && (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                      )}
-                    </button>
-                  ))}
-                </div>
+                {userSwitcherOpen && (
+                  <div className="absolute right-0 mt-2 w-72 bg-white rounded-2xl shadow-2xl border border-slate-200 p-3 z-50 animate-in fade-in zoom-in-95 duration-150">
+                    <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
+                      <span className="text-xs font-bold text-slate-700">Ganti Perspektif Pengguna (Super Admin):</span>
+                      <button
+                        type="button"
+                        onClick={() => setUserSwitcherOpen(false)}
+                        className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="space-y-1 max-h-60 overflow-y-auto">
+                      {users.map((u) => (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={async () => {
+                            await quickLogin(u.id);
+                            setUserSwitcherOpen(false);
+                          }}
+                          className={`w-full text-left p-2 rounded-xl text-xs transition flex items-center justify-between cursor-pointer ${
+                            currentUser?.id === u.id
+                              ? 'bg-emerald-50 font-bold text-emerald-950'
+                              : 'hover:bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          <div className="truncate mr-2">
+                            <div className="truncate">{u.fullName}</div>
+                            <div className="text-[10px] text-slate-400">
+                              {getUserRoleLabel(u.role)}
+                            </div>
+                          </div>
+                          {currentUser?.id === u.id && (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="px-2 sm:px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 select-none">
+                <div className="w-2 h-2 rounded-full bg-emerald-500" />
+                <span className="hidden md:inline">Akun:</span>
+                <strong className="text-slate-900 truncate max-w-[90px] sm:max-w-[120px]">
+                  {currentUser?.fullName.split(' ')[0]}
+                </strong>
+                <span className="hidden sm:inline text-[10px] px-1.5 py-0.2 rounded-md bg-emerald-100 text-emerald-800 uppercase font-mono">
+                  {getUserRoleLabel(currentUser?.role)}
+                </span>
               </div>
             )}
           </div>

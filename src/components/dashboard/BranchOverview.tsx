@@ -18,6 +18,8 @@ import {
   MessageCircle,
 } from 'lucide-react';
 
+import { getUserScopeId } from '../../utils/rbac';
+
 interface BranchOverviewProps {
   onNavigateTab: (tab: string) => void;
 }
@@ -25,8 +27,23 @@ interface BranchOverviewProps {
 export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab }) => {
   const { currentUser, units, members, officers, spDocuments, activities, weights, settings } = useApp();
 
-  // Find the unit managed by this user
-  const unit = units.find((u) => u.id === currentUser?.targetUnitId) || units[0];
+  // Strictly match the unit assigned to this operator's scopeId (never fall back to units[0])
+  const scopeId = getUserScopeId(currentUser);
+  const unit = scopeId ? units.find((u) => u.id === scopeId) : undefined;
+
+  if (!unit) {
+    return (
+      <div className="bg-white rounded-3xl border border-amber-200 p-8 text-center shadow-xs">
+        <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto mb-3">
+          <AlertCircle className="w-6 h-6" />
+        </div>
+        <h3 className="text-base font-bold text-slate-900">Pangkalan Ranting/PK Belum Terhubung</h3>
+        <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
+          Akun operator Anda belum memiliki penugasan pangkalan (scopeId) yang valid. Silakan hubungi Admin PAC untuk memverifikasi hak akses akun ini.
+        </p>
+      </div>
+    );
+  }
 
   const unitMembers = members.filter((m) => m.unitId === unit.id);
   const unitOfficers = officers.filter((o) => o.unitId === unit.id);

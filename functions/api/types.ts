@@ -24,7 +24,11 @@ export interface CloudflareD1Database {
 
 export interface Env {
   PAC_KV?: CloudflareKVNamespace;
+  SETTINGS_KV?: CloudflareKVNamespace;
   PAC_D1?: CloudflareD1Database;
+  DB?: CloudflareD1Database;
+  SESSION_SECRET?: string;
+  ALLOWED_ORIGIN?: string;
 }
 
 export interface PagesContext<P extends string = string> {
@@ -50,12 +54,35 @@ export const STATE_KEYS = [
   'logs',
   'notifications',
   'weights',
-  'currentUser',
 ] as const;
 
-export const CORS_HEADERS: Record<string, string> = {
-  'Content-Type': 'application/json; charset=utf-8',
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-};
+export const PUBLIC_STATE_KEYS = [
+  'settings',
+  'slides',
+  'units',
+  'officers',
+  'supervisors',
+  'alumni',
+  'activities',
+] as const;
+
+export const ADMIN_ONLY_KEYS = new Set<string>([
+  'settings',
+  'slides',
+  'supervisors',
+  'alumni',
+  'users',
+  'logs',
+  'weights',
+  'notifications',
+]);
+
+export const BRANCH_SCOPED_KEYS = new Set<string>([
+  'units',
+  'officers',
+  'members',
+  'spDocs',
+  'activities',
+]);
+
+export const SESSION_TTL_SECONDS = 60 * 60 * 12; // 12 hours

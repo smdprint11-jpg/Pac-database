@@ -10,6 +10,11 @@ import {
   Play,
   Pause,
 } from 'lucide-react';
+import {
+  handleImageError,
+  LOCAL_FALLBACK_IMAGES,
+  resolveImageUrl,
+} from '../../utils/rbac';
 
 export const GallerySection: React.FC = () => {
   const { activities, settings } = useApp();
@@ -154,8 +159,9 @@ export const GallerySection: React.FC = () => {
                   className="group relative aspect-[16/10] rounded-xl overflow-hidden bg-slate-900 cursor-pointer shadow-xs hover:shadow-lg transition-all duration-300 transform hover:-translate-y-0.5"
                 >
                   <img
-                    src={item.url}
+                    src={resolveImageUrl(item.url, LOCAL_FALLBACK_IMAGES.activity)}
                     alt={item.title}
+                    onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
                     className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/30 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex flex-col justify-end p-2.5 text-white">
@@ -209,8 +215,9 @@ export const GallerySection: React.FC = () => {
           <div className="space-y-4">
             <div className="max-h-[70vh] rounded-2xl overflow-hidden bg-black flex items-center justify-center">
               <img
-                src={selectedPhoto.url}
+                src={resolveImageUrl(selectedPhoto.url, LOCAL_FALLBACK_IMAGES.activity)}
                 alt={selectedPhoto.title}
+                onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
                 className="max-h-[70vh] w-auto max-w-full object-contain"
               />
             </div>

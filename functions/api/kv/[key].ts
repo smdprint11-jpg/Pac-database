@@ -1,126 +1,119 @@
-import { PagesContext, CORS_HEADERS } from '../types.ts';
+import { ADMIN_ONLY_KEYS, BRANCH_SCOPED_KEYS, PagesContext } from '../types.ts';
+import {
+  buildCorsHeaders,
+  filterCollectionBySession,
+  getD1,
+  getKv,
+  getSession,
+  isAdminSession,
+  jsonResponse,
+  mergeBranchScopedCollection,
+  readCollection,
+  writeCollection,
+} from '../_auth.ts';
 
-export async function onRequestOptions() {
-  return new Response(null, { status: 204, headers: CORS_HEADERS });
+export async function onRequestOptions(context: PagesContext<'key'>) {
+  return new Response(null, { status: 204, headers: buildCorsHeaders(context.request, context.env) });
 }
 
 export async function onRequestGet(context: PagesContext<'key'>) {
-  const { env, params } = context;
+  const { request, env, params } = context;
   const key = String(params.key || '');
-  if (!key) {
-    return new Response(JSON.stringify({ error: 'Missing key' }), {
-      status: 400,
-      headers: CORS_HEADERS,
-    });
+  if (!key || key === 'currentUser') {
+    return jsonResponse(request, { error: 'Key tidak valid' }, 400, env);
+  }
+
+  const session = await getSession(request, env);
+  if ((key === 'users' || key === 'logs') && !isAdminSession(session)) {
+    return jsonResponse(
+      request,
+      { error: 'Akses ditolak (403): Hanya admin yang dapat mengakses data ini.' },
+      session ? 403 : 401,
+      env
+    );
   }
 
   try {
-    if (env.PAC_KV) {
-      const value = await env.PAC_KV.get(`pac_state:${key}`, { type: 'json' });
-      if (value !== null && value !== undefined) {
-        return new Response(JSON.stringify({ key, value, source: 'KV' }), {
-          status: 200,
-          headers: CORS_HEADERS,
-        });
-      }
+    const raw = await readCollection(env, key);
+    if (raw === null || raw === undefined) {
+      return jsonResponse(request, { key, value: null }, 404, env);
     }
-
-    if (env.PAC_D1) {
-      const row = await env.PAC_D1
-        .prepare('SELECT data_json, updated_at FROM app_state_collections WHERE collection_key = ?')
-        .bind(key)
-        .first<{ data_json: string; updated_at: string }>();
-
-      if (row) {
-        return new Response(
-          JSON.stringify({
-            key,
-            value: JSON.parse(row.data_json),
-            updatedAt: row.updated_at,
-            source: 'D1',
-          }),
-          { status: 200, headers: CORS_HEADERS }
-        );
-      }
-    }
-
-    return new Response(JSON.stringify({ key, value: null }), {
-      status: 404,
-      headers: CORS_HEADERS,
-    });
+    const filtered = filterCollectionBySession(key, raw, session);
+    return jsonResponse(request, { key, value: filtered }, 200, env);
   } catch (error: any) {
-    return new Response(
-      JSON.stringify({ error: error.message || 'Failed to read KV key' }),
-      { status: 500, headers: CORS_HEADERS }
-    );
+    return jsonResponse(request, { error: error?.message || 'Failed to read KV key' }, 500, env);
   }
 }
 
 export async function onRequestPut(context: PagesContext<'key'>) {
   const { request, env, params } = context;
   const key = String(params.key || '');
-  if (!key) {
-    return new Response(JSON.stringify({ error: 'Missing key' }), {
-      status: 400,
-      headers: CORS_HEADERS,
-    });
+  if (!key || key === 'currentUser') {
+    return jsonResponse(request, { error: 'Key tidak valid' }, 400, env);
+  }
+
+  const session = await getSession(request, env);
+  if (!session) {
+    return jsonResponse(request, { error: 'Autentikasi diperlukan (401)' }, 401, env);
+  }
+
+  if (ADMIN_ONLY_KEYS.has(key) && !isAdminSession(session)) {
+    return jsonResponse(
+      request,
+      { error: `Akses ditolak (403): Hanya admin yang dapat mengubah ${key}.` },
+      403,
+      env
+    );
   }
 
   try {
     const body = (await request.json()) as any;
     const value = body?.value !== undefined ? body.value : body;
-    const serialized = JSON.stringify(value);
 
-    if (env.PAC_KV) {
-      await env.PAC_KV.put(`pac_state:${key}`, serialized);
+    if (!isAdminSession(session) && BRANCH_SCOPED_KEYS.has(key)) {
+      const existing = await readCollection(env, key);
+      const scoped = mergeBranchScopedCollection(key, existing, value, session);
+      if (!scoped.ok) {
+        return jsonResponse(request, { error: scoped.error }, 403, env);
+      }
+      await writeCollection(env, key, scoped.merged);
+      return jsonResponse(request, { ok: true, key, updatedAt: new Date().toISOString() }, 200, env);
     }
 
-    if (env.PAC_D1) {
-      await env.PAC_D1
-        .prepare(
-          `INSERT INTO app_state_collections (collection_key, data_json, updated_at)
-           VALUES (?, ?, datetime('now'))
-           ON CONFLICT(collection_key) DO UPDATE SET
-             data_json = excluded.data_json,
-             updated_at = datetime('now')`
-        )
-        .bind(key, serialized)
-        .run();
+    if (!isAdminSession(session)) {
+      return jsonResponse(request, { error: 'Akses ditolak (403)' }, 403, env);
     }
 
-    return new Response(
-      JSON.stringify({ ok: true, key, updatedAt: new Date().toISOString() }),
-      { status: 200, headers: CORS_HEADERS }
-    );
+    await writeCollection(env, key, value);
+    return jsonResponse(request, { ok: true, key, updatedAt: new Date().toISOString() }, 200, env);
   } catch (error: any) {
-    return new Response(
-      JSON.stringify({ error: error.message || 'Failed to write KV key' }),
-      { status: 500, headers: CORS_HEADERS }
-    );
+    return jsonResponse(request, { error: error?.message || 'Failed to write KV key' }, 500, env);
   }
 }
 
 export async function onRequestDelete(context: PagesContext<'key'>) {
-  const { env, params } = context;
+  const { request, env, params } = context;
   const key = String(params.key || '');
+  const session = await getSession(request, env);
+  if (!session) {
+    return jsonResponse(request, { error: 'Autentikasi diperlukan (401)' }, 401, env);
+  }
+  if (!isAdminSession(session)) {
+    return jsonResponse(request, { error: 'Akses ditolak (403): Hanya admin yang dapat menghapus key.' }, 403, env);
+  }
+
   try {
-    if (env.PAC_KV) {
-      await env.PAC_KV.delete(`pac_state:${key}`);
+    const kv = getKv(env);
+    if (kv) {
+      await kv.delete(`pac_state:${key}`);
+      await kv.delete(`col:${key}`);
     }
-    if (env.PAC_D1) {
-      await env.PAC_D1
-        .prepare('DELETE FROM app_state_collections WHERE collection_key = ?')
-        .bind(key)
-        .run();
+    const d1 = getD1(env);
+    if (d1) {
+      await d1.prepare('DELETE FROM app_state_collections WHERE collection_key = ?').bind(key).run();
     }
-    return new Response(JSON.stringify({ ok: true, key }), {
-      status: 200,
-      headers: CORS_HEADERS,
-    });
+    return jsonResponse(request, { ok: true, key }, 200, env);
   } catch (error: any) {
-    return new Response(
-      JSON.stringify({ error: error.message || 'Failed to delete KV key' }),
-      { status: 500, headers: CORS_HEADERS }
-    );
+    return jsonResponse(request, { error: error?.message || 'Failed to delete KV key' }, 500, env);
   }
 }

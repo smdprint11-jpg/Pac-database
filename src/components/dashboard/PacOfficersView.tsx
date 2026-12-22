@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { Officer, OrganizationType } from '../../types';
+import { getUserScopeId, isBranchRole } from '../../utils/rbac';
 import {
   Users,
   UserPlus,
@@ -39,14 +40,14 @@ export const PacOfficersView: React.FC = () => {
   } = useApp();
   const [isExportingPdf, setIsExportingPdf] = useState(false);
 
-  const isBranchUser = currentUser?.role === 'user_ranting' || currentUser?.role === 'user_pk';
-  const targetUnitId = currentUser?.targetUnitId || '';
+  const isBranchUser = isBranchRole(currentUser);
+  const targetUnitId = getUserScopeId(currentUser);
   const targetUnitName = currentUser?.targetUnitName || '';
 
   const [searchQuery, setSearchQuery] = useState('');
   const [orgFilter, setOrgFilter] = useState<'ALL' | OrganizationType>('ALL');
   const [scopeFilter, setScopeFilter] = useState<string>(
-    isBranchUser && targetUnitId ? targetUnitId : 'PAC'
+    isBranchUser ? targetUnitId : 'PAC'
   );
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedOfficer, setSelectedOfficer] = useState<Officer | null>(null);
@@ -74,8 +75,8 @@ export const PacOfficersView: React.FC = () => {
   });
 
   const scopedOfficers = officers.filter((o) => {
-    if (isBranchUser && targetUnitId) {
-      return o.unitId === targetUnitId;
+    if (isBranchUser) {
+      return !!targetUnitId && o.unitId === targetUnitId;
     }
     if (scopeFilter === 'PAC') return !o.unitId;
     if (scopeFilter === 'ALL_UNITS') return true;
@@ -124,6 +125,10 @@ export const PacOfficersView: React.FC = () => {
   };
 
   const handleOpenEdit = (officer: Officer) => {
+    if (isBranchUser && officer.unitId !== targetUnitId) {
+      showToast('Akses ditolak: Anda hanya dapat mengedit pengurus unit sendiri', 'error');
+      return;
+    }
     setSelectedOfficer(officer);
     setFormData({
       fullName: officer.fullName,

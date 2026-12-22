@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { SpDocument, SpStatus, OrganizationType } from '../../types';
+import { getUserScopeId, isAdminRole, isBranchRole } from '../../utils/rbac';
 import {
   FileText,
   Upload,
@@ -26,9 +27,14 @@ export const SpDocumentsView: React.FC = () => {
   const { spDocuments, units, currentUser, addSpDocument, verifySpDocument, deleteSpDocument, showToast } =
     useApp();
 
-  const isAdmin = currentUser?.role === 'super_admin' || currentUser?.role === 'admin_pac';
-  const isBranchUser = currentUser?.role === 'user_ranting' || currentUser?.role === 'user_pk';
-  const targetUnitId = currentUser?.targetUnitId;
+  const isAdmin = isAdminRole(currentUser);
+  const isBranchUser = isBranchRole(currentUser);
+  const targetUnitId = getUserScopeId(currentUser);
+  const availableUnits = isBranchUser
+    ? targetUnitId
+      ? units.filter((u) => u.id === targetUnitId)
+      : []
+    : units;
 
   // Filter & Search
   const [searchQuery, setSearchQuery] = useState('');
@@ -54,11 +60,13 @@ export const SpDocumentsView: React.FC = () => {
     leaderName: '',
     secretaryName: '',
     fileName: 'SK_PENGESAHAN_PENGURUS.pdf',
-    fileUrl: 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf',
+    fileUrl: '',
   });
 
-  const availableDocs = isBranchUser && targetUnitId
-    ? spDocuments.filter((d) => d.unitId === targetUnitId)
+  const availableDocs = isBranchUser
+    ? targetUnitId
+      ? spDocuments.filter((d) => d.unitId === targetUnitId)
+      : []
     : spDocuments;
 
   const filteredDocs = availableDocs.filter((d) => {
@@ -74,7 +82,9 @@ export const SpDocumentsView: React.FC = () => {
   });
 
   const handleOpenUpload = () => {
-    const currentUnit = units.find((u) => u.id === (isBranchUser && targetUnitId ? targetUnitId : units[0]?.id));
+    const currentUnit = isBranchUser
+      ? units.find((u) => u.id === targetUnitId)
+      : units[0];
     setUploadForm({
       spNumber: `SP/${Math.floor(100 + Math.random() * 900)}/PC-IPNU/2026`,
       unitId: currentUnit?.id || '',
@@ -85,14 +95,19 @@ export const SpDocumentsView: React.FC = () => {
       leaderName: currentUnit?.leaderIpnu || '',
       secretaryName: '',
       fileName: `SP_${currentUnit?.name?.replace(/\s+/g, '_') || 'DOKUMEN'}.pdf`,
-      fileUrl: 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf',
+      fileUrl: '',
     });
     setIsUploadModalOpen(true);
   };
 
   const handleSubmitUpload = (e: React.FormEvent) => {
     e.preventDefault();
-    const assignedUnit = units.find((u) => u.id === uploadForm.unitId) || units[0];
+    const forcedUnitId = isBranchUser ? targetUnitId : uploadForm.unitId;
+    const assignedUnit = units.find((u) => u.id === forcedUnitId);
+    if (!assignedUnit) {
+      showToast('Pangkalan ranting/PK belum terhubung pada akun Anda', 'error');
+      return;
+    }
 
     addSpDocument({
       spNumber: uploadForm.spNumber,
@@ -295,11 +310,11 @@ export const SpDocumentsView: React.FC = () => {
               </label>
               <select
                 disabled={isBranchUser}
-                value={uploadForm.unitId}
+                value={isBranchUser ? targetUnitId : uploadForm.unitId}
                 onChange={(e) => setUploadForm({ ...uploadForm, unitId: e.target.value })}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 disabled:bg-slate-100"
               >
-                {units.map((u) => (
+                {availableUnits.map((u) => (
                   <option key={u.id} value={u.id}>
                     {u.name}
                   </option>

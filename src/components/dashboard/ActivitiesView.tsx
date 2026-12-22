@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { Activity, ActivityCategory } from '../../types';
+import { getUserScopeId, isAdminRole, isBranchRole, LOCAL_FALLBACK_IMAGES } from '../../utils/rbac';
 import {
   Calendar,
   Plus,
@@ -38,9 +39,9 @@ export const ActivitiesView: React.FC = () => {
     showToast,
   } = useApp();
 
-  const isAdmin = currentUser?.role === 'super_admin' || currentUser?.role === 'admin_pac';
-  const isBranchUser = currentUser?.role === 'user_ranting' || currentUser?.role === 'user_pk';
-  const targetUnitId = currentUser?.targetUnitId;
+  const isAdmin = isAdminRole(currentUser);
+  const isBranchUser = isBranchRole(currentUser);
+  const targetUnitId = getUserScopeId(currentUser);
   const targetUnitName = currentUser?.targetUnitName;
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -66,7 +67,7 @@ export const ActivitiesView: React.FC = () => {
     location: '',
     summary: '',
     content: '',
-    imageUrl: 'https://images.unsplash.com/photo-1524178232363-1fb2b075b655?auto=format&fit=crop&w=1200&q=80',
+    imageUrl: LOCAL_FALLBACK_IMAGES.activity as string,
     photos: [] as string[],
     fontFamily: 'font-sans',
     paragraphStyle: 'normal',
@@ -74,11 +75,15 @@ export const ActivitiesView: React.FC = () => {
     isFeatured: false,
   });
 
-  // Strict scoping: branch users ONLY see their own unit's activities
-  const availableActivities = isBranchUser && (targetUnitId || targetUnitName)
-    ? activities.filter(
-        (a) => (targetUnitId && a.unitId === targetUnitId) || (targetUnitName && a.organizer === targetUnitName)
-      )
+  // Strict scoping: branch users ONLY see their own unit's activities (fail closed)
+  const availableActivities = isBranchUser
+    ? targetUnitId || targetUnitName
+      ? activities.filter(
+          (a) =>
+            (targetUnitId && a.unitId === targetUnitId) ||
+            (!targetUnitId && targetUnitName && a.organizer === targetUnitName)
+        )
+      : []
     : activities;
 
   const filtered = availableActivities.filter((a) => {
@@ -139,10 +144,8 @@ export const ActivitiesView: React.FC = () => {
       location: 'Dukun, Gresik',
       summary: '',
       content: '',
-      imageUrl: 'https://images.unsplash.com/photo-1524178232363-1fb2b075b655?auto=format&fit=crop&w=1200&q=80',
-      photos: [
-        'https://images.unsplash.com/photo-1524178232363-1fb2b075b655?auto=format&fit=crop&w=800&q=80',
-      ],
+      imageUrl: LOCAL_FALLBACK_IMAGES.activity,
+      photos: [LOCAL_FALLBACK_IMAGES.activity],
       fontFamily: 'font-sans',
       paragraphStyle: 'normal',
       publicationStatus: isAdmin ? 'PUBLISHED' : 'PENDING_MODERATION',
@@ -153,7 +156,7 @@ export const ActivitiesView: React.FC = () => {
 
   const handleOpenEdit = (act: Activity) => {
     // Only allow editing if Admin or own branch
-    if (isBranchUser && act.unitId !== targetUnitId && act.organizer !== targetUnitName) {
+    if (isBranchUser && act.unitId !== targetUnitId && (!targetUnitName || act.organizer !== targetUnitName)) {
       showToast('Anda hanya memiliki hak mengedit laporan kegiatan pangkalan sendiri', 'error');
       return;
     }
@@ -167,7 +170,7 @@ export const ActivitiesView: React.FC = () => {
       location: act.location,
       summary: act.summary || '',
       content: act.content || act.summary || '',
-      imageUrl: act.imageUrl || 'https://images.unsplash.com/photo-1524178232363-1fb2b075b655?auto=format&fit=crop&w=1200&q=80',
+      imageUrl: act.imageUrl || LOCAL_FALLBACK_IMAGES.activity,
       photos: act.photos || [],
       fontFamily: act.fontFamily || 'font-sans',
       paragraphStyle: act.paragraphStyle || 'normal',

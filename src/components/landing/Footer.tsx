@@ -11,6 +11,11 @@ import {
   ArrowUp,
   MessageCircle,
 } from 'lucide-react';
+import {
+  handleImageError,
+  LOCAL_FALLBACK_IMAGES,
+  resolveImageUrl,
+} from '../../utils/rbac';
 
 export const Footer: React.FC = () => {
   const { settings } = useApp();
@@ -48,8 +53,9 @@ export const Footer: React.FC = () => {
             <div className="flex items-center gap-2.5 sm:gap-3">
               {appLogo ? (
                 <img
-                  src={appLogo}
+                  src={resolveImageUrl(appLogo, LOCAL_FALLBACK_IMAGES.logo)}
                   alt={settings.siteName || 'Logo Organisasi'}
+                  onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.logo)}
                   className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl object-contain bg-white p-1 shadow-lg shadow-emerald-900/40 shrink-0"
                 />
               ) : (

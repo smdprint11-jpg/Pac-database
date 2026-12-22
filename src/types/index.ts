@@ -1,4 +1,4 @@
-export type UserRole = 'super_admin' | 'admin_pac' | 'user_ranting' | 'user_pk';
+export type UserRole = 'super_admin' | 'admin_pac' | 'operator_ranting' | 'user_ranting' | 'user_pk';
 
 export type OrganizationType = 'IPNU' | 'IPPNU' | 'KEDUANYA';
 
@@ -30,13 +30,15 @@ export interface UserAccount {
   username: string;
   fullName: string;
   role: UserRole;
-  targetUnitId?: string; // ID of the branch or PK this user manages
+  scopeId?: string; // Server-enforced ranting/PK scope ID
+  targetUnitId?: string; // Backward-compatible alias for scopeId
   targetUnitName?: string;
   targetUnitType?: UnitType;
   email?: string;
   phone?: string;
   avatar?: string;
-  password?: string; // Encrypted or plain stored password for simulation
+  password?: string; // Optional input field when creating/updating accounts
+  passwordHash?: string; // Never sent back to clients
   isActive: boolean;
   createdAt: string;
   lastLogin?: string;

@@ -123,12 +123,24 @@ export const UserManagementView: React.FC = () => {
     if (selectedUser) {
       updateUser(selectedUser.id, {
         ...formData,
+        scopeId:
+          formData.role === 'operator_ranting' ||
+          formData.role === 'user_ranting' ||
+          formData.role === 'user_pk'
+            ? formData.targetUnitId
+            : undefined,
         targetUnitName: assignedUnit?.name,
         targetUnitType: assignedUnit?.type,
       });
     } else {
       addUser({
         ...formData,
+        scopeId:
+          formData.role === 'operator_ranting' ||
+          formData.role === 'user_ranting' ||
+          formData.role === 'user_pk'
+            ? formData.targetUnitId
+            : undefined,
         targetUnitName: assignedUnit?.name,
         targetUnitType: assignedUnit?.type,
       });
@@ -185,6 +197,7 @@ export const UserManagementView: React.FC = () => {
             <option value="ALL">Semua Hak Akses (Role)</option>
             <option value="super_admin">Super Admin</option>
             <option value="admin_pac">Admin PAC</option>
+            <option value="operator_ranting">Operator Ranting</option>
             <option value="user_ranting">User Ranting</option>
             <option value="user_pk">User PK (Komisariat)</option>
           </select>
@@ -336,6 +349,7 @@ export const UserManagementView: React.FC = () => {
               onChange={(e) => setFormData({ ...formData, role: e.target.value as UserRole })}
               className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 font-semibold"
             >
+              <option value="operator_ranting">Operator Ranting (Terkunci ke scopeId Ranting)</option>
               <option value="user_ranting">User Ranting (Hanya Kelola Ranting Sendiri)</option>
               <option value="user_pk">User PK (Hanya Kelola Komisariat Sendiri)</option>
               <option value="admin_pac">Admin PAC (Hak Kelola Operasional)</option>
@@ -343,7 +357,9 @@ export const UserManagementView: React.FC = () => {
             </select>
           </div>
 
-          {(formData.role === 'user_ranting' || formData.role === 'user_pk') && (
+          {(formData.role === 'operator_ranting' ||
+            formData.role === 'user_ranting' ||
+            formData.role === 'user_pk') && (
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Tautkan ke Pangkalan Ranting / PK *

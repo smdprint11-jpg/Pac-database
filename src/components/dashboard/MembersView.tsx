@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { Member } from '../../types';
+import { getUserScopeId, isBranchRole } from '../../utils/rbac';
 import {
   Users,
   UserPlus,
@@ -39,13 +40,13 @@ export const MembersView: React.FC = () => {
   } = useApp();
   const [isExportingPdf, setIsExportingPdf] = useState(false);
 
-  const isBranchUser = currentUser?.role === 'user_ranting' || currentUser?.role === 'user_pk';
-  const targetUnitId = currentUser?.targetUnitId;
+  const isBranchUser = isBranchRole(currentUser);
+  const targetUnitId = getUserScopeId(currentUser);
   const targetUnitName = currentUser?.targetUnitName;
 
   // Search & Filters
   const [searchQuery, setSearchQuery] = useState('');
-  const [unitFilter, setUnitFilter] = useState<string>(isBranchUser && targetUnitId ? targetUnitId : 'ALL');
+  const [unitFilter, setUnitFilter] = useState<string>(isBranchUser ? targetUnitId : 'ALL');
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'L' | 'P'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | string>('ALL');
 
@@ -79,9 +80,11 @@ export const MembersView: React.FC = () => {
   // Bulk import state
   const [bulkCsvText, setBulkCsvText] = useState('');
 
-  // Scoped members: if branch user, strictly lock to own unit
-  const availableMembers = isBranchUser && targetUnitId
-    ? members.filter((m) => m.unitId === targetUnitId)
+  // Scoped members: if branch user, strictly lock to own scopeId (fail closed)
+  const availableMembers = isBranchUser
+    ? targetUnitId
+      ? members.filter((m) => m.unitId === targetUnitId)
+      : []
     : members;
 
   const filteredMembers = availableMembers.filter((m) => {
@@ -166,8 +169,12 @@ export const MembersView: React.FC = () => {
 
   const handleSaveMember = (e: React.FormEvent) => {
     e.preventDefault();
-    const assignedUnitId = isBranchUser && targetUnitId ? targetUnitId : formData.unitId;
-    const assignedUnit = units.find((u) => u.id === assignedUnitId) || units[0];
+    const assignedUnitId = isBranchUser ? targetUnitId : formData.unitId;
+    const assignedUnit = units.find((u) => u.id === assignedUnitId);
+    if (!assignedUnit) {
+      showToast('Pangkalan ranting/PK belum terhubung pada akun Anda', 'error');
+      return;
+    }
 
     if (selectedMember) {
       updateMember(selectedMember.id, {

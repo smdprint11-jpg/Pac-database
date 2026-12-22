@@ -5,6 +5,15 @@ import { ConfirmModal } from '../common/ConfirmModal';
 import { UnitOrganization, UnitType, ActiveStatus } from '../../types';
 import { getGradeBadgeColor, getActiveStatusBadge } from '../../utils/scoring';
 import {
+  findUnitByIdentifier,
+  getUserScopeId,
+  handleImageError,
+  isAdminRole,
+  isBranchRole,
+  LOCAL_FALLBACK_IMAGES,
+  resolveImageUrl,
+} from '../../utils/rbac';
+import {
   Building2,
   School,
   Search,
@@ -48,7 +57,7 @@ export const BranchesDirectoryView: React.FC = () => {
   const pacWaNumber = rawPacPhone.startsWith('0') ? '62' + rawPacPhone.slice(1) : rawPacPhone;
 
   const buildWaConfirmationUrl = (unit: UnitOrganization) => {
-    const unitMembersCount = members.filter((m) => m.unitId === unit.id).length || unit.membersCount;
+    const unitMembersCount = members.filter((m) => m.unitId === unit.id).length;
     const unitOfficersCount = officers.filter((o) => o.unitId === unit.id).length || unit.officersCount;
     const text = encodeURIComponent(
       `Assalamu'alaikum Wr. Wb.\nKepada Yth. Admin Sekretariat *PAC IPNU IPPNU Kecamatan Dukun*,\n\nKami dari pimpinan pangkalan *${unit.name}* (${unit.villageOrSchool}) mengonfirmasi telah selesai mengisi dan memperbarui data di Sistem Database Organisasi:\n• Ketua IPNU: ${unit.leaderIpnu || '-'}\n• Ketua IPPNU: ${unit.leaderIppnu || '-'}\n• Total Anggota Terdata: ${unitMembersCount} Kader\n• Total Pengurus: ${unitOfficersCount} Orang\n• Status SP: ${unit.spIpnuStatus === 'AKTIF' ? 'SP Sah & Aktif' : unit.spIpnuStatus}\n• Indeks Kelengkapan: *${unit.completenessScore}% (${unit.completenessGrade})*\n\nMohon kiranya dilakukan pengecekan dan verifikasi. Terima kasih.\n*Belajar, Berjuang, Bertaqwa!*`
@@ -56,9 +65,9 @@ export const BranchesDirectoryView: React.FC = () => {
     return `https://wa.me/${pacWaNumber}?text=${text}`;
   };
 
-  const isAdmin = currentUser?.role === 'super_admin' || currentUser?.role === 'admin_pac';
-  const isBranchUser = currentUser?.role === 'user_ranting' || currentUser?.role === 'user_pk';
-  const targetUnitId = currentUser?.targetUnitId;
+  const isAdmin = isAdminRole(currentUser);
+  const isBranchUser = isBranchRole(currentUser);
+  const targetUnitId = getUserScopeId(currentUser);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'ALL' | UnitType>('ALL');
@@ -93,8 +102,10 @@ export const BranchesDirectoryView: React.FC = () => {
     activitiesCount: 3,
   });
 
-  const availableUnits = isBranchUser && targetUnitId
-    ? units.filter((u) => u.id === targetUnitId)
+  const availableUnits = isBranchUser
+    ? targetUnitId
+      ? units.filter((u) => u.id === targetUnitId)
+      : []
     : units;
 
   const filteredUnits = availableUnits.filter((u) => {
@@ -133,6 +144,7 @@ export const BranchesDirectoryView: React.FC = () => {
   };
 
   const handleOpenEdit = (unit: UnitOrganization) => {
+    if (isBranchUser && unit.id !== targetUnitId) return;
     setSelectedUnit(unit);
     setFormUnit({
       name: unit.name,
@@ -158,27 +170,44 @@ export const BranchesDirectoryView: React.FC = () => {
   const handleSaveUnit = (e: React.FormEvent) => {
     e.preventDefault();
     if (selectedUnit) {
+      if (isBranchUser && selectedUnit.id !== targetUnitId) return;
       updateUnit(selectedUnit.id, formUnit);
     } else {
+      if (!isAdmin) return;
       addUnit(formUnit);
     }
     setIsAddModalOpen(false);
   };
 
   const handleOpenDetailModal = (unit: UnitOrganization) => {
+    if (isBranchUser && unit.id !== targetUnitId) return;
     setSelectedUnit(unit);
     setActiveDetailTab('profil');
     setDetailModalOpen(true);
   };
 
-  // Always resolve the live unit from units state so modal updates in real time
+  // Always resolve the live unit consistently by ID or name
   const liveSelectedUnit = selectedUnit
-    ? units.find((u) => u.id === selectedUnit.id) || selectedUnit
+    ? findUnitByIdentifier(availableUnits, selectedUnit.id) ||
+      findUnitByIdentifier(availableUnits, selectedUnit.name) ||
+      null
     : null;
 
   // Associated records for active detail unit
-  const activeMembers = liveSelectedUnit ? members.filter((m) => m.unitId === liveSelectedUnit.id) : [];
-  const activeOfficers = liveSelectedUnit ? officers.filter((o) => o.unitId === liveSelectedUnit.id) : [];
+  const activeMembers = liveSelectedUnit
+    ? members.filter(
+        (m) =>
+          m.unitId === liveSelectedUnit.id ||
+          (m.unitName && m.unitName.toLowerCase() === liveSelectedUnit.name.toLowerCase())
+      )
+    : [];
+  const activeOfficers = liveSelectedUnit
+    ? officers.filter(
+        (o) =>
+          o.unitId === liveSelectedUnit.id ||
+          (o.unitName && o.unitName.toLowerCase() === liveSelectedUnit.name.toLowerCase())
+      )
+    : [];
   const activeSps = liveSelectedUnit ? spDocuments.filter((s) => s.unitId === liveSelectedUnit.id) : [];
   const activeActs = liveSelectedUnit
     ? activities.filter(
@@ -614,24 +643,26 @@ export const BranchesDirectoryView: React.FC = () => {
                       .filter((a) => a.imageUrl || a.coverImage)
                       .map((act) => (
                         <div key={act.id} className="aspect-video bg-slate-100 rounded-xl border border-slate-200 overflow-hidden relative group">
-                          <img src={act.imageUrl || act.coverImage} alt={act.title} className="w-full h-full object-cover" />
+                          <img
+                            src={resolveImageUrl(act.imageUrl || act.coverImage, LOCAL_FALLBACK_IMAGES.activity)}
+                            alt={act.title}
+                            onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
+                            className="w-full h-full object-cover"
+                          />
                           <div className="absolute inset-x-0 bottom-0 bg-black/60 text-white p-1.5 text-[10px] font-medium truncate">
                             {act.title}
                           </div>
                         </div>
                       ))
                   ) : (
-                    <>
-                      <div className="aspect-video bg-slate-100 rounded-xl border border-slate-200 overflow-hidden">
-                        <img src="https://images.unsplash.com/photo-1524178232363-1fb2b075b655?auto=format&fit=crop&w=400&q=80" alt="Kegiatan" className="w-full h-full object-cover" />
-                      </div>
-                      <div className="aspect-video bg-slate-100 rounded-xl border border-slate-200 overflow-hidden">
-                        <img src="https://images.unsplash.com/photo-1517649763962-0c623266ddc0?auto=format&fit=crop&w=400&q=80" alt="Kegiatan" className="w-full h-full object-cover" />
-                      </div>
-                      <div className="aspect-video bg-slate-100 rounded-xl border border-slate-200 overflow-hidden">
-                        <img src="https://images.unsplash.com/photo-1531403009284-440f080d1e12?auto=format&fit=crop&w=400&q=80" alt="Kegiatan" className="w-full h-full object-cover" />
-                      </div>
-                    </>
+                    <div className="col-span-3 p-6 bg-slate-50 rounded-xl border border-slate-200 text-center text-slate-500">
+                      <img
+                        src={LOCAL_FALLBACK_IMAGES.activity}
+                        alt="Belum ada dokumentasi"
+                        className="w-40 aspect-video object-cover rounded-lg mx-auto mb-2 opacity-80"
+                      />
+                      Belum ada foto dokumentasi kegiatan yang diunggah untuk pangkalan ini.
+                    </div>
                   )}
                 </div>
               </div>

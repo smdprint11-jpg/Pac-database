@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" width="800" height="450" role="img" aria-label="Dokumentasi Kegiatan Pelajar NU Dukun">
+  <defs>
+    <linearGradient id="actBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#065f46"/>
+      <stop offset="55%" stop-color="#064e3b"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#actBg)"/>
+  <circle cx="680" cy="90" r="140" fill="#10b981" fill-opacity="0.14"/>
+  <circle cx="120" cy="390" r="160" fill="#34d399" fill-opacity="0.1"/>
+  <g transform="translate(400,205)">
+    <rect x="-42" y="-42" width="84" height="84" rx="22" fill="#ffffff" fill-opacity="0.12" stroke="#6ee7b7" stroke-opacity="0.35" stroke-width="2"/>
+    <text x="0" y="9" text-anchor="middle" font-family="Georgia, serif" font-size="28" font-weight="700" fill="#fde68a">NU</text>
+  </g>
+  <text x="400" y="290" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="22" font-weight="800" fill="#ecfdf5" letter-spacing="1">PELAJAR NU DUKUN</text>
+  <text x="400" y="320" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="500" fill="#a7f3d0">Dokumentasi Kegiatan Organisasi</text>
+</svg>

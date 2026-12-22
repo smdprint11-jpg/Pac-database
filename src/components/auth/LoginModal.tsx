@@ -65,7 +65,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
     if (!username.trim()) {
@@ -82,9 +82,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
     }
 
     setIsSubmitting(true);
-    setTimeout(() => {
-      const ok = login(username.trim(), password);
-      setIsSubmitting(false);
+    try {
+      const ok = await login(username.trim(), password);
       if (ok) {
         setUsername('');
         setPassword('');
@@ -94,7 +93,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
       } else {
         setErrorMsg('Kredensial tidak valid. Periksa kembali username dan kata sandi Anda.');
       }
-    }, 280);
+    } catch {
+      setErrorMsg('Gagal menghubungi server autentikasi. Silakan coba lagi.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const rantingUnits = units.filter((u) => u.type === 'RANTING');

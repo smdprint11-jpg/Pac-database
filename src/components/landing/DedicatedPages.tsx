@@ -19,6 +19,12 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { LeadershipSection } from './LeadershipSection';
+import {
+  getOfficerFallbackAvatar,
+  handleImageError,
+  LOCAL_FALLBACK_IMAGES,
+  resolveImageUrl,
+} from '../../utils/rbac';
 
 interface DedicatedPageProps {
   onBackHome: () => void;
@@ -112,11 +118,10 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
       roleTitle: ketuaIpnuOfficer?.position || 'Ketua PAC IPNU Dukun',
       fullName:
         ketuaIpnuOfficer?.fullName || activeLeaderIpnu?.name || 'M. Ainun Najib, S.Pd',
-      photo:
-        ketuaIpnuOfficer?.avatar ||
-        ketuaIpnuOfficer?.photoUrl ||
-        activeLeaderIpnu?.photo ||
-        'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=500&auto=format&fit=crop&q=80',
+      photo: resolveImageUrl(
+        ketuaIpnuOfficer?.avatar || ketuaIpnuOfficer?.photoUrl || activeLeaderIpnu?.photo,
+        LOCAL_FALLBACK_IMAGES.avatarIpnu
+      ),
       nia: ketuaIpnuOfficer?.nia || '13.07.05.2021.0001',
       period: ketuaIpnuOfficer?.period || activeLeaderIpnu?.period || cleanPeriod,
       originUnit: activeLeaderIpnu?.originUnit || 'PR IPNU Dukun',
@@ -137,11 +142,10 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
       roleTitle: ketuaIppnuOfficer?.position || 'Ketua PAC IPPNU Dukun',
       fullName:
         ketuaIppnuOfficer?.fullName || activeLeaderIppnu?.name || 'Fatimatus Zahro, S.Ag',
-      photo:
-        ketuaIppnuOfficer?.avatar ||
-        ketuaIppnuOfficer?.photoUrl ||
-        activeLeaderIppnu?.photo ||
-        'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=500&auto=format&fit=crop&q=80',
+      photo: resolveImageUrl(
+        ketuaIppnuOfficer?.avatar || ketuaIppnuOfficer?.photoUrl || activeLeaderIppnu?.photo,
+        LOCAL_FALLBACK_IMAGES.avatarIppnu
+      ),
       nia: ketuaIppnuOfficer?.nia || '23.07.05.2021.0002',
       period: ketuaIppnuOfficer?.period || activeLeaderIppnu?.period || cleanPeriod,
       originUnit: activeLeaderIppnu?.originUnit || 'PR IPPNU Sumber',
@@ -315,6 +319,7 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
                       <img
                         src={chair.photo}
                         alt={chair.fullName}
+                        onError={(e) => handleImageError(e, getOfficerFallbackAvatar(chair.organization))}
                         className="w-full h-full object-cover"
                       />
                       <span
@@ -427,11 +432,14 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
                   >
                     <div className="flex items-center gap-2 sm:gap-3 mb-1.5 sm:mb-2.5">
                       <img
-                        src={
-                          leader.photo ||
-                          'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80'
-                        }
+                        src={resolveImageUrl(
+                          leader.photo,
+                          getOfficerFallbackAvatar(leader.organization)
+                        )}
                         alt={leader.name}
+                        onError={(e) =>
+                          handleImageError(e, getOfficerFallbackAvatar(leader.organization))
+                        }
                         className="w-10 h-12 sm:w-14 sm:h-16 rounded-lg sm:rounded-xl object-cover border border-white shadow-xs shrink-0"
                       />
                       <div className="min-w-0">
@@ -644,8 +652,9 @@ export const PelindungPembinaDedicatedPage: React.FC<DedicatedPageProps> = ({
                   <div className="flex items-start gap-2 sm:gap-3.5 mb-2 sm:mb-3">
                     {item.photo ? (
                       <img
-                        src={item.photo}
+                        src={resolveImageUrl(item.photo, LOCAL_FALLBACK_IMAGES.avatarDefault)}
                         alt={item.fullName}
+                        onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.avatarDefault)}
                         className="w-10 h-10 sm:w-14 sm:h-14 rounded-xl sm:rounded-2xl object-cover border border-slate-200 shrink-0"
                       />
                     ) : (

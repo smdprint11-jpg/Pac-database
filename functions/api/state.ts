@@ -1,48 +1,27 @@
-import { PagesContext, STATE_KEYS, CORS_HEADERS } from './types.ts';
-
-async function ensureD1Tables(env: PagesContext['env']) {
-  if (!env.PAC_D1) return;
-  await env.PAC_D1
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS app_state_collections (
-        collection_key TEXT PRIMARY KEY,
-        data_json TEXT NOT NULL,
-        updated_at TEXT DEFAULT (datetime('now'))
-      )`
-    )
-    .run();
-
-  await env.PAC_D1
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS pac_officers (
-        id TEXT PRIMARY KEY,
-        full_name TEXT NOT NULL,
-        nia TEXT,
-        position TEXT NOT NULL,
-        department TEXT,
-        organization TEXT NOT NULL,
-        phone TEXT,
-        email TEXT,
-        photo_url TEXT,
-        period TEXT,
-        status TEXT DEFAULT 'Aktif',
-        unit_id TEXT,
-        unit_name TEXT,
-        order_index INTEGER DEFAULT 1,
-        bio TEXT,
-        updated_at TEXT DEFAULT (datetime('now'))
-      )`
-    )
-    .run();
-}
+import { ADMIN_ONLY_KEYS, BRANCH_SCOPED_KEYS, PagesContext, STATE_KEYS } from './types.ts';
+import {
+  buildCorsHeaders,
+  ensureD1Tables,
+  filterCollectionBySession,
+  getD1,
+  getKv,
+  getSession,
+  hashPasswordPbkdf2,
+  isAdminSession,
+  jsonResponse,
+  mergeBranchScopedCollection,
+  readCollection,
+  writeCollection,
+} from './_auth.ts';
 
 async function syncOfficersToD1(env: PagesContext['env'], officersData: unknown) {
-  if (!env.PAC_D1 || !Array.isArray(officersData)) return;
+  const d1 = getD1(env);
+  if (!d1 || !Array.isArray(officersData)) return;
   const statements = [];
   for (const off of officersData) {
     if (off && off.id && off.fullName) {
       statements.push(
-        env.PAC_D1
+        d1
           .prepare(
             `INSERT INTO pac_officers (
               id, full_name, nia, position, department, organization,
@@ -78,7 +57,7 @@ async function syncOfficersToD1(env: PagesContext['env'], officersData: unknown)
             off.photoUrl || off.avatar ? String(off.photoUrl || off.avatar) : null,
             off.period ? String(off.period) : null,
             off.status ? String(off.status) : 'Aktif',
-            off.unitId ? String(off.unitId) : null,
+            off.unitId || off.ranting_id ? String(off.unitId || off.ranting_id) : null,
             off.unitName ? String(off.unitName) : null,
             typeof off.orderIndex === 'number' ? off.orderIndex : 1,
             off.bio || off.description ? String(off.bio || off.description) : null
@@ -87,29 +66,55 @@ async function syncOfficersToD1(env: PagesContext['env'], officersData: unknown)
     }
   }
   if (statements.length > 0) {
-    await env.PAC_D1.batch(statements);
+    await d1.batch(statements);
   }
 }
 
-export async function onRequestOptions() {
-  return new Response(null, { status: 204, headers: CORS_HEADERS });
+async function hashIncomingUsers(incoming: unknown, existing: unknown): Promise<any[]> {
+  if (!Array.isArray(incoming)) return [];
+  const prevList = Array.isArray(existing) ? existing : [];
+  const result = [];
+  for (const user of incoming) {
+    if (!user || typeof user !== 'object') continue;
+    const prev = prevList.find((u: any) => String(u?.id) === String(user.id));
+    const nextUser: any = { ...user };
+    if (user.password && typeof user.password === 'string' && user.password.trim().length > 0) {
+      nextUser.passwordHash = await hashPasswordPbkdf2(user.password);
+      delete nextUser.password;
+    } else if (!nextUser.passwordHash && prev?.passwordHash) {
+      nextUser.passwordHash = prev.passwordHash;
+    } else if (!nextUser.passwordHash && prev?.password) {
+      nextUser.passwordHash = await hashPasswordPbkdf2(String(prev.password));
+    }
+    delete nextUser.password;
+    result.push(nextUser);
+  }
+  return result;
+}
+
+export async function onRequestOptions(context: PagesContext) {
+  return new Response(null, { status: 204, headers: buildCorsHeaders(context.request, context.env) });
 }
 
 export async function onRequestGet(context: PagesContext) {
-  const { env } = context;
+  const { request, env } = context;
   const collections: Record<string, unknown> = {};
   let sqlOfficers: unknown[] = [];
 
   try {
     await ensureD1Tables(env);
+    const session = await getSession(request, env);
+    const d1 = getD1(env);
+    const kv = getKv(env);
 
     // 1. Read from Cloudflare D1 if bound
-    if (env.PAC_D1) {
-      const { results } = await env.PAC_D1
+    if (d1) {
+      const { results } = await d1
         .prepare('SELECT collection_key, data_json FROM app_state_collections')
         .all<{ collection_key: string; data_json: string }>();
 
       for (const row of results || []) {
+        if (row.collection_key === 'currentUser') continue;
         try {
           collections[row.collection_key] = JSON.parse(row.data_json);
         } catch {
@@ -117,17 +122,29 @@ export async function onRequestGet(context: PagesContext) {
         }
       }
 
-      const offRes = await env.PAC_D1
-        .prepare('SELECT * FROM pac_officers ORDER BY order_index ASC')
-        .all();
-      sqlOfficers = offRes.results || [];
+      if (session && !isAdminSession(session)) {
+        if (session.scopeId) {
+          const offRes = await d1
+            .prepare('SELECT * FROM pac_officers WHERE unit_id = ? ORDER BY order_index ASC')
+            .bind(session.scopeId)
+            .all();
+          sqlOfficers = offRes.results || [];
+        } else {
+          sqlOfficers = [];
+        }
+      } else {
+        const offRes = await d1
+          .prepare('SELECT * FROM pac_officers ORDER BY order_index ASC')
+          .all();
+        sqlOfficers = offRes.results || [];
+      }
     }
 
     // 2. Read/merge from Cloudflare KV if bound
-    if (env.PAC_KV) {
+    if (kv) {
       for (const key of STATE_KEYS) {
         if (collections[key] === undefined) {
-          const kvVal = await env.PAC_KV.get(`pac_state:${key}`, { type: 'json' });
+          const kvVal = await readCollection(env, key);
           if (kvVal !== null && kvVal !== undefined) {
             collections[key] = kvVal;
           }
@@ -135,18 +152,34 @@ export async function onRequestGet(context: PagesContext) {
       }
     }
 
-    return new Response(
-      JSON.stringify({
-        collections,
+    // 3. Apply strict RBAC filtering & strip sensitive fields (passwords, users, logs)
+    const filteredCollections: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(collections)) {
+      if (key === 'currentUser') continue;
+      const filtered = filterCollectionBySession(key, val, session);
+      if (filtered !== undefined) {
+        filteredCollections[key] = filtered;
+      }
+    }
+
+    return jsonResponse(
+      request,
+      {
+        collections: filteredCollections,
         sqlOfficers,
+        role: session ? session.canonicalRole : 'public',
+        scopeId: session ? session.scopeId : null,
         engine: 'cloudflare-pages-kv-d1',
-      }),
-      { status: 200, headers: CORS_HEADERS }
+      },
+      200,
+      env
     );
   } catch (error: any) {
-    return new Response(
-      JSON.stringify({ error: error.message || 'Failed to load state from KV/D1' }),
-      { status: 500, headers: CORS_HEADERS }
+    return jsonResponse(
+      request,
+      { error: error?.message || 'Failed to load state from KV/D1' },
+      500,
+      env
     );
   }
 }
@@ -161,64 +194,118 @@ export async function onRequestPost(context: PagesContext) {
       collections?: Record<string, unknown>;
     };
 
-    const savePair = async (key: string, val: unknown) => {
-      const serialized = JSON.stringify(val);
+    const session = await getSession(request, env);
 
-      // Write to Cloudflare KV
-      if (env.PAC_KV) {
-        await env.PAC_KV.put(`pac_state:${key}`, serialized);
+    // One-time initial bootstrap only when database is completely empty
+    const existingUsers = await readCollection(env, 'users');
+    const isInitialBootstrap =
+      !existingUsers &&
+      body.collections &&
+      typeof body.collections === 'object' &&
+      !session;
+
+    if (!session && !isInitialBootstrap) {
+      return jsonResponse(
+        request,
+        { error: 'Autentikasi diperlukan (401): Silakan login terlebih dahulu.' },
+        401,
+        env
+      );
+    }
+
+    const savePair = async (key: string, val: unknown): Promise<{ ok: boolean; status?: number; error?: string }> => {
+      if (key === 'currentUser') {
+        return { ok: true };
       }
 
-      // Write to Cloudflare D1
-      if (env.PAC_D1) {
-        await env.PAC_D1
-          .prepare(
-            `INSERT INTO app_state_collections (collection_key, data_json, updated_at)
-             VALUES (?, ?, datetime('now'))
-             ON CONFLICT(collection_key) DO UPDATE SET
-               data_json = excluded.data_json,
-               updated_at = datetime('now')`
-          )
-          .bind(key, serialized)
-          .run();
+      if (isInitialBootstrap) {
+        const finalVal = key === 'users' ? await hashIncomingUsers(val, []) : val;
+        await writeCollection(env, key, finalVal);
+        if (key === 'officers') await syncOfficersToD1(env, finalVal);
+        return { ok: true };
       }
 
+      if (!session) {
+        return { ok: false, status: 401, error: 'Sesi tidak valid.' };
+      }
+
+      if (ADMIN_ONLY_KEYS.has(key) && !isAdminSession(session)) {
+        return {
+          ok: false,
+          status: 403,
+          error: `Akses ditolak (403): Hanya admin yang dapat mengubah koleksi ${key}.`,
+        };
+      }
+
+      if (key === 'users') {
+        const hashedUsers = await hashIncomingUsers(val, existingUsers);
+        await writeCollection(env, 'users', hashedUsers);
+        return { ok: true };
+      }
+
+      if (!isAdminSession(session) && BRANCH_SCOPED_KEYS.has(key)) {
+        const existingCol = await readCollection(env, key);
+        const scoped = mergeBranchScopedCollection(key, existingCol, val, session);
+        if (!scoped.ok) {
+          return { ok: false, status: 403, error: scoped.error };
+        }
+        await writeCollection(env, key, scoped.merged);
+        if (key === 'officers') {
+          await syncOfficersToD1(env, scoped.merged);
+        }
+        return { ok: true };
+      }
+
+      if (!isAdminSession(session)) {
+        return {
+          ok: false,
+          status: 403,
+          error: `Akses ditolak (403): Anda tidak memiliki izin untuk mengubah ${key}.`,
+        };
+      }
+
+      await writeCollection(env, key, val);
       if (key === 'officers') {
         await syncOfficersToD1(env, val);
       }
+      return { ok: true };
     };
 
     if (body.collections && typeof body.collections === 'object') {
       for (const [k, v] of Object.entries(body.collections)) {
-        await savePair(k, v);
+        const res = await savePair(k, v);
+        if (!res.ok) {
+          return jsonResponse(request, { error: res.error }, res.status || 403, env);
+        }
       }
-      return new Response(
-        JSON.stringify({ ok: true, updatedAt: new Date().toISOString() }),
-        { status: 200, headers: CORS_HEADERS }
-      );
+      return jsonResponse(request, { ok: true, updatedAt: new Date().toISOString() }, 200, env);
     }
 
     if (!body.collectionKey || body.data === undefined) {
-      return new Response(
-        JSON.stringify({ error: 'collectionKey and data are required' }),
-        { status: 400, headers: CORS_HEADERS }
-      );
+      return jsonResponse(request, { error: 'collectionKey and data are required' }, 400, env);
     }
 
-    await savePair(body.collectionKey, body.data);
+    const res = await savePair(body.collectionKey, body.data);
+    if (!res.ok) {
+      return jsonResponse(request, { error: res.error }, res.status || 403, env);
+    }
 
-    return new Response(
-      JSON.stringify({
+    return jsonResponse(
+      request,
+      {
         ok: true,
         collectionKey: body.collectionKey,
         updatedAt: new Date().toISOString(),
-      }),
-      { status: 200, headers: CORS_HEADERS }
+      },
+      200,
+      env
     );
   } catch (error: any) {
-    return new Response(
-      JSON.stringify({ error: error.message || 'Failed to save state to KV/D1' }),
-      { status: 500, headers: CORS_HEADERS }
+    return jsonResponse(
+      request,
+      { error: error?.message || 'Failed to save state to KV/D1' },
+      500,
+      env
     );
   }
 }

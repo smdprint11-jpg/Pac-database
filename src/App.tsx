@@ -53,14 +53,17 @@ const MainApp: React.FC = () => {
     }, 220);
   };
 
-  // If URL has ?view=dashboard or hash #dashboard / #login / #profil-pac / #pelindung-pembina
+  // If URL has hash #dashboard / #login / #profil-pac / #pelindung-pembina
   useEffect(() => {
     const handleHash = () => {
       const hash = window.location.hash;
       if (hash === '#login') {
         setIsLoginModalOpen(true);
-      } else if (hash === '#dashboard' && currentUser) {
+      } else if ((hash === '#dashboard' || hash === '#admin' || hash === '#settings') && currentUser) {
         setViewMode('dashboard');
+      } else if (hash === '#dashboard' || hash === '#admin' || hash === '#settings') {
+        setViewMode('landing');
+        setIsLoginModalOpen(true);
       } else if (hash === '#profil-pac') {
         setViewMode('landing');
         handleSmoothPageChange('profil-pac');

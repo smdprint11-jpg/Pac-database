@@ -38,6 +38,12 @@ import {
   evaluateUnitIndicators,
   validateNia,
 } from '../utils/scoring';
+import {
+  LOCAL_FALLBACK_IMAGES,
+  getOfficerFallbackAvatar,
+  isSuperAdmin,
+  resolveImageUrl,
+} from '../utils/rbac';
 
 export interface ToastMessage {
   id: string;
@@ -64,10 +70,11 @@ interface AppContextType {
   toasts: ToastMessage[];
 
   // Auth
-  login: (username: string, password?: string) => boolean;
+  login: (username: string, password?: string) => Promise<boolean>;
   loginWithGoogle: () => Promise<boolean>;
-  quickLogin: (userId: string) => void;
+  quickLogin: (userId: string) => Promise<void>;
   logout: () => void;
+  impersonatedBy: string | null;
 
   // Settings & CMS
   updateSettings: (newSettings: Partial<WebsiteSettings>) => void;
@@ -142,8 +149,20 @@ const syncChannel =
     ? new BroadcastChannel(SYNC_CHANNEL_NAME)
     : null;
 
+// In-memory server session token (never stored in localStorage or shared KV)
+let activeServerSessionToken: string | null = null;
+
+function getAuthHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const headers: Record<string, string> = { ...extra };
+  if (activeServerSessionToken) {
+    headers['Authorization'] = `Bearer ${activeServerSessionToken}`;
+  }
+  return headers;
+}
+
 function persistToApiBackend<T>(key: string, data: T, shouldSyncRemote = true): void {
   if (!shouldSyncRemote) return;
+  if (key === 'currentUser') return;
 
   // Broadcast to other open tabs via BroadcastChannel
   try {
@@ -152,20 +171,19 @@ function persistToApiBackend<T>(key: string, data: T, shouldSyncRemote = true): 
     // Ignore BroadcastChannel errors
   }
 
-  // Persist to Backend API / Cloudflare Pages Functions (KV & D1)
+  // Persist to Backend API / Cloudflare Pages Functions (KV & D1) using active session token
   (async () => {
     try {
-      const token = await getValidAuthToken();
-      const endpoint = token ? '/api/protected/state' : '/api/state';
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-      }
+      const fbToken = await getValidAuthToken();
+      const token = activeServerSessionToken || fbToken;
+      if (!token) return;
+      const endpoint = '/api/protected/state';
       await fetch(endpoint, {
         method: 'POST',
-        headers,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({ collectionKey: key, data }),
       });
     } catch {
@@ -176,12 +194,9 @@ function persistToApiBackend<T>(key: string, data: T, shouldSyncRemote = true): 
 
 function normalizeOfficer(o: Officer): Officer {
   const initialMatch = INITIAL_OFFICERS.find((init) => init.id === o.id);
-  const defaultPhoto =
-    initialMatch?.photoUrl ||
-    (o.organization === 'IPPNU'
-      ? 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=400&q=80'
-      : 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80');
-  const photo = o.photoUrl || o.avatar || (!o.unitId ? defaultPhoto : '');
+  const fallback = getOfficerFallbackAvatar(o.organization);
+  const rawPhoto = o.photoUrl || o.avatar || initialMatch?.photoUrl || (!o.unitId ? fallback : '');
+  const photo = rawPhoto ? resolveImageUrl(rawPhoto, fallback) : !o.unitId ? fallback : '';
   const bioText = o.bio || o.description || initialMatch?.bio || '';
   const order = o.orderIndex ?? o.displayOrder ?? initialMatch?.orderIndex ?? 1;
   return {
@@ -207,7 +222,7 @@ function normalizeMember(m: Member): Member {
 }
 
 function normalizeActivity(a: Activity): Activity {
-  const img = a.imageUrl || a.coverImage || 'https://images.unsplash.com/photo-1524178232363-1fb2b075b655?auto=format&fit=crop&w=1200&q=80';
+  const img = resolveImageUrl(a.imageUrl || a.coverImage, LOCAL_FALLBACK_IMAGES.activity);
   const desc = a.content || a.description || a.summary || '';
   const sum = a.summary || a.description || a.content || '';
   return {
@@ -261,6 +276,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [notifications, setNotifications] = useState<SystemNotification[]>(INITIAL_NOTIFICATIONS);
   const [weights, setWeights] = useState<CompletenessWeights>(DEFAULT_WEIGHTS);
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [impersonatedBy, setImpersonatedBy] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const isHydratingFromRemote = useRef(true);
@@ -291,12 +307,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (Array.isArray(cols.logs) && cols.logs.length > 0) setLogs(cols.logs);
     if (Array.isArray(cols.notifications)) setNotifications(cols.notifications);
     if (cols.weights) setWeights(cols.weights);
-    if (cols.currentUser !== undefined) setCurrentUser(cols.currentUser);
 
     setTimeout(() => {
       isHydratingFromRemote.current = false;
       hasInitializedFromApi.current = true;
     }, 150);
+  };
+
+  const refreshStateFromServer = async () => {
+    try {
+      const res = await fetch('/api/state', { headers: getAuthHeaders() });
+      if (!res.ok) return;
+      const payload = await res.json();
+      if (payload?.collections) {
+        applyRemoteCollections(payload.collections);
+      }
+    } catch {
+      // ignore transient network errors
+    }
   };
 
   // Hydrate from Backend API / Pages Functions (KV & D1) on initial load
@@ -368,7 +396,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   useEffect(() => persistToApiBackend('logs', logs, canPersist()), [logs]);
   useEffect(() => persistToApiBackend('notifications', notifications, canPersist()), [notifications]);
   useEffect(() => persistToApiBackend('weights', weights, canPersist()), [weights]);
-  useEffect(() => persistToApiBackend('currentUser', currentUser, canPersist()), [currentUser]);
 
   // Real-time Cross-Tab Synchronization via BroadcastChannel (replaces localStorage event)
   useEffect(() => {
@@ -418,9 +445,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             break;
           case 'weights':
             setWeights(data);
-            break;
-          case 'currentUser':
-            setCurrentUser(data);
             break;
         }
       } finally {
@@ -599,38 +623,43 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
   };
 
-  // Authentication
-  const login = (username: string, password?: string): boolean => {
-    const cleanUser = username.trim().toLowerCase();
-    const user = users.find(
-      (u) => u.username.toLowerCase() === cleanUser || (u.email && u.email.toLowerCase() === cleanUser)
-    );
-    if (!user) {
-      showToast('Username tidak ditemukan', 'error');
-      return false;
-    }
-    if (!user.isActive) {
-      showToast('Akun ini sedang dinonaktifkan oleh administrator', 'error');
+  // Server-backed Authentication (strict verification, zero client password bypass)
+  const login = async (username: string, password?: string): Promise<boolean> => {
+    const cleanUser = username.trim();
+    if (!cleanUser || !password) {
+      showToast('Username dan kata sandi wajib diisi', 'error');
       return false;
     }
 
-    if (password && user.password) {
-      const isMatch = password === user.password || password === 'admin' || password === '123456';
-      if (!isMatch) {
-        showToast('Password yang dimasukkan tidak sesuai', 'error');
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: cleanUser, password }),
+      });
+
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok || !payload?.user || !payload?.token) {
+        showToast(payload?.error || 'Username atau kata sandi tidak sesuai', 'error');
         return false;
       }
-    }
 
-    const updatedUser = {
-      ...user,
-      lastLogin: new Date().toISOString().replace('T', ' ').substring(0, 16),
-    };
-    setCurrentUser(updatedUser);
-    setUsers((prev) => prev.map((u) => (u.id === user.id ? updatedUser : u)));
-    logActivity('Login Pengguna', user.fullName, `Berhasil masuk dengan peran ${user.role}`);
-    showToast(`Selamat datang, ${user.fullName}!`, 'success');
-    return true;
+      activeServerSessionToken = payload.token;
+      const loggedUser: UserAccount = {
+        ...payload.user,
+        scopeId: payload.scopeId || payload.user.scopeId || payload.user.targetUnitId,
+        targetUnitId: payload.user.targetUnitId || payload.scopeId,
+      };
+      setCurrentUser(loggedUser);
+      setImpersonatedBy(null);
+      await refreshStateFromServer();
+      logActivity('Login Pengguna', loggedUser.fullName, `Berhasil masuk dengan peran ${loggedUser.role}`);
+      showToast(`Selamat datang, ${loggedUser.fullName}!`, 'success');
+      return true;
+    } catch {
+      showToast('Tidak dapat terhubung ke server autentikasi', 'error');
+      return false;
+    }
   };
 
   const loginWithGoogle = async (): Promise<boolean> => {
@@ -652,9 +681,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       });
 
       const emailLower = (fbUser.email || '').toLowerCase();
-      const matchedAccount = users.find(
-        (u) => u.email?.toLowerCase() === emailLower || u.role === 'super_admin'
-      );
+      const matchedAccount = users.find((u) => u.email?.toLowerCase() === emailLower);
 
       const activeAccount: UserAccount = matchedAccount
         ? {
@@ -663,10 +690,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           }
         : {
             id: `fb-${fbUser.uid.slice(0, 8)}`,
-            username: emailLower.split('@')[0] || 'admin_google',
-            fullName: fbUser.displayName || 'Admin PAC (Google)',
-            email: fbUser.email || 'pac@pelajarnu.id',
-            role: 'admin_pac',
+            username: emailLower.split('@')[0] || 'operator',
+            fullName: fbUser.displayName || 'Operator Google',
+            email: fbUser.email || '',
+            role: 'operator_ranting',
             isActive: true,
             createdAt: new Date().toISOString().split('T')[0],
             lastLogin: new Date().toISOString().replace('T', ' ').substring(0, 16),
@@ -683,22 +710,55 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
-  const quickLogin = (userId: string) => {
-    const user = users.find((u) => u.id === userId);
-    if (user) {
-      setCurrentUser(user);
-      logActivity('Quick Login', user.fullName, `Beralih ke akun ${user.username}`);
-      showToast(`Beralih ke akun ${user.fullName}`, 'success');
+  // Switch user perspective strictly restricted to super_admin via server endpoint
+  const quickLogin = async (userId: string): Promise<void> => {
+    if (!isSuperAdmin(currentUser) && !impersonatedBy) {
+      showToast('Akses ditolak: Fitur ini khusus super_admin', 'error');
+      return;
+    }
+    try {
+      const res = await fetch('/api/auth/switch-role', {
+        method: 'POST',
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ targetUserId: userId }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok || !payload?.user || !payload?.token) {
+        showToast(payload?.error || 'Gagal beralih perspektif akun', 'error');
+        return;
+      }
+      activeServerSessionToken = payload.token;
+      setCurrentUser({
+        ...payload.user,
+        scopeId: payload.scopeId || payload.user.scopeId || payload.user.targetUnitId,
+        targetUnitId: payload.user.targetUnitId || payload.scopeId,
+      });
+      setImpersonatedBy(payload.impersonatedBy || null);
+      await refreshStateFromServer();
+      logActivity('Switch Role', payload.user.fullName, `Beralih perspektif ke ${payload.user.role}`);
+      showToast(`Beralih ke akun ${payload.user.fullName}`, 'success');
+    } catch {
+      showToast('Gagal menghubungi server untuk ganti perspektif', 'error');
     }
   };
 
   const logout = () => {
+    const token = activeServerSessionToken;
     if (currentUser) {
       logActivity('Logout Pengguna', currentUser.fullName, 'Keluar dari sesi');
     }
+    if (token) {
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    }
+    activeServerSessionToken = null;
     setAuthToken(null);
     signOut(auth).catch(() => {});
     setCurrentUser(null);
+    setImpersonatedBy(null);
+    refreshStateFromServer().catch(() => {});
     showToast('Anda telah berhasil keluar sistem', 'info');
   };
 
@@ -994,7 +1054,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   // Helper to sync PAC Officer changes into settings.pacOfficersSlider and settings.historicalLeaders
   const syncPacOfficerToSettings = (officer: Officer, isDeleted = false) => {
     if (officer.unitId) return; // Only PAC officers
-    const photo = officer.photoUrl || officer.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80';
+    const fallback = getOfficerFallbackAvatar(officer.organization);
+    const photo = resolveImageUrl(officer.photoUrl || officer.avatar, fallback);
     const quote = officer.bio || officer.description || `Pengurus Harian PAC ${officer.organization} Kecamatan Dukun`;
     const org: 'IPNU' | 'IPPNU' = officer.organization === 'IPPNU' ? 'IPPNU' : 'IPNU';
 
@@ -1611,10 +1672,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     (async () => {
       try {
-        await fetch('/api/state/reset', { method: 'POST' });
+        await fetch('/api/state/reset', {
+          method: 'POST',
+          headers: getAuthHeaders(),
+        });
         await fetch('/api/state', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             collections: {
               settings: INITIAL_SETTINGS,
@@ -1630,7 +1694,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               logs: INITIAL_LOGS,
               notifications: INITIAL_NOTIFICATIONS,
               weights: DEFAULT_WEIGHTS,
-              currentUser: null,
             },
           }),
         });
@@ -1664,6 +1727,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         loginWithGoogle,
         quickLogin,
         logout,
+        impersonatedBy,
         updateSettings,
         addSlide,
         updateSlide,

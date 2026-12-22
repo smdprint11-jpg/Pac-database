@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Menu, X, LogIn, ChevronRight, ChevronDown, BookOpen, ShieldCheck, Home } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import {
+  handleImageError,
+  LOCAL_FALLBACK_IMAGES,
+  resolveImageUrl,
+} from '../../utils/rbac';
 
 interface NavbarProps {
   onOpenLogin: () => void;
@@ -133,8 +138,9 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             {appLogo ? (
               <img
-                src={appLogo}
+                src={resolveImageUrl(appLogo, LOCAL_FALLBACK_IMAGES.logo)}
                 alt={brandTitle}
+                onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.logo)}
                 className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl object-contain shadow-sm group-hover:scale-105 transition-transform"
               />
             ) : (

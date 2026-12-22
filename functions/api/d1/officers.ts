@@ -1,50 +1,112 @@
-import { PagesContext, CORS_HEADERS } from '../types.ts';
+import { PagesContext } from '../types.ts';
+import {
+  buildCorsHeaders,
+  ensureD1Tables,
+  getD1,
+  getSession,
+  isAdminSession,
+  jsonResponse,
+} from '../_auth.ts';
 
-export async function onRequestOptions() {
-  return new Response(null, { status: 204, headers: CORS_HEADERS });
+export async function onRequestOptions(context: PagesContext) {
+  return new Response(null, { status: 204, headers: buildCorsHeaders(context.request, context.env) });
 }
 
 export async function onRequestGet(context: PagesContext) {
-  const { env } = context;
+  const { request, env } = context;
   try {
-    if (!env.PAC_D1) {
-      return new Response(JSON.stringify({ results: [] }), {
-        status: 200,
-        headers: CORS_HEADERS,
-      });
+    const d1 = getD1(env);
+    if (!d1) {
+      return jsonResponse(request, { results: [] }, 200, env);
     }
-    const { results } = await env.PAC_D1
-      .prepare('SELECT * FROM pac_officers ORDER BY order_index ASC')
-      .all();
-    return new Response(JSON.stringify({ results }), {
-      status: 200,
-      headers: CORS_HEADERS,
-    });
+    await ensureD1Tables(env);
+    const session = await getSession(request, env);
+
+    // Branch operator strictly locked to their own ranting/PK scopeId
+    if (session && !isAdminSession(session)) {
+      if (!session.scopeId) {
+        return jsonResponse(request, { results: [] }, 200, env);
+      }
+      const { results } = await d1
+        .prepare('SELECT * FROM pac_officers WHERE unit_id = ? ORDER BY order_index ASC')
+        .bind(session.scopeId)
+        .all();
+      return jsonResponse(request, { results }, 200, env);
+    }
+
+    // Admin sees all (or optional ranting_id filter); public sees PAC-level officers only
+    const reqUrl = new URL(request.url);
+    const filterRanting = reqUrl.searchParams.get('ranting_id') || reqUrl.searchParams.get('unitId');
+    if (filterRanting) {
+      const { results } = await d1
+        .prepare('SELECT * FROM pac_officers WHERE unit_id = ? ORDER BY order_index ASC')
+        .bind(filterRanting)
+        .all();
+      return jsonResponse(request, { results }, 200, env);
+    }
+
+    const { results } = session && isAdminSession(session)
+      ? await d1.prepare('SELECT * FROM pac_officers ORDER BY order_index ASC').all()
+      : await d1.prepare("SELECT * FROM pac_officers WHERE unit_id IS NULL OR unit_id = '' ORDER BY order_index ASC").all();
+
+    return jsonResponse(request, { results }, 200, env);
   } catch (error: any) {
-    return new Response(
-      JSON.stringify({ error: error.message || 'Failed to query D1 officers' }),
-      { status: 500, headers: CORS_HEADERS }
-    );
+    return jsonResponse(request, { error: error?.message || 'Failed to query D1 officers' }, 500, env);
   }
 }
 
 export async function onRequestPost(context: PagesContext) {
   const { request, env } = context;
+  const session = await getSession(request, env);
+  if (!session) {
+    return jsonResponse(request, { error: 'Autentikasi diperlukan (401)' }, 401, env);
+  }
+
   try {
-    if (!env.PAC_D1) {
-      return new Response(JSON.stringify({ error: 'D1 binding PAC_D1 not configured' }), {
-        status: 500,
-        headers: CORS_HEADERS,
-      });
+    const d1 = getD1(env);
+    if (!d1) {
+      return jsonResponse(request, { error: 'D1 binding not configured' }, 500, env);
     }
+    await ensureD1Tables(env);
+
     const off = (await request.json()) as any;
     if (!off || !off.id || !off.fullName) {
-      return new Response(JSON.stringify({ error: 'id and fullName are required' }), {
-        status: 400,
-        headers: CORS_HEADERS,
-      });
+      return jsonResponse(request, { error: 'id and fullName are required' }, 400, env);
     }
-    await env.PAC_D1
+
+    let unitId = off.unitId || off.ranting_id ? String(off.unitId || off.ranting_id) : null;
+    let unitName = off.unitName ? String(off.unitName) : null;
+
+    if (!isAdminSession(session)) {
+      if (!session.scopeId) {
+        return jsonResponse(request, { error: 'Akses ditolak (403): Akun tidak memiliki scopeId.' }, 403, env);
+      }
+      if (unitId && unitId !== session.scopeId) {
+        return jsonResponse(
+          request,
+          { error: 'Akses ditolak (403): Tidak dapat menambah/mengubah pengurus ranting lain.' },
+          403,
+          env
+        );
+      }
+      // Verify existing record ownership before update
+      const existing = await d1
+        .prepare('SELECT unit_id FROM pac_officers WHERE id = ?')
+        .bind(String(off.id))
+        .first<{ unit_id: string | null }>();
+      if (existing && String(existing.unit_id || '') !== session.scopeId) {
+        return jsonResponse(
+          request,
+          { error: 'Akses ditolak (403): Pengurus ini milik unit lain.' },
+          403,
+          env
+        );
+      }
+      unitId = session.scopeId;
+      unitName = session.unitName || unitName;
+    }
+
+    await d1
       .prepare(
         `INSERT INTO pac_officers (
           id, full_name, nia, position, department, organization,
@@ -80,21 +142,15 @@ export async function onRequestPost(context: PagesContext) {
         off.photoUrl || off.avatar ? String(off.photoUrl || off.avatar) : null,
         off.period ? String(off.period) : null,
         off.status ? String(off.status) : 'Aktif',
-        off.unitId ? String(off.unitId) : null,
-        off.unitName ? String(off.unitName) : null,
+        unitId,
+        unitName,
         typeof off.orderIndex === 'number' ? off.orderIndex : 1,
         off.bio || off.description ? String(off.bio || off.description) : null
       )
       .run();
 
-    return new Response(JSON.stringify({ ok: true, id: off.id }), {
-      status: 200,
-      headers: CORS_HEADERS,
-    });
+    return jsonResponse(request, { ok: true, id: off.id, unitId }, 200, env);
   } catch (error: any) {
-    return new Response(
-      JSON.stringify({ error: error.message || 'Failed to save officer to D1' }),
-      { status: 500, headers: CORS_HEADERS }
-    );
+    return jsonResponse(request, { error: error?.message || 'Failed to save officer to D1' }, 500, env);
   }
 }

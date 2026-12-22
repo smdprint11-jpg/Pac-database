@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" role="img" aria-label="Avatar Pengurus IPNU">
+  <defs>
+    <linearGradient id="bgIpnu" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#047857"/>
+      <stop offset="100%" stop-color="#064e3b"/>
+    </linearGradient>
+  </defs>
+  <rect width="240" height="240" rx="28" fill="url(#bgIpnu)"/>
+  <circle cx="120" cy="88" r="38" fill="#d1fae5" fill-opacity="0.92"/>
+  <path d="M52 212c0-38 30-66 68-66s68 28 68 66" fill="#d1fae5" fill-opacity="0.92"/>
+  <rect x="64" y="20" width="112" height="24" rx="12" fill="#065f46" fill-opacity="0.75" stroke="#34d399" stroke-opacity="0.5"/>
+  <text x="120" y="36" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="700" fill="#ecfdf5" letter-spacing="1.5">IPNU</text>
+</svg>

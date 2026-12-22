@@ -14,6 +14,12 @@ import {
   GraduationCap,
   ExternalLink,
 } from 'lucide-react';
+import {
+  getOfficerFallbackAvatar,
+  handleImageError,
+  LOCAL_FALLBACK_IMAGES,
+  resolveImageUrl,
+} from '../../utils/rbac';
 
 interface AboutSectionProps {
   onOpenDedicatedPage?: (page: 'profil-pac' | 'pelindung-pembina') => void;
@@ -274,8 +280,9 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                     <div className="relative shrink-0">
                       {leader.photo ? (
                         <img
-                          src={leader.photo}
+                          src={resolveImageUrl(leader.photo, getOfficerFallbackAvatar(leader.organization))}
                           alt={leader.name}
+                          onError={(e) => handleImageError(e, getOfficerFallbackAvatar(leader.organization))}
                           className="w-9 h-11 sm:w-14 sm:h-16 rounded-lg sm:rounded-xl object-cover border border-emerald-400/40"
                         />
                       ) : (
@@ -409,8 +416,9 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                     <div className="flex items-center gap-2 min-w-0">
                       {item.photo ? (
                         <img
-                          src={item.photo}
+                          src={resolveImageUrl(item.photo, LOCAL_FALLBACK_IMAGES.avatarDefault)}
                           alt={item.fullName}
+                          onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.avatarDefault)}
                           className="w-8 h-8 sm:w-11 sm:h-11 rounded-lg sm:rounded-xl object-cover border border-emerald-500/20 shrink-0"
                         />
                       ) : (
