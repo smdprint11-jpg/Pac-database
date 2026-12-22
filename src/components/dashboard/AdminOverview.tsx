@@ -1,9 +1,11 @@
-import React, { useState, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
+import { getActiveStatusBadge } from '../../utils/scoring';
 import {
   Building2,
   Users,
   FileText,
+  Calendar,
   AlertTriangle,
   ArrowRight,
   School,
@@ -20,82 +22,92 @@ import {
   Pie,
   Cell,
 } from 'recharts';
-import {
-  getOfficerFallbackAvatar,
-  handleImageError,
-  resolveImageUrl,
-} from '../../utils/rbac';
 
 interface AdminOverviewProps {
   onNavigateTab: (tab: string) => void;
 }
 
 export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) => {
-  const { units, members, officers, spDocuments, activities, logs } = useApp();
-  const [feedTab, setFeedTab] = useState<'logs' | 'officers'>('logs');
+  const { units, members, officers, spDocuments, activities } = useApp();
 
-  const rantingList = units.filter((u) => u.type === 'RANTING');
   const pkList = units.filter((u) => u.type === 'KOMISARIAT');
-  const activeRanting = rantingList.filter((u) => u.activeStatus === 'AKTIF');
+  const activeUnits = units.filter((u) => u.activeStatus === 'AKTIF');
+  const attentionUnits = units.filter((u) => u.activeStatus === 'PERLU_PERHATIAN');
+  const inactiveUnits = units.filter((u) => u.activeStatus === 'TIDAK_AKTIF');
   const pendingSps = spDocuments.filter((s) => s.status === 'MENUNGGU_VERIFIKASI');
+  const activeSps = spDocuments.filter((s) => s.status === 'AKTIF');
+
   const totalUnitMembers = useMemo(() => {
     const sum = units.reduce((acc, u) => acc + (Number(u.membersCount) || 0), 0);
     return Math.max(sum, members.length);
   }, [units, members.length]);
 
-  // Top 3 units for clean progress cards (Reference 2 style)
-  const topProgressUnits = useMemo(
+  const avgCompleteness = useMemo(() => {
+    if (units.length === 0) return 0;
+    const sum = units.reduce((acc, u) => acc + (Number(u.completenessScore) || 0), 0);
+    return Math.round(sum / units.length);
+  }, [units]);
+
+  // Stacked Bar Chart Data: Anggota + Pengurus per unit
+  const stackedData = useMemo(
     () =>
       [...units]
-        .sort((a, b) => b.completenessScore - a.completenessScore)
-        .slice(0, 3),
+        .sort((a, b) => b.membersCount + b.officersCount - (a.membersCount + a.officersCount))
+        .slice(0, 7)
+        .map((u) => ({
+          name: u.name
+            .replace(/^PR IPNU IPPNU\s+/i, '')
+            .replace(/^PK IPNU IPPNU\s+/i, 'PK ')
+            .slice(0, 10),
+          anggota: u.membersCount,
+          pengurus: u.officersCount,
+        })),
     [units]
   );
 
-  // Chart 1: Members & Officers per unit
-  const memberData = [...units]
-    .sort((a, b) => b.membersCount - a.membersCount)
-    .slice(0, 7)
-    .map((u) => ({
-      name: u.name
-        .replace(/^PR IPNU IPPNU\s+/i, '')
-        .replace(/^PK IPNU IPPNU\s+/i, 'PK ')
-        .slice(0, 12),
-      anggota: u.membersCount,
-      pengurus: u.officersCount,
-    }));
+  // Donut Chart Data with calm NU-emerald palette
+  const statusPieData = useMemo(() => {
+    const raw = [
+      { name: 'Aktif', value: activeUnits.length, color: '#0F6B43' },
+      { name: 'Perhatian', value: attentionUnits.length, color: '#D4A137' },
+      { name: 'Nonaktif', value: inactiveUnits.length, color: '#64A38A' },
+    ];
+    return raw.filter((d) => d.value > 0);
+  }, [activeUnits.length, attentionUnits.length, inactiveUnits.length]);
 
-  // Chart 2: Completeness ranking
-  const completenessData = [...units]
-    .sort((a, b) => b.completenessScore - a.completenessScore)
-    .slice(0, 6)
-    .map((u) => ({
-      name: u.name
-        .replace(/^PR IPNU IPPNU\s+/i, '')
-        .replace(/^PK IPNU IPPNU\s+/i, 'PK ')
-        .slice(0, 12),
-      skor: u.completenessScore,
-    }));
-
-  // Chart 3: Donut Active Status (Reference 1 style)
-  const statusPieData = [
-    { name: 'Aktif', value: units.filter((u) => u.activeStatus === 'AKTIF').length, color: '#0F6B43' },
-    { name: 'Perhatian', value: units.filter((u) => u.activeStatus === 'PERLU_PERHATIAN').length, color: '#C99A2E' },
-    { name: 'Nonaktif', value: units.filter((u) => u.activeStatus === 'TIDAK_AKTIF').length, color: '#B44B4B' },
-  ].filter((d) => d.value > 0);
-
-  const pacOfficersPreview = useMemo(
-    () => officers.filter((o) => !o.unitId).slice(0, 5),
-    [officers]
+  const totalUnitsSafe = Math.max(1, units.length);
+  const sortedUnitsTable = useMemo(
+    () => [...units].sort((a, b) => b.completenessScore - a.completenessScore),
+    [units]
   );
 
   return (
-    <div className="space-y-4 sm:space-y-6">
-      {/* Compact Pending SP Alert */}
+    <div className="space-y-5 sm:space-y-6">
+      {/* Header Row */}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-lg sm:text-xl font-bold text-[#12211A] tracking-tight">
+            Ringkasan Data Organisasi
+          </h2>
+          <p className="text-xs text-[#465950] mt-0.5">
+            Pantau keaktifan ranting, komisariat, anggota, dan legalitas SP secara menyeluruh.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => onNavigateTab('scoring-config')}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl glass-btn-secondary glass-hover-emerald text-xs font-semibold cursor-pointer"
+        >
+          <span>Bobot Penilaian</span>
+          <ArrowRight className="w-3.5 h-3.5 text-[#0F6B43]" />
+        </button>
+      </div>
+
+      {/* Pending SP Verification Banner */}
       {pendingSps.length > 0 && (
-        <div className="p-3.5 sm:p-4 bg-amber-50/75 backdrop-blur-xl border border-amber-200/80 rounded-2xl flex flex-wrap items-center justify-between gap-3 shadow-sm">
+        <div className="p-3.5 sm:p-4 bg-amber-50/80 backdrop-blur-xl border border-amber-200/80 rounded-2xl flex flex-wrap items-center justify-between gap-3 shadow-xs">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-amber-500/90 text-white flex items-center justify-center shrink-0 shadow-sm">
+            <div className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-xs">
               <AlertTriangle className="w-4 h-4" />
             </div>
             <div className="min-w-0">
@@ -117,272 +129,200 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) =
         </div>
       )}
 
-      {/* Row 1: 3 Smoked Emerald Glass KPI Tiles with liquid-glass icons */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+      {/* Row 1: 4 Soft-Colored KPI Tiles (Calm NU-Emerald Liquid Glass, matching reference) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 sm:gap-4">
         <button
           type="button"
           onClick={() => onNavigateTab('branches')}
-          className="text-left p-5 rounded-3xl glass-dark hover:-translate-y-0.5 text-white transition-all cursor-pointer flex items-center justify-between gap-3"
+          className="text-left p-4 sm:p-5 rounded-2xl kpi-emerald text-white flex items-center justify-between gap-3 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer"
         >
-          <div>
-            <p className="text-xs text-emerald-100/85 font-medium">Ranting &amp; PK</p>
-            <div className="text-3xl font-bold tracking-tight tabular-nums mt-1">
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium text-emerald-50/90">Ranting &amp; PK</p>
+            <div className="text-2xl sm:text-3xl font-bold tracking-tight tabular-nums mt-0.5">
               {units.length}
             </div>
-            <p className="text-[11px] text-emerald-200/80 mt-1">
-              {activeRanting.length} aktif · {pkList.length} PK
+            <p className="text-[11px] text-emerald-50/85 mt-1 truncate">
+              {activeUnits.length} aktif · {pkList.length} PK
             </p>
           </div>
-          <div className="glass-icon-dark w-12 h-12 rounded-2xl shrink-0">
-            <Building2 className="w-5 h-5" />
+          <div className="w-11 h-11 rounded-full bg-white/25 backdrop-blur-md border border-white/40 flex items-center justify-center shrink-0">
+            <Building2 className="w-5 h-5 text-white" />
           </div>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigateTab('members')}
-          className="text-left p-5 rounded-3xl glass-dark hover:-translate-y-0.5 text-white transition-all cursor-pointer flex items-center justify-between gap-3"
+          className="text-left p-4 sm:p-5 rounded-2xl kpi-teal text-white flex items-center justify-between gap-3 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer"
         >
-          <div>
-            <p className="text-xs text-emerald-100/85 font-medium">Anggota Terdata</p>
-            <div className="text-3xl font-bold tracking-tight tabular-nums mt-1">
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium text-teal-50/90">Total Anggota</p>
+            <div className="text-2xl sm:text-3xl font-bold tracking-tight tabular-nums mt-0.5">
               {totalUnitMembers.toLocaleString('id-ID')}
             </div>
-            <p className="text-[11px] text-emerald-200/80 mt-1">
+            <p className="text-[11px] text-teal-50/85 mt-1 truncate">
               {officers.length} pengurus terdaftar
             </p>
           </div>
-          <div className="glass-icon-dark w-12 h-12 rounded-2xl shrink-0">
-            <Users className="w-5 h-5" />
+          <div className="w-11 h-11 rounded-full bg-white/25 backdrop-blur-md border border-white/40 flex items-center justify-center shrink-0">
+            <Users className="w-5 h-5 text-white" />
           </div>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigateTab('sp')}
-          className="text-left p-5 rounded-3xl glass-dark hover:-translate-y-0.5 text-white transition-all cursor-pointer flex items-center justify-between gap-3"
+          className="text-left p-4 sm:p-5 rounded-2xl kpi-sage text-white flex items-center justify-between gap-3 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer"
         >
-          <div>
-            <p className="text-xs text-emerald-100/85 font-medium">Arsip SP &amp; Kegiatan</p>
-            <div className="text-3xl font-bold tracking-tight tabular-nums mt-1">
-              {spDocuments.length}
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium text-emerald-50/90">Arsip SP Aktif</p>
+            <div className="text-2xl sm:text-3xl font-bold tracking-tight tabular-nums mt-0.5">
+              {activeSps.length}
             </div>
-            <p className="text-[11px] text-emerald-200/80 mt-1">
-              {activities.length} laporan kegiatan
+            <p className="text-[11px] text-emerald-50/85 mt-1 truncate">
+              {spDocuments.length} total dokumen SP
             </p>
           </div>
-          <div className="glass-icon-dark w-12 h-12 rounded-2xl shrink-0">
-            <FileText className="w-5 h-5" />
+          <div className="w-11 h-11 rounded-full bg-white/25 backdrop-blur-md border border-white/40 flex items-center justify-center shrink-0">
+            <FileText className="w-5 h-5 text-white" />
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('activities')}
+          className="text-left p-4 sm:p-5 rounded-2xl kpi-amber text-white flex items-center justify-between gap-3 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer"
+        >
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium text-amber-50/95">Berita &amp; Agenda</p>
+            <div className="text-2xl sm:text-3xl font-bold tracking-tight tabular-nums mt-0.5">
+              {activities.length}
+            </div>
+            <p className="text-[11px] text-amber-50/90 mt-1 truncate">
+              Rata-rata skor {avgCompleteness}%
+            </p>
+          </div>
+          <div className="w-11 h-11 rounded-full bg-white/25 backdrop-blur-md border border-white/40 flex items-center justify-center shrink-0">
+            <Calendar className="w-5 h-5 text-white" />
           </div>
         </button>
       </div>
 
-      {/* Row 2: Main Chart + Right Rail Feed */}
+      {/* Row 2: Stacked BarChart (Left) + Elevated Donut Chart Card with Centered Metric (Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
-        <div className="lg:col-span-8 flex flex-col gap-4 sm:gap-5">
-          {/* Bar Chart Card */}
-          <div className="glass-surface p-4 sm:p-5 rounded-3xl">
-            <div className="flex items-center justify-between gap-2 mb-4">
-              <div>
-                <h3 className="text-sm sm:text-base font-bold text-[#12211A]">
-                  Statistik Anggota &amp; Pengurus
-                </h3>
-                <p className="text-[11px] text-[#465950]">Basis terbesar se-Kecamatan Dukun</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigateTab('members')}
-                className="text-xs font-semibold text-[#0F6B43] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-              >
-                <span>Detail</span>
-                <span className="glass-icon w-6 h-6 rounded-lg">
-                  <ArrowRight className="w-3 h-3" />
-                </span>
-              </button>
+        {/* Left Stacked Bar Chart */}
+        <div className="lg:col-span-7 glass-surface rounded-3xl p-4 sm:p-6 flex flex-col justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div>
+              <h3 className="text-sm sm:text-base font-bold text-[#12211A]">
+                Pertumbuhan Kader per Unit
+              </h3>
+              <p className="text-[11px] text-[#465950]">
+                Gabungan anggota &amp; pengurus pada pangkalan teratas
+              </p>
             </div>
-
-            <div className="h-56 sm:h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={memberData} margin={{ top: 8, right: 6, left: -24, bottom: 16 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(15,107,67,0.12)" />
-                  <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#465950' }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fontSize: 10, fill: '#465950' }} axisLine={false} tickLine={false} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: 'rgba(13, 52, 35, 0.92)',
-                      borderRadius: '12px',
-                      color: '#fff',
-                      border: '1px solid rgba(255,255,255,0.2)',
-                      fontSize: '12px',
-                    }}
-                  />
-                  <Bar dataKey="anggota" name="Anggota" fill="#0F6B43" radius={[6, 6, 0, 0]} />
-                  <Bar dataKey="pengurus" name="Pengurus" fill="#6BB392" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
+            <div className="flex items-center gap-3 text-[11px] text-[#465950]">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#0F6B43]" />
+                Anggota
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#69BE96]" />
+                Pengurus
+              </span>
             </div>
           </div>
 
-          {/* 3 Compact Unit Progress Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-            {topProgressUnits.map((unit) => (
-              <button
-                key={unit.id}
-                type="button"
-                onClick={() => onNavigateTab('branches')}
-                className="text-left glass-card p-4 rounded-2xl hover:-translate-y-0.5 cursor-pointer space-y-3"
-              >
-                <div className="flex items-center gap-2.5">
-                  <div className="glass-icon w-10 h-10 rounded-xl shrink-0">
-                    {unit.type === 'RANTING' ? (
-                      <Building2 className="w-4 h-4" />
-                    ) : (
-                      <School className="w-4 h-4" />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <h4 className="text-xs font-bold text-[#12211A] truncate">{unit.name}</h4>
-                    <p className="text-[11px] text-[#465950] tabular-nums">
-                      {unit.membersCount} anggota
-                    </p>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-[#465950]">Kelengkapan</span>
-                    <span className="font-bold text-[#0F6B43] tabular-nums">
-                      {unit.completenessScore}%
-                    </span>
-                  </div>
-                  <div className="w-full h-1.5 rounded-full bg-white/60 border border-white/80 overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-[#0F6B43]"
-                      style={{ width: `${unit.completenessScore}%` }}
-                    />
-                  </div>
-                </div>
-              </button>
-            ))}
+          <div className="h-60 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={stackedData} margin={{ top: 10, right: 8, left: -24, bottom: 6 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(15,107,67,0.12)" />
+                <XAxis
+                  dataKey="name"
+                  tick={{ fontSize: 10, fill: '#465950' }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <YAxis
+                  tick={{ fontSize: 10, fill: '#465950' }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: 'rgba(13, 52, 35, 0.94)',
+                    borderRadius: '12px',
+                    color: '#fff',
+                    border: '1px solid rgba(255,255,255,0.2)',
+                    fontSize: '12px',
+                  }}
+                />
+                <Bar
+                  dataKey="anggota"
+                  name="Anggota"
+                  stackId="a"
+                  fill="#0F6B43"
+                  barSize={18}
+                  radius={[0, 0, 6, 6]}
+                />
+                <Bar
+                  dataKey="pengurus"
+                  name="Pengurus"
+                  stackId="a"
+                  fill="#69BE96"
+                  barSize={18}
+                  radius={[6, 6, 0, 0]}
+                />
+              </BarChart>
+            </ResponsiveContainer>
           </div>
         </div>
 
-        {/* Right Feed Rail */}
-        <div className="lg:col-span-4 glass-surface p-4 sm:p-5 rounded-3xl flex flex-col">
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <h3 className="text-sm sm:text-base font-bold text-[#12211A]">
-              {feedTab === 'logs' ? 'Aktivitas Terkini' : 'Pengurus PAC'}
-            </h3>
+        {/* Right Elevated Donut Card with Centered Primary Metric & 3-Column Legend */}
+        <div className="lg:col-span-5 glass-surface-strong rounded-3xl p-4 sm:p-6 flex flex-col justify-between shadow-[0_18px_38px_-20px_rgba(12,72,44,0.28)]">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm sm:text-base font-bold text-[#12211A]">
+                Kelengkapan Rata-Rata
+              </h3>
+              <p className="text-[11px] text-[#465950]">Distribusi status {units.length} pangkalan</p>
+            </div>
             <button
               type="button"
-              onClick={() => onNavigateTab(feedTab === 'logs' ? 'logs' : 'pac-officers')}
+              onClick={() => onNavigateTab('branches')}
               className="text-xs font-semibold text-[#0F6B43] hover:underline cursor-pointer"
             >
               Semua
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl glass-tint mb-4">
-            <button
-              type="button"
-              onClick={() => setFeedTab('logs')}
-              className={`py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                feedTab === 'logs'
-                  ? 'glass-btn-primary'
-                  : 'text-[#465950] hover:text-[#12211A]'
-              }`}
-            >
-              Aktivitas
-            </button>
-            <button
-              type="button"
-              onClick={() => setFeedTab('officers')}
-              className={`py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                feedTab === 'officers'
-                  ? 'glass-btn-primary'
-                  : 'text-[#465950] hover:text-[#12211A]'
-              }`}
-            >
-              Pengurus
-            </button>
-          </div>
-
-          <div className="space-y-3 flex-1">
-            {feedTab === 'logs' ? (
-              logs.slice(0, 5).map((log) => (
-                <div key={log.id} className="flex items-start gap-3">
-                  <div className="glass-icon w-8 h-8 rounded-xl text-xs font-bold shrink-0">
-                    <span>{(log.userName || 'A').charAt(0).toUpperCase()}</span>
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#12211A] truncate">
-                        {log.userName}
-                      </span>
-                      <span className="text-[10px] text-[#465950] font-mono shrink-0">
-                        {(log.timestamp || '').slice(11, 16) || 'Baru'}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-[#465950] truncate">
-                      {log.action} · {log.target}
-                    </p>
-                  </div>
-                </div>
-              ))
-            ) : (
-              pacOfficersPreview.map((off) => (
-                <div key={off.id} className="flex items-center gap-3">
-                  <img
-                    src={resolveImageUrl(
-                      off.photoUrl || off.avatar,
-                      getOfficerFallbackAvatar(off.organization)
-                    )}
-                    alt={off.fullName}
-                    onError={(e) =>
-                      handleImageError(e, getOfficerFallbackAvatar(off.organization))
-                    }
-                    className="w-8 h-8 rounded-xl object-cover border border-white/80 shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-bold text-[#12211A] truncate">{off.fullName}</p>
-                    <p className="text-[11px] text-[#465950] truncate">
-                      {off.position} · {off.organization}
-                    </p>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Row 3: Donut Share & Completeness Ranking */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
-        <div className="lg:col-span-5 glass-surface p-4 sm:p-5 rounded-3xl flex flex-col justify-between">
-          <div>
-            <h3 className="text-sm sm:text-base font-bold text-[#12211A]">Status Keaktifan</h3>
-            <p className="text-[11px] text-[#465950]">Proporsi ranting dan komisariat</p>
-          </div>
-
-          <div className="h-48 w-full my-2">
+          <div className="relative h-52 w-full my-1">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
-                  data={statusPieData}
+                  data={
+                    statusPieData.length > 0
+                      ? statusPieData
+                      : [{ name: 'Aktif', value: 1, color: '#0F6B43' }]
+                  }
                   cx="50%"
                   cy="50%"
-                  innerRadius={48}
-                  outerRadius={72}
+                  innerRadius={58}
+                  outerRadius={80}
                   paddingAngle={4}
                   dataKey="value"
+                  stroke="none"
                 >
-                  {statusPieData.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={entry.color} />
+                  {(statusPieData.length > 0
+                    ? statusPieData
+                    : [{ name: 'Aktif', value: 1, color: '#0F6B43' }]
+                  ).map((entry, idx) => (
+                    <Cell key={idx} fill={entry.color} />
                   ))}
                 </Pie>
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: 'rgba(13, 52, 35, 0.92)',
+                    backgroundColor: 'rgba(13, 52, 35, 0.94)',
                     borderRadius: '12px',
                     color: '#fff',
                     border: '1px solid rgba(255,255,255,0.2)',
@@ -391,63 +331,146 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) =
                 />
               </PieChart>
             </ResponsiveContainer>
+            <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+              <span className="text-2xl sm:text-3xl font-extrabold text-[#12211A] tabular-nums leading-none">
+                {avgCompleteness}%
+              </span>
+              <span className="text-[11px] text-[#465950] mt-1 font-medium">Skor Rata-Rata</span>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-4 pt-2 border-t border-white/60 text-xs">
-            {statusPieData.map((d, i) => (
-              <div key={i} className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: d.color }} />
-                <span className="text-[#465950]">{d.name}</span>
-                <span className="font-bold text-[#12211A] tabular-nums">{d.value}</span>
+          {/* 3-Column Percentage Legend */}
+          <div className="grid grid-cols-3 gap-2 pt-3 border-t border-white/70">
+            {[
+              { label: 'Aktif', count: activeUnits.length, color: '#0F6B43' },
+              { label: 'Perhatian', count: attentionUnits.length, color: '#D4A137' },
+              { label: 'Nonaktif', count: inactiveUnits.length, color: '#64A38A' },
+            ].map((item) => (
+              <div key={item.label} className="text-left min-w-0">
+                <div className="flex items-center gap-1.5 text-[11px] text-[#465950] truncate">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: item.color }}
+                  />
+                  <span className="truncate">{item.label}</span>
+                </div>
+                <div className="text-sm font-bold text-[#12211A] tabular-nums mt-0.5">
+                  {Math.round((item.count / totalUnitsSafe) * 100)}%
+                </div>
+                <div className="text-[10px] text-[#465950] tabular-nums">{item.count} unit</div>
               </div>
             ))}
           </div>
         </div>
+      </div>
 
-        <div className="lg:col-span-7 glass-surface p-4 sm:p-5 rounded-3xl">
-          <div className="flex items-center justify-between gap-2 mb-4">
-            <div>
-              <h3 className="text-sm sm:text-base font-bold text-[#12211A]">
-                Peringkat Kelengkapan Database
-              </h3>
-              <p className="text-[11px] text-[#465950]">6 indikator standar PAC</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('scoring-config')}
-              className="text-xs font-semibold text-[#0F6B43] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-            >
-              <span>Atur Bobot</span>
-              <span className="glass-icon w-6 h-6 rounded-lg">
-                <ArrowRight className="w-3 h-3" />
-              </span>
-            </button>
+      {/* Row 3: Clean Summary Overview Table (Responsive Horizontal Scroll) */}
+      <div className="glass-surface rounded-3xl p-4 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm sm:text-base font-bold text-[#12211A]">
+              Ringkasan Ranting &amp; Komisariat
+            </h3>
+            <p className="text-[11px] text-[#465950]">
+              Urutan berdasarkan skor kelengkapan administrasi proporsional terbaru
+            </p>
           </div>
+          <button
+            type="button"
+            onClick={() => onNavigateTab('branches')}
+            className="text-xs font-semibold text-[#0F6B43] inline-flex items-center gap-1 cursor-pointer shrink-0"
+          >
+            <span>Kelola</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
 
-          <div className="h-52 sm:h-56 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={completenessData}
-                layout="vertical"
-                margin={{ top: 4, right: 20, left: 10, bottom: 4 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="rgba(15,107,67,0.12)" />
-                <XAxis type="number" domain={[0, 100]} tick={{ fontSize: 10, fill: '#465950' }} unit="%" axisLine={false} tickLine={false} />
-                <YAxis dataKey="name" type="category" tick={{ fontSize: 10, fill: '#12211A' }} width={76} axisLine={false} tickLine={false} />
-                <Tooltip
-                  formatter={(val: unknown) => [`${val}%`, 'Kelengkapan']}
-                  contentStyle={{
-                    backgroundColor: 'rgba(13, 52, 35, 0.92)',
-                    borderRadius: '12px',
-                    color: '#fff',
-                    border: '1px solid rgba(255,255,255,0.2)',
-                    fontSize: '12px',
-                  }}
-                />
-                <Bar dataKey="skor" name="Kelengkapan" fill="#0F6B43" radius={[0, 6, 6, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse min-w-[620px]">
+            <thead>
+              <tr className="border-b border-white/75 text-[11px] font-semibold text-[#465950] uppercase tracking-wider">
+                <th className="py-2.5 pr-4">Nama Unit</th>
+                <th className="py-2.5 px-3">Tipe</th>
+                <th className="py-2.5 px-3 text-right">Anggota</th>
+                <th className="py-2.5 px-3">SP</th>
+                <th className="py-2.5 px-3 w-40">Kelengkapan</th>
+                <th className="py-2.5 pl-3 text-right">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/60 text-xs">
+              {sortedUnitsTable.map((unit) => {
+                const statusBadge = getActiveStatusBadge(unit.activeStatus);
+                return (
+                  <tr
+                    key={unit.id}
+                    onClick={() => onNavigateTab('branches')}
+                    className="hover:bg-emerald-50/45 transition-colors cursor-pointer"
+                  >
+                    <td className="py-3 pr-4">
+                      <div className="flex items-center gap-2.5">
+                        <span className="glass-icon w-7 h-7 rounded-lg shrink-0">
+                          {unit.type === 'RANTING' ? (
+                            <Building2 className="w-3.5 h-3.5" />
+                          ) : (
+                            <School className="w-3.5 h-3.5" />
+                          )}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="font-bold text-[#12211A] truncate max-w-[200px]">
+                            {unit.name}
+                          </div>
+                          <div className="text-[10px] text-[#465950] truncate">
+                            {unit.villageOrSchool}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3 px-3 text-[#465950] font-medium">
+                      {unit.type === 'RANTING' ? 'Ranting' : 'Komisariat'}
+                    </td>
+                    <td className="py-3 px-3 text-right font-semibold text-[#12211A] tabular-nums">
+                      {unit.membersCount}
+                    </td>
+                    <td className="py-3 px-3">
+                      <span
+                        className={`inline-flex px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                          unit.spIpnuStatus === 'AKTIF' && unit.spIppnuStatus === 'AKTIF'
+                            ? 'bg-emerald-100/90 text-[#0F6B43]'
+                            : unit.spIpnuStatus === 'AKTIF' || unit.spIppnuStatus === 'AKTIF'
+                            ? 'bg-teal-100/90 text-teal-800'
+                            : 'bg-amber-100/90 text-amber-800'
+                        }`}
+                      >
+                        {unit.spIpnuStatus === 'AKTIF' && unit.spIppnuStatus === 'AKTIF'
+                          ? 'Sah Lengkap'
+                          : unit.spIpnuStatus === 'AKTIF' || unit.spIppnuStatus === 'AKTIF'
+                          ? 'Sebagian Sah'
+                          : 'Proses'}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3">
+                      <div className="flex items-center gap-2">
+                        <div className="flex-1 h-1.5 bg-white/70 rounded-full overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-[#0F6B43] to-[#209E68]"
+                            style={{ width: `${unit.completenessScore}%` }}
+                          />
+                        </div>
+                        <span className="font-bold text-[#12211A] tabular-nums w-8 text-right">
+                          {unit.completenessScore}%
+                        </span>
+                      </div>
+                    </td>
+                    <td className="py-3 pl-3 text-right">
+                      <span className="text-[11px] font-semibold text-[#0F6B43]">
+                        {statusBadge.label}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

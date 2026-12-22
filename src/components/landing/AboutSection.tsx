@@ -10,12 +10,14 @@ import {
   ChevronLeft,
   ChevronRight,
   MessageCircle,
+  Users,
 } from 'lucide-react';
 import {
   getOfficerFallbackAvatar,
   handleImageError,
   LOCAL_FALLBACK_IMAGES,
   resolveImageUrl,
+  sortByDisplayOrder,
 } from '../../utils/rbac';
 import { ProfileDetailData, ProfileDetailModal } from './ProfileDetailModal';
 
@@ -28,8 +30,10 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
   const [patronCategory, setPatronCategory] = useState<'ALL' | 'PELINDUNG' | 'PEMBINA'>('ALL');
   const [leaderSlideIdx, setLeaderSlideIdx] = useState(0);
   const [patronSlideIdx, setPatronSlideIdx] = useState(0);
+  const [officerSlideIdx, setOfficerSlideIdx] = useState(0);
   const [isLeaderHovered, setIsLeaderHovered] = useState(false);
   const [isPatronHovered, setIsPatronHovered] = useState(false);
+  const [isOfficerHovered, setIsOfficerHovered] = useState(false);
   const layout = settings.landingLayout || {};
   const vis = layout.sectionVisibility || {};
   const showProfil = vis.profil !== false;
@@ -54,8 +58,13 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
     return () => window.removeEventListener('resize', updateViewport);
   }, []);
 
+  const configuredOfficerPerSlide =
+    layout.heroOfficerPerSlide === 1 || layout.heroOfficerPerSlide === 2 || layout.heroOfficerPerSlide === 3
+      ? layout.heroOfficerPerSlide
+      : 3;
   const ketuaPerSlide = isMobileViewport ? 1 : configuredKetuaPerSlide;
   const patronPerSlide = isMobileViewport ? 1 : configuredPatronPerSlide;
+  const officersPerSlide = isMobileViewport ? 1 : configuredOfficerPerSlide;
 
   useEffect(() => {
     const handleHashChange = () => {
@@ -184,10 +193,103 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
     [patronCategory, unifiedPatrons]
   );
 
+  const leadershipDeck = useMemo(() => {
+    const pacSorted = sortByDisplayOrder(pacOfficers);
+    const items: Array<{
+      id: string;
+      name: string;
+      position: string;
+      organization: string;
+      period: string;
+      photo: string;
+      profile: ProfileDetailData;
+    }> = [];
+    const seenNames = new Set<string>();
+
+    pacSorted.forEach((o) => {
+      const cleanName = o.fullName.trim().toLowerCase();
+      if (!cleanName || seenNames.has(cleanName)) return;
+      seenNames.add(cleanName);
+      const fallback = getOfficerFallbackAvatar(o.organization);
+      const photo = resolveImageUrl(o.photoUrl || o.avatar, fallback);
+      const periodText = o.period || settings.period || '2024 - 2026';
+      items.push({
+        id: o.id,
+        name: o.fullName,
+        position: o.position,
+        organization: o.organization || 'IPNU',
+        period: periodText,
+        photo,
+        profile: {
+          id: o.id,
+          category: 'PENGURUS',
+          categoryLabel: 'Pengurus Harian PAC',
+          fullName: o.fullName,
+          roleTitle: o.position,
+          organization: o.organization,
+          status: o.status || 'Aktif',
+          period: periodText,
+          nia: o.nia,
+          department: o.department || 'Badan Pengurus Harian',
+          originUnit: o.unitName || 'PAC IPNU IPPNU Dukun',
+          bio: o.bio || o.description,
+          photo,
+          phone: o.phone,
+          email: o.email,
+        },
+      });
+    });
+
+    if (Array.isArray(settings.pacOfficersSlider)) {
+      settings.pacOfficersSlider.forEach((s) => {
+        const cleanName = (s.name || '').trim().toLowerCase();
+        if (!cleanName || seenNames.has(cleanName)) return;
+        seenNames.add(cleanName);
+        const fallback = getOfficerFallbackAvatar(s.organization);
+        const photo = resolveImageUrl(s.photo, fallback);
+        const periodText = settings.period || '2024 - 2026';
+        items.push({
+          id: s.id,
+          name: s.name,
+          position: s.position,
+          organization: s.organization,
+          period: periodText,
+          photo,
+          profile: {
+            id: s.id,
+            category: 'PENGURUS',
+            categoryLabel: 'Pengurus Harian PAC',
+            fullName: s.name,
+            roleTitle: s.position,
+            organization: s.organization,
+            status: 'Aktif',
+            period: periodText,
+            originUnit: 'PAC IPNU IPPNU Dukun',
+            bio: s.quote,
+            photo,
+          },
+        });
+      });
+    }
+
+    return items;
+  }, [pacOfficers, settings.pacOfficersSlider, settings.period]);
+
+  const totalOfficerSlides = Math.max(1, Math.ceil(leadershipDeck.length / Math.max(1, officersPerSlide)));
   const totalLeaderSlides = Math.max(1, Math.ceil(syncedLeaders.length / ketuaPerSlide));
   const totalPatronSlides = Math.max(1, Math.ceil(filteredPatrons.length / patronPerSlide));
   const leadershipAutoPlayMs =
-    typeof layout.leadershipAutoPlayMs === 'number' ? layout.leadershipAutoPlayMs : 5500;
+    typeof layout.leadershipAutoPlayMs === 'number' && Number.isFinite(layout.leadershipAutoPlayMs)
+      ? layout.leadershipAutoPlayMs
+      : 5500;
+  const officerAutoPlayMs =
+    typeof layout.heroOfficerAutoPlayMs === 'number' && Number.isFinite(layout.heroOfficerAutoPlayMs)
+      ? layout.heroOfficerAutoPlayMs
+      : 4600;
+
+  useEffect(() => {
+    if (officerSlideIdx >= totalOfficerSlides) setOfficerSlideIdx(0);
+  }, [officerSlideIdx, totalOfficerSlides]);
 
   useEffect(() => {
     if (leaderSlideIdx >= totalLeaderSlides) setLeaderSlideIdx(0);
@@ -198,24 +300,39 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
   }, [patronSlideIdx, totalPatronSlides]);
 
   useEffect(() => {
+    if (officerAutoPlayMs <= 0 || totalOfficerSlides <= 1 || isOfficerHovered || selectedProfile) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setOfficerSlideIdx((prev) => (prev + 1) % totalOfficerSlides);
+    }, officerAutoPlayMs);
+    return () => window.clearInterval(timer);
+  }, [officerAutoPlayMs, totalOfficerSlides, isOfficerHovered, selectedProfile]);
+
+  useEffect(() => {
     if (leadershipAutoPlayMs <= 0 || totalLeaderSlides <= 1 || isLeaderHovered || selectedProfile) {
       return;
     }
-    const timer = setInterval(() => {
+    const timer = window.setInterval(() => {
       setLeaderSlideIdx((prev) => (prev + 1) % totalLeaderSlides);
     }, leadershipAutoPlayMs);
-    return () => clearInterval(timer);
+    return () => window.clearInterval(timer);
   }, [leadershipAutoPlayMs, totalLeaderSlides, isLeaderHovered, selectedProfile]);
 
   useEffect(() => {
     if (leadershipAutoPlayMs <= 0 || totalPatronSlides <= 1 || isPatronHovered || selectedProfile) {
       return;
     }
-    const timer = setInterval(() => {
+    const timer = window.setInterval(() => {
       setPatronSlideIdx((prev) => (prev + 1) % totalPatronSlides);
-    }, leadershipAutoPlayMs + 300);
-    return () => clearInterval(timer);
+    }, leadershipAutoPlayMs + 350);
+    return () => window.clearInterval(timer);
   }, [leadershipAutoPlayMs, totalPatronSlides, isPatronHovered, selectedProfile]);
+
+  const visibleOfficers = leadershipDeck.slice(
+    officerSlideIdx * officersPerSlide,
+    (officerSlideIdx + 1) * officersPerSlide
+  );
 
   const visibleLeaders = syncedLeaders.slice(
     leaderSlideIdx * ketuaPerSlide,
@@ -226,6 +343,17 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
     patronSlideIdx * patronPerSlide,
     (patronSlideIdx + 1) * patronPerSlide
   );
+
+  const officerSectionTitle =
+    layout.heroOfficerSectionTitle?.trim() || 'Ketua & Pengurus Harian PAC';
+  const showOfficerSlider =
+    layout.heroOfficerSliderPosition !== 'hidden' && leadershipDeck.length > 0;
+  const officerGridColsClass =
+    configuredOfficerPerSlide === 1
+      ? 'grid-cols-1 max-w-md mx-auto'
+      : configuredOfficerPerSlide === 2
+      ? 'grid-cols-1 sm:grid-cols-2'
+      : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3';
 
   const aspectClassMap: Record<string, string> = {
     '3/4': 'aspect-[3/4]',
@@ -301,6 +429,116 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                   'Sejarah perjuangan, visi misi strategis, serta struktur ketua dan dewan pembina PAC IPNU IPPNU Kecamatan Dukun.'}
               </p>
             </div>
+
+            {/* Moved Here: Ketua & Pengurus Harian PAC Larger Smooth Portrait Slideshow */}
+            {showOfficerSlider && (
+              <div
+                onMouseEnter={() => setIsOfficerHovered(true)}
+                onMouseLeave={() => setIsOfficerHovered(false)}
+                onPointerLeave={() => setIsOfficerHovered(false)}
+                onTouchEnd={() => setIsOfficerHovered(false)}
+                className="glass-surface rounded-3xl p-4 sm:p-6 space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="glass-icon-emerald w-10 h-10 rounded-xl shrink-0">
+                      <Users className="w-5 h-5" />
+                    </span>
+                    <div className="min-w-0">
+                      <h3 className="text-sm sm:text-lg font-bold text-[#12211A] truncate">
+                        {officerSectionTitle}
+                      </h3>
+                      <p className="text-xs text-[#465950] truncate">
+                        {cleanPeriod} · Klik kartu untuk membuka detail profil
+                      </p>
+                    </div>
+                  </div>
+
+                  {totalOfficerSlides > 1 && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOfficerSlideIdx(
+                            (prev) => (prev - 1 + totalOfficerSlides) % totalOfficerSlides
+                          )
+                        }
+                        className="w-9 h-9 rounded-xl glass-icon glass-hover-emerald cursor-pointer"
+                        aria-label="Pengurus sebelumnya"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-2 rounded-xl glass-tint">
+                        {Array.from({ length: totalOfficerSlides }).map((_, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setOfficerSlideIdx(idx)}
+                            className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
+                              idx === officerSlideIdx
+                                ? 'w-5 bg-[#0F6B43]'
+                                : 'w-1.5 bg-[#0F6B43]/25 hover:bg-[#0F6B43]/55'
+                            }`}
+                            aria-label={`Slide pengurus ${idx + 1}`}
+                          />
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOfficerSlideIdx((prev) => (prev + 1) % totalOfficerSlides)
+                        }
+                        className="w-9 h-9 rounded-xl glass-icon glass-hover-emerald cursor-pointer"
+                        aria-label="Pengurus berikutnya"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  key={`officer-slide-${officerSlideIdx}`}
+                  className={`grid ${officerGridColsClass} gap-4 slide-smooth`}
+                >
+                  {visibleOfficers.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setSelectedProfile(item.profile)}
+                      className="text-left p-3.5 sm:p-4 rounded-2xl glass-card glass-hover-emerald flex items-center gap-4 cursor-pointer group hover:-translate-y-0.5 transition-all duration-300"
+                    >
+                      <div className="w-24 h-28 sm:w-28 sm:h-36 rounded-2xl overflow-hidden border border-white/85 bg-white/60 shrink-0 shadow-xs">
+                        <img
+                          src={item.photo}
+                          alt={item.name}
+                          referrerPolicy="no-referrer"
+                          onError={(e) =>
+                            handleImageError(e, getOfficerFallbackAvatar(item.organization))
+                          }
+                          className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <p className="text-[11px] font-semibold text-[#0F6B43] truncate">
+                          {item.organization} · {item.period.replace(/masa khidmat/i, '').trim()}
+                        </p>
+                        <h4 className="text-sm sm:text-base font-bold text-[#12211A] leading-snug line-clamp-2 group-hover:text-[#0F6B43] transition-colors">
+                          {item.name}
+                        </h4>
+                        <p className="text-xs sm:text-sm text-[#465950] line-clamp-1 font-medium">
+                          {item.position}
+                        </p>
+                        <span className="inline-flex items-center gap-1 pt-1 text-xs font-semibold text-[#0F6B43]">
+                          <span>Lihat profil</span>
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* 2-Column Balanced Glass Feature Blocks */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6 items-stretch">
@@ -405,6 +643,8 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                 id="ketua-ipnu-ippnu"
                 onMouseEnter={() => setIsLeaderHovered(true)}
                 onMouseLeave={() => setIsLeaderHovered(false)}
+                onPointerLeave={() => setIsLeaderHovered(false)}
+                onTouchEnd={() => setIsLeaderHovered(false)}
                 className={`glass-surface rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4 scroll-mt-20 ${
                   layout.leadershipColumnsOrder === 'patron_first' ? 'lg:order-2' : 'lg:order-1'
                 }`}
@@ -556,6 +796,8 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                 id="pelindung"
                 onMouseEnter={() => setIsPatronHovered(true)}
                 onMouseLeave={() => setIsPatronHovered(false)}
+                onPointerLeave={() => setIsPatronHovered(false)}
+                onTouchEnd={() => setIsPatronHovered(false)}
                 className={`glass-surface rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4 scroll-mt-20 ${
                   layout.leadershipColumnsOrder === 'patron_first' ? 'lg:order-1' : 'lg:order-2'
                 }`}

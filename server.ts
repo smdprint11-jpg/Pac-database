@@ -395,11 +395,71 @@ function matchesUnitServer(record: any, unit: any): boolean {
   return !!rName && !!uName && (rName === uName || slugifyId(rName) === slugifyId(uName));
 }
 
+const SESSION_COOKIE_NAME = 'pac_nu_session';
+
+function parseCookieToken(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx === -1) continue;
+    if (part.slice(0, eqIdx).trim() === name) {
+      const val = part.slice(eqIdx + 1).trim();
+      try {
+        return decodeURIComponent(val) || null;
+      } catch {
+        return val || null;
+      }
+    }
+  }
+  return null;
+}
+
+function isHttpsExpressReq(req: express.Request): boolean {
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  if (proto === 'https') return true;
+  if (proto === 'http') return false;
+  return Boolean(req.secure);
+}
+
+function setSessionCookie(req: express.Request, res: express.Response, token: string): void {
+  const maxAge = Math.floor(SESSION_TTL_MS / 1000);
+  if (isHttpsExpressReq(req)) {
+    res.setHeader(
+      'Set-Cookie',
+      `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=None; Partitioned`
+    );
+  } else {
+    res.setHeader(
+      'Set-Cookie',
+      `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax`
+    );
+  }
+}
+
+function clearSessionCookie(req: express.Request, res: express.Response): void {
+  if (isHttpsExpressReq(req)) {
+    res.setHeader(
+      'Set-Cookie',
+      `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`
+    );
+  } else {
+    res.setHeader(
+      'Set-Cookie',
+      `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`
+    );
+  }
+}
+
 function extractBearer(req: express.Request): string | null {
   const header = req.headers.authorization || '';
   if (header.startsWith('Bearer ')) {
     const token = header.slice(7).trim();
-    return token || null;
+    if (token) return token;
+  }
+  const cookieToken = parseCookieToken(req.headers.cookie, SESSION_COOKIE_NAME);
+  if (cookieToken && /^[a-f0-9]{32,128}$/i.test(cookieToken)) {
+    return cookieToken;
   }
   return null;
 }
@@ -620,6 +680,27 @@ async function startServer() {
   app.use((req, res, next) => {
     if (req.path.startsWith('/api/')) {
       res.setHeader('Cache-Control', 'no-store');
+      // Lightweight CSRF guard for cookie-authenticated state-changing requests
+      const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
+      const isAuthEntry = req.path === '/api/auth/login' || req.path === '/api/auth/admin-reset-password';
+      const hasBearer = Boolean((req.headers.authorization || '').startsWith('Bearer '));
+      const hasCookie = Boolean(parseCookieToken(req.headers.cookie, SESSION_COOKIE_NAME));
+      if (isMutation && !isAuthEntry && !hasBearer && hasCookie) {
+        const origin = String(req.headers.origin || '');
+        const host = String(req.headers.host || '');
+        const hasXhr = req.headers['x-requested-with'] === 'XMLHttpRequest';
+        let originMatches = true;
+        if (origin && host) {
+          try {
+            originMatches = new URL(origin).host === host;
+          } catch {
+            originMatches = false;
+          }
+        }
+        if (!hasXhr && !originMatches) {
+          return res.status(403).json({ error: 'Permintaan lintas situs tidak diizinkan (CSRF).' });
+        }
+      }
     }
     next();
   });
@@ -662,6 +743,7 @@ async function startServer() {
       await upsertCollection('users', nextUsers);
 
       const session = createSessionForUser(updatedUser);
+      setSessionCookie(req, res, session.token);
       res.json({
         ok: true,
         token: session.token,
@@ -849,6 +931,7 @@ async function startServer() {
       }
 
       const nextSession = createSessionForUser(updatedUser, session.impersonatedBy);
+      setSessionCookie(req, res, nextSession.token);
 
       res.json({
         ok: true,
@@ -864,6 +947,7 @@ async function startServer() {
   app.post('/api/auth/logout', (req, res) => {
     const token = extractBearer(req);
     if (token) sessionsMap.delete(token);
+    clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 
@@ -908,6 +992,7 @@ async function startServer() {
         target,
         String(target.id) === rootAdminId ? undefined : rootAdminId
       );
+      setSessionCookie(req, res, nextSession.token);
       res.json({
         ok: true,
         token: nextSession.token,
@@ -1486,6 +1571,19 @@ async function startServer() {
     if (raw.patronPerSlide !== undefined) {
       const n = Number(raw.patronPerSlide);
       if (n === 1 || n === 2) out.patronPerSlide = n;
+    }
+    if (raw.rantingPerRow !== undefined) {
+      const n = Number(raw.rantingPerRow);
+      if (n === 2 || n === 3 || n === 4) out.rantingPerRow = n;
+    }
+    if (raw.rantingAutoPlayMs !== undefined) {
+      const ms = Number(raw.rantingAutoPlayMs);
+      if (Number.isFinite(ms)) {
+        out.rantingAutoPlayMs = ms <= 0 ? 0 : Math.max(2000, Math.min(15000, Math.round(ms)));
+      }
+    }
+    if (raw.rantingShowArrows !== undefined) {
+      out.rantingShowArrows = Boolean(raw.rantingShowArrows);
     }
     if (raw.sectionVisibility && typeof raw.sectionVisibility === 'object') {
       const nextVis: Record<string, boolean> = { ...(prev.sectionVisibility || {}) };

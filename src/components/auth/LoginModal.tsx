@@ -124,15 +124,17 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
         <div className="pointer-events-none absolute -top-20 -right-20 w-44 h-44 rounded-full bg-emerald-400/20 blur-2xl" />
         <div className="pointer-events-none absolute -bottom-20 -left-20 w-44 h-44 rounded-full bg-teal-400/20 blur-2xl" />
 
-        {/* Close Button (z-30 above sibling relative wrapper so clicks are never intercepted) */}
-        <button
-          type="button"
-          onClick={handleClose}
-          className="absolute top-4 right-4 z-30 glass-icon w-9 h-9 rounded-xl text-[#12211A] hover:scale-105 transition cursor-pointer"
-          aria-label="Tutup jendela login"
-        >
-          <X className="w-4 h-4" />
-        </button>
+        {/* Close Button (anchored in dedicated absolute wrapper so symmetry is guaranteed) */}
+        <div className="absolute top-4 right-4 z-30">
+          <button
+            type="button"
+            onClick={handleClose}
+            className="glass-icon w-9 h-9 rounded-xl text-[#12211A] hover:scale-105 cursor-pointer"
+            aria-label="Tutup jendela login"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
 
         <div className="relative z-10 space-y-4">
           {/* Compact Brand & Title */}

@@ -26,9 +26,18 @@ import { DashboardLayout } from './components/dashboard/DashboardLayout';
 import { CheckCircle2 } from 'lucide-react';
 import { normalizeSectionOrder } from './utils/rbac';
 
+const VIEW_MODE_KEY = 'pac_nu_view_mode';
+
 const MainApp: React.FC = () => {
-  const { currentUser, settings } = useApp();
-  const [viewMode, setViewMode] = useState<'landing' | 'dashboard'>('landing');
+  const { currentUser, isAuthChecking, settings } = useApp();
+  const [viewMode, setViewMode] = useState<'landing' | 'dashboard'>(() => {
+    if (typeof window === 'undefined') return 'landing';
+    try {
+      return window.sessionStorage.getItem(VIEW_MODE_KEY) === 'dashboard' ? 'dashboard' : 'landing';
+    } catch {
+      return 'landing';
+    }
+  });
   const [publicPage, setPublicPage] = useState<PublicPageKey>('home');
   const [isPageTransitioning, setIsPageTransitioning] = useState(false);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
@@ -159,12 +168,28 @@ const MainApp: React.FC = () => {
     };
   }, [currentUser]);
 
-  // If user logs out, go back to landing
+  // Persist non-sensitive UI viewMode preference so reload stays in dashboard when logged in
   useEffect(() => {
-    if (!currentUser && viewMode === 'dashboard') {
+    if (typeof window === 'undefined') return;
+    try {
+      if (currentUser && viewMode === 'dashboard') {
+        window.sessionStorage.setItem(VIEW_MODE_KEY, 'dashboard');
+      } else if (!isAuthChecking && !currentUser) {
+        window.sessionStorage.removeItem(VIEW_MODE_KEY);
+      } else if (currentUser && viewMode === 'landing') {
+        window.sessionStorage.setItem(VIEW_MODE_KEY, 'landing');
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [currentUser, viewMode, isAuthChecking]);
+
+  // Wait until initial /api/auth/me check completes before falling back to landing
+  useEffect(() => {
+    if (!isAuthChecking && !currentUser && viewMode === 'dashboard') {
       setViewMode('landing');
     }
-  }, [currentUser, viewMode]);
+  }, [currentUser, isAuthChecking, viewMode]);
 
   const handleSmoothLoginSuccess = () => {
     setIsLoginTransitioning(true);
@@ -231,7 +256,14 @@ const MainApp: React.FC = () => {
         </div>
       )}
 
-      {viewMode === 'dashboard' && currentUser ? (
+      {isAuthChecking && viewMode === 'dashboard' ? (
+        <div className="min-h-screen flex items-center justify-center p-6">
+          <div className="glass-surface-strong rounded-3xl px-8 py-6 text-center space-y-2">
+            <div className="w-8 h-8 border-3 border-[#0F6B43]/30 border-t-[#0F6B43] rounded-full animate-spin mx-auto" />
+            <p className="text-xs font-semibold text-[#12211A]">Memulihkan sesi akun...</p>
+          </div>
+        </div>
+      ) : viewMode === 'dashboard' && currentUser ? (
         <DashboardLayout
           onBackToLanding={() => {
             setViewMode('landing');

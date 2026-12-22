@@ -169,6 +169,7 @@ export interface Supervisor {
 export interface Alumni {
   id: string;
   fullName: string;
+  organization?: 'IPNU' | 'IPPNU';
   formerPosition?: string;
   pastPosition?: string;
   gender?: 'L' | 'P';
@@ -457,6 +458,10 @@ export interface LandingLayoutConfig {
   patronCardAspect?: CardAspectOption;
   patronPerSlide?: 1 | 2;
   leadershipAutoPlayMs?: number;
+  // Ranting & PK 2-Row Slideshow Config
+  rantingPerRow?: 2 | 3 | 4;
+  rantingAutoPlayMs?: number;
+  rantingShowArrows?: boolean;
   // Visibility toggles per section
   sectionVisibility?: LandingSectionVisibility;
 }

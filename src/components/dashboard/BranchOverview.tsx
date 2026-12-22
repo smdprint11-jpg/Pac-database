@@ -1,19 +1,20 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
-import { getActiveStatusBadge, evaluateUnitIndicators } from '../../utils/scoring';
+import { getActiveStatusBadge, computeProportionalRatios } from '../../utils/scoring';
 import {
   Building2,
   School,
   Users,
   UserCheck,
   Calendar,
-  CheckCircle2,
   AlertCircle,
   Upload,
   UserPlus,
   MessageCircle,
+  Award,
 } from 'lucide-react';
 import { getUserScopeId, matchesUnitScope } from '../../utils/rbac';
+import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 
 interface BranchOverviewProps {
   onNavigateTab: (tab: string) => void;
@@ -22,7 +23,6 @@ interface BranchOverviewProps {
 export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab }) => {
   const { currentUser, units, members, officers, activities, weights, settings } = useApp();
 
-  // Strictly match the unit assigned to this operator's scopeId (never fall back to units[0])
   const scopeId = getUserScopeId(currentUser);
   const unit = scopeId ? units.find((u) => u.id === scopeId) : undefined;
 
@@ -32,30 +32,35 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
         <div className="w-12 h-12 rounded-2xl bg-amber-50/80 text-amber-700 flex items-center justify-center mx-auto mb-3 border border-amber-200/80">
           <AlertCircle className="w-6 h-6" />
         </div>
-        <h3 className="text-base font-bold text-[#12211A]">
-          Pangkalan Belum Terhubung
-        </h3>
+        <h3 className="text-base font-bold text-[#12211A]">Pangkalan Belum Terhubung</h3>
         <p className="text-xs text-[#465950] mt-1 max-w-md mx-auto">
-          Akun operator belum memiliki penugasan pangkalan (scopeId) yang valid. Hubungi Admin PAC untuk verifikasi hak akses.
+          Akun operator belum memiliki penugasan pangkalan (scopeId) yang valid. Hubungi Admin PAC
+          untuk verifikasi hak akses.
         </p>
       </div>
     );
   }
 
   const unitMembers = members.filter((m) => matchesUnitScope(m, unit));
+  const activeMembers = unitMembers.filter((m) => (m.membershipStatus || 'Aktif') === 'Aktif');
   const unitOfficers = officers.filter((o) => matchesUnitScope(o, unit));
   const unitActs = activities.filter((a) => matchesUnitScope(a, unit));
 
-  const indicators = evaluateUnitIndicators({
+  const ratios = computeProportionalRatios({
     leaderIpnu: unit.leaderIpnu,
     leaderIppnu: unit.leaderIppnu,
     address: unit.address,
-    officersCount: unitOfficers.length,
-    membersCount: unitMembers.length,
+    officersCount: Math.max(unit.officersCount, unitOfficers.length),
+    membersCount: activeMembers.length,
     spIpnuStatus: unit.spIpnuStatus,
     spIppnuStatus: unit.spIppnuStatus,
-    activitiesCount: unitActs.length,
-    hasDocumentation: unitActs.some((a) => a.photos && a.photos.length > 0),
+    activitiesCount: Math.max(unit.activitiesCount, unitActs.length),
+    hasDocumentation:
+      unitActs.some((a) => (a.photos && a.photos.length > 0) || !!a.imageUrl || !!a.coverImage) ||
+      unitActs.length > 0,
+    documentedActivitiesCount: unitActs.filter(
+      (a) => (a.photos && a.photos.length > 0) || !!a.imageUrl || !!a.coverImage
+    ).length,
   });
 
   const statusStyle = getActiveStatusBadge(unit.activeStatus);
@@ -64,216 +69,282 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
     {
       title: 'Profil Organisasi',
       weight: weights.profile,
-      isComplete: indicators.profile,
-      desc: 'Ketua IPNU/IPPNU & alamat',
+      ratio: ratios.profile,
+      desc: 'Ketua IPNU/IPPNU & alamat sekretariat',
     },
     {
       title: 'Pengurus Unit',
       weight: weights.officers,
-      isComplete: indicators.officers,
-      desc: `${unitOfficers.length} terdaftar (min. 3)`,
+      ratio: ratios.officers,
+      desc: `${Math.max(unit.officersCount, unitOfficers.length)} terdaftar (target 5)`,
     },
     {
-      title: 'Anggota Kader',
+      title: 'Anggota Aktif',
       weight: weights.members,
-      isComplete: indicators.members,
-      desc: `${unitMembers.length} terdaftar (min. 5)`,
+      ratio: ratios.members,
+      desc: `${activeMembers.length} aktif (target 10)`,
     },
     {
       title: 'Surat Pengesahan (SP)',
       weight: weights.sp,
-      isComplete: indicators.sp,
-      desc: `Status: ${unit.spIpnuStatus}`,
+      ratio: ratios.sp,
+      desc: `IPNU: ${unit.spIpnuStatus} · IPPNU: ${unit.spIppnuStatus}`,
     },
     {
-      title: 'Laporan Kegiatan',
+      title: 'Keaktifan Kegiatan',
       weight: weights.activities,
-      isComplete: indicators.activities,
-      desc: `${unitActs.length} agenda tercatat`,
+      ratio: ratios.activities,
+      desc: `${Math.max(unit.activitiesCount, unitActs.length)} kegiatan (target 3)`,
     },
     {
       title: 'Dokumentasi Foto',
       weight: weights.documentation,
-      isComplete: indicators.documentation,
+      ratio: ratios.documentation,
       desc: 'Foto kegiatan terunggah',
     },
   ];
 
+  const donutData = [
+    { name: 'Tercapai', value: Math.max(0, unit.completenessScore), color: '#0F6B43' },
+    { name: 'Sisa', value: Math.max(0, 100 - unit.completenessScore), color: '#DCECE4' },
+  ];
+
   return (
-    <div className="space-y-4 sm:space-y-6">
-      {/* Smoked Emerald Glass Welcome Banner */}
-      <div className="glass-dark rounded-3xl p-5 sm:p-6 text-white">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5 min-w-0">
-            <div className="glass-icon-dark w-12 h-12 rounded-2xl shrink-0">
-              {unit.type === 'RANTING' ? (
-                <Building2 className="w-5 h-5" />
-              ) : (
-                <School className="w-5 h-5" />
-              )}
-            </div>
-            <div className="min-w-0">
-              <p className="text-[11px] font-medium text-emerald-100/80 mb-0.5 truncate">
-                {unit.type} · {unit.villageOrSchool}
-              </p>
-              <h2 className="text-xl sm:text-2xl font-bold tracking-tight truncate">
-                {unit.name}
-              </h2>
-            </div>
+    <div className="space-y-5 sm:space-y-6">
+      {/* Header Banner with Quick Actions */}
+      <div className="glass-surface rounded-3xl p-4 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="glass-icon-emerald w-12 h-12 rounded-2xl shrink-0">
+            {unit.type === 'RANTING' ? (
+              <Building2 className="w-5 h-5" />
+            ) : (
+              <School className="w-5 h-5" />
+            )}
           </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => onNavigateTab('members')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 glass-btn-secondary text-[#0F6B43] font-semibold rounded-xl text-xs cursor-pointer"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>Input Anggota</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigateTab('sp')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white/15 hover:bg-white/25 backdrop-blur-md text-white font-semibold rounded-xl text-xs border border-white/25 transition-colors cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>Upload SP</span>
-            </button>
-
-            <a
-              href={`https://wa.me/${(settings.footerPhone || settings.phone || '6281234567890')
-                .replace(/[^0-9]/g, '')
-                .replace(/^0/, '62')}?text=${encodeURIComponent(
-                `Assalamu'alaikum Admin PAC IPNU IPPNU Dukun, kami dari *${unit.name}* mengonfirmasi telah memperbarui data pangkalan (Kelengkapan: ${unit.completenessScore}%, Anggota: ${unitMembers.length}, Pengurus: ${unitOfficers.length}). Mohon verifikasi.`
-              )}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 glass-btn-primary font-semibold rounded-xl text-xs"
-            >
-              <MessageCircle className="w-3.5 h-3.5" />
-              <span>Konfirmasi WA</span>
-            </a>
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#0F6B43] truncate">
+              {unit.type} · {unit.villageOrSchool}
+            </p>
+            <h2 className="text-lg sm:text-2xl font-bold text-[#12211A] tracking-tight truncate">
+              {unit.name}
+            </h2>
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => onNavigateTab('members')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 glass-btn-secondary glass-hover-emerald text-[#0F6B43] font-semibold rounded-xl text-xs cursor-pointer"
+          >
+            <UserPlus className="w-3.5 h-3.5" />
+            <span>Input Anggota</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigateTab('sp')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 glass-btn-secondary glass-hover-emerald text-[#12211A] font-semibold rounded-xl text-xs cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>Upload SP</span>
+          </button>
+
+          <a
+            href={`https://wa.me/${(settings.footerPhone || settings.phone || '6281234567890')
+              .replace(/[^0-9]/g, '')
+              .replace(/^0/, '62')}?text=${encodeURIComponent(
+              `Assalamu'alaikum Admin PAC IPNU IPPNU Dukun, kami dari *${unit.name}* mengonfirmasi telah memperbarui data pangkalan (Kelengkapan: ${unit.completenessScore}%, Anggota: ${unitMembers.length}, Pengurus: ${unitOfficers.length}). Mohon verifikasi.`
+            )}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 glass-btn-primary font-semibold rounded-xl text-xs"
+          >
+            <MessageCircle className="w-3.5 h-3.5" />
+            <span>Konfirmasi WA</span>
+          </a>
         </div>
       </div>
 
-      {/* 3 Glass KPI Tiles */}
-      <div className="grid grid-cols-3 gap-3 sm:gap-4">
+      {/* 4 Soft-Colored KPI Tiles */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+        <div className="p-4 sm:p-5 rounded-2xl kpi-emerald text-white flex items-center justify-between gap-2">
+          <div>
+            <p className="text-[11px] font-medium text-emerald-50/90">Kelengkapan</p>
+            <div className="text-2xl sm:text-3xl font-bold tabular-nums mt-0.5">
+              {unit.completenessScore}%
+            </div>
+            <p className="text-[11px] text-emerald-50/85 mt-1">Grade {unit.completenessGrade}</p>
+          </div>
+          <div className="w-10 h-10 rounded-full bg-white/25 border border-white/40 flex items-center justify-center shrink-0">
+            <Award className="w-5 h-5 text-white" />
+          </div>
+        </div>
+
         <button
           type="button"
           onClick={() => onNavigateTab('members')}
-          className="text-left p-4 rounded-2xl glass-card hover:-translate-y-0.5 cursor-pointer"
+          className="text-left p-4 sm:p-5 rounded-2xl kpi-teal text-white flex items-center justify-between gap-2 hover:-translate-y-0.5 transition-all cursor-pointer"
         >
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-medium text-[#465950]">Anggota</span>
-            <span className="glass-icon w-8 h-8 rounded-xl shrink-0">
-              <Users className="w-4 h-4" />
-            </span>
+          <div>
+            <p className="text-[11px] font-medium text-teal-50/90">Anggota Aktif</p>
+            <div className="text-2xl sm:text-3xl font-bold tabular-nums mt-0.5">
+              {activeMembers.length}
+            </div>
+            <p className="text-[11px] text-teal-50/85 mt-1">{unitMembers.length} total</p>
           </div>
-          <div className="text-2xl font-bold text-[#12211A] tabular-nums">{unitMembers.length}</div>
+          <div className="w-10 h-10 rounded-full bg-white/25 border border-white/40 flex items-center justify-center shrink-0">
+            <Users className="w-5 h-5 text-white" />
+          </div>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigateTab('pac-officers')}
-          className="text-left p-4 rounded-2xl glass-card hover:-translate-y-0.5 cursor-pointer"
+          className="text-left p-4 sm:p-5 rounded-2xl kpi-sage text-white flex items-center justify-between gap-2 hover:-translate-y-0.5 transition-all cursor-pointer"
         >
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-medium text-[#465950]">Pengurus</span>
-            <span className="glass-icon w-8 h-8 rounded-xl shrink-0">
-              <UserCheck className="w-4 h-4" />
-            </span>
+          <div>
+            <p className="text-[11px] font-medium text-emerald-50/90">Pengurus Unit</p>
+            <div className="text-2xl sm:text-3xl font-bold tabular-nums mt-0.5">
+              {unitOfficers.length}
+            </div>
+            <p className="text-[11px] text-emerald-50/85 mt-1">Target 5 kader</p>
           </div>
-          <div className="text-2xl font-bold text-[#12211A] tabular-nums">{unitOfficers.length}</div>
+          <div className="w-10 h-10 rounded-full bg-white/25 border border-white/40 flex items-center justify-center shrink-0">
+            <UserCheck className="w-5 h-5 text-white" />
+          </div>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigateTab('activities')}
-          className="text-left p-4 rounded-2xl glass-card hover:-translate-y-0.5 cursor-pointer"
+          className="text-left p-4 sm:p-5 rounded-2xl kpi-amber text-white flex items-center justify-between gap-2 hover:-translate-y-0.5 transition-all cursor-pointer"
         >
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-medium text-[#465950]">Kegiatan</span>
-            <span className="glass-icon w-8 h-8 rounded-xl shrink-0">
-              <Calendar className="w-4 h-4" />
-            </span>
+          <div>
+            <p className="text-[11px] font-medium text-amber-50/95">Kegiatan</p>
+            <div className="text-2xl sm:text-3xl font-bold tabular-nums mt-0.5">
+              {unitActs.length}
+            </div>
+            <p className="text-[11px] text-amber-50/90 mt-1">Target 3 agenda</p>
           </div>
-          <div className="text-2xl font-bold text-[#12211A] tabular-nums">{unitActs.length}</div>
+          <div className="w-10 h-10 rounded-full bg-white/25 border border-white/40 flex items-center justify-center shrink-0">
+            <Calendar className="w-5 h-5 text-white" />
+          </div>
         </button>
       </div>
 
-      {/* Progress Meter & 6-Indicator Glass Checklist */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
-        <div className="lg:col-span-5 glass-surface p-5 rounded-3xl space-y-4">
-          <div className="flex items-baseline justify-between">
+      {/* Middle Row: Proportional Progress + Elevated Donut Chart */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
+        <div className="lg:col-span-7 glass-surface rounded-3xl p-5 space-y-4">
+          <div className="flex items-center justify-between">
             <div>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#465950] block">
-                Kelengkapan Data
-              </span>
-              <span className="text-4xl font-bold text-[#12211A] tracking-tight tabular-nums">
+              <h3 className="text-sm sm:text-base font-bold text-[#12211A]">
+                Capaian Indikator Proporsional
+              </h3>
+              <p className="text-[11px] text-[#465950]">
+                Dihitung dari anggota aktif, SP aktif, keaktifan kegiatan, pengurus &amp; profil
+              </p>
+            </div>
+            <span className="text-[11px] font-semibold text-[#0F6B43]">{statusStyle.label}</span>
+          </div>
+
+          <div className="space-y-3">
+            {checklistItems.map((item) => {
+              const pct = Math.round(item.ratio * 100);
+              return (
+                <div key={item.title} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-[#12211A]">
+                      {item.title}{' '}
+                      <span className="text-[10px] font-normal text-[#465950]">
+                        ({item.weight}%)
+                      </span>
+                    </span>
+                    <span className="font-bold text-[#0F6B43] tabular-nums">{pct}%</span>
+                  </div>
+                  <div className="w-full h-2 bg-white/70 rounded-full overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#0F6B43] to-[#209E68] transition-all duration-500"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="lg:col-span-5 glass-surface-strong rounded-3xl p-5 flex flex-col justify-between shadow-[0_18px_38px_-20px_rgba(12,72,44,0.28)]">
+          <div>
+            <h3 className="text-sm sm:text-base font-bold text-[#12211A]">Skor Total Unit</h3>
+            <p className="text-[11px] text-[#465950]">Evaluasi administrasi mandiri</p>
+          </div>
+          <div className="relative h-48 w-full my-2">
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie
+                  data={donutData}
+                  cx="50%"
+                  cy="50%"
+                  innerRadius={56}
+                  outerRadius={78}
+                  startAngle={90}
+                  endAngle={-270}
+                  dataKey="value"
+                  stroke="none"
+                >
+                  {donutData.map((d, i) => (
+                    <Cell key={i} fill={d.color} />
+                  ))}
+                </Pie>
+                <Tooltip />
+              </PieChart>
+            </ResponsiveContainer>
+            <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+              <span className="text-3xl font-extrabold text-[#12211A] tabular-nums leading-none">
                 {unit.completenessScore}%
               </span>
+              <span className="text-[11px] font-semibold text-[#0F6B43] mt-1">
+                Grade {unit.completenessGrade}
+              </span>
             </div>
-            <span className="px-2.5 py-1 rounded-xl glass-tint text-xs font-bold text-[#0F6B43]">
-              Grade {unit.completenessGrade}
-            </span>
           </div>
-
-          <div className="w-full h-2.5 bg-white/60 border border-white/80 rounded-full overflow-hidden">
-            <div
-              className="h-full rounded-full bg-[#0F6B43] transition-all duration-500"
-              style={{ width: `${unit.completenessScore}%` }}
-            />
-          </div>
-
-          <div className="pt-3 border-t border-white/60 flex items-center justify-between text-xs">
-            <span className="text-[#465950]">Status Unit</span>
-            <span className="font-semibold text-[#0F6B43]">{statusStyle.label}</span>
-          </div>
-
           {unit.statusNotes && (
             <p className="text-xs text-[#465950] glass-tint p-3 rounded-xl leading-relaxed">
               <strong className="text-[#12211A]">Catatan PAC:</strong> {unit.statusNotes}
             </p>
           )}
         </div>
+      </div>
 
-        <div className="lg:col-span-7 glass-surface p-5 rounded-3xl">
-          <div className="flex items-center justify-between mb-3.5">
-            <h3 className="text-sm sm:text-base font-bold text-[#12211A]">
-              Indikator Administrasi
-            </h3>
-            <span className="text-[11px] font-semibold text-[#465950]">Bobot 100%</span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {checklistItems.map((item, idx) => (
-              <div
-                key={idx}
-                className={`p-3 rounded-2xl flex items-start gap-2.5 ${
-                  item.isComplete ? 'glass-tint' : 'glass-card'
-                }`}
-              >
-                <div
-                  className={`${
-                    item.isComplete ? 'glass-icon-emerald' : 'glass-icon'
-                  } w-8 h-8 rounded-xl shrink-0 mt-0.5`}
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#12211A] truncate">{item.title}</span>
-                    <span className="text-[10px] font-mono text-[#465950] shrink-0">
-                      {item.weight}%
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-[#465950] truncate mt-0.5">{item.desc}</p>
-                </div>
-              </div>
-            ))}
-          </div>
+      {/* Bottom Summary Checklist Table */}
+      <div className="glass-surface rounded-3xl p-5 space-y-3">
+        <h3 className="text-sm sm:text-base font-bold text-[#12211A]">
+          Rincian Penilaian Administrasi
+        </h3>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse min-w-[520px]">
+            <thead>
+              <tr className="border-b border-white/75 text-[11px] font-semibold text-[#465950] uppercase tracking-wider">
+                <th className="py-2 pr-3">Indikator</th>
+                <th className="py-2 px-3">Keterangan</th>
+                <th className="py-2 px-3 text-right">Bobot</th>
+                <th className="py-2 pl-3 text-right">Capaian</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/60 text-xs">
+              {checklistItems.map((item) => (
+                <tr key={item.title}>
+                  <td className="py-3 pr-3 font-bold text-[#12211A]">{item.title}</td>
+                  <td className="py-3 px-3 text-[#465950]">{item.desc}</td>
+                  <td className="py-3 px-3 text-right tabular-nums text-[#465950]">{item.weight}%</td>
+                  <td className="py-3 pl-3 text-right font-bold text-[#0F6B43] tabular-nums">
+                    {Math.round(item.ratio * item.weight)} / {item.weight}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

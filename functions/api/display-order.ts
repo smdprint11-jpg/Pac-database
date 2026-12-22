@@ -115,6 +115,19 @@ function sanitizeLandingLayout(input: unknown, existing: Record<string, any> = {
     const n = Number(raw.patronPerSlide);
     if (n === 1 || n === 2) out.patronPerSlide = n;
   }
+  if (raw.rantingPerRow !== undefined) {
+    const n = Number(raw.rantingPerRow);
+    if (n === 2 || n === 3 || n === 4) out.rantingPerRow = n;
+  }
+  if (raw.rantingAutoPlayMs !== undefined) {
+    const ms = Number(raw.rantingAutoPlayMs);
+    if (Number.isFinite(ms)) {
+      out.rantingAutoPlayMs = ms <= 0 ? 0 : Math.max(2000, Math.min(15000, Math.round(ms)));
+    }
+  }
+  if (raw.rantingShowArrows !== undefined) {
+    out.rantingShowArrows = Boolean(raw.rantingShowArrows);
+  }
   if (raw.sectionVisibility && typeof raw.sectionVisibility === 'object') {
     const nextVis: Record<string, boolean> = { ...(prev.sectionVisibility || {}) };
     for (const vKey of ALLOWED_VISIBILITY_KEYS) {

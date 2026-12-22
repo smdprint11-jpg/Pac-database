@@ -11,6 +11,7 @@ import {
   LOCAL_FALLBACK_IMAGES,
   resolveImageUrl,
 } from '../../utils/rbac';
+import { renderTextWithLinks } from '../../utils/linkify';
 import {
   Calendar,
   Plus,
@@ -51,6 +52,7 @@ export const ActivitiesView: React.FC = () => {
   const targetUnitId = getUserScopeId(currentUser);
   const targetUnitName = currentUser?.targetUnitName;
 
+  const [viewMode, setViewMode] = useState<'berita' | 'foto'>('berita');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | string>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | ActivityCategory>('ALL');
@@ -263,6 +265,33 @@ export const ActivitiesView: React.FC = () => {
         </button>
       </div>
 
+      {/* View Mode Tabs (Berita vs Dokumentasi Foto) */}
+      <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white border border-slate-200/80 shadow-xs">
+        <button
+          type="button"
+          onClick={() => setViewMode('berita')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+            viewMode === 'berita'
+              ? 'bg-emerald-600 text-white shadow-xs'
+              : 'text-slate-600 hover:bg-emerald-50 hover:text-emerald-800'
+          }`}
+        >
+          Daftar Berita &amp; Agenda ({filtered.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewMode('foto')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+            viewMode === 'foto'
+              ? 'bg-emerald-600 text-white shadow-xs'
+              : 'text-slate-600 hover:bg-emerald-50 hover:text-emerald-800'
+          }`}
+        >
+          <Camera className="w-3.5 h-3.5" />
+          <span>Dokumentasi Foto</span>
+        </button>
+      </div>
+
       {/* Filter Bar */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex flex-wrap items-center gap-3">
         <div className="flex-1 min-w-[240px] relative">
@@ -296,7 +325,57 @@ export const ActivitiesView: React.FC = () => {
         </span>
       </div>
 
-      {/* Activities Grid */}
+      {/* Activities Grid or Photo Documentation Grid */}
+      {viewMode === 'foto' ? (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+          {filtered.flatMap((act) => {
+            const imgs = Array.from(
+              new Set([act.coverImage || act.imageUrl, ...(act.photos || [])].filter(Boolean))
+            ) as string[];
+            return imgs.map((url, idx) => ({
+              key: `${act.id}-${idx}`,
+              url,
+              act,
+            }));
+          }).length === 0 ? (
+            <div className="col-span-full py-12 text-center text-slate-400 bg-white rounded-2xl border border-slate-200">
+              Belum ada foto dokumentasi kegiatan.
+            </div>
+          ) : (
+            filtered
+              .flatMap((act) => {
+                const imgs = Array.from(
+                  new Set([act.coverImage || act.imageUrl, ...(act.photos || [])].filter(Boolean))
+                ) as string[];
+                return imgs.map((url, idx) => ({ key: `${act.id}-${idx}`, url, act }));
+              })
+              .map(({ key, url, act }) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setDetailActivity(act)}
+                  className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden text-left group hover:shadow-md transition cursor-pointer"
+                >
+                  <div className="aspect-[4/3] bg-slate-100 overflow-hidden">
+                    <img
+                      src={resolveImageUrl(url, LOCAL_FALLBACK_IMAGES.activity)}
+                      alt={act.title}
+                      onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
+                  </div>
+                  <div className="p-3 space-y-0.5">
+                    <p className="text-[10px] font-bold text-emerald-700 truncate">
+                      {act.category} • {act.date}
+                    </p>
+                    <p className="text-xs font-bold text-slate-900 line-clamp-1">{act.title}</p>
+                    <p className="text-[10px] text-slate-500 truncate">{act.organizer}</p>
+                  </div>
+                </button>
+              ))
+          )}
+        </div>
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {filtered.length === 0 ? (
           <div className="col-span-full py-12 text-center text-slate-400 bg-white rounded-2xl border border-slate-200">
@@ -400,6 +479,7 @@ export const ActivitiesView: React.FC = () => {
           })
         )}
       </div>
+      )}
 
       {/* Add / Edit Activity Modal with Font, Paragraph & Gallery Selection */}
       <Modal
@@ -651,9 +731,12 @@ export const ActivitiesView: React.FC = () => {
               required
               value={formData.content}
               onChange={(e) => setFormData({ ...formData, content: e.target.value })}
-              placeholder="Tuliskan jalannya kegiatan, susunan materi, nama pemateri, dan poin penting hasil kegiatan..."
+              placeholder="Tuliskan jalannya kegiatan, susunan materi, tautan dokumentasi/pendaftaran (https://...), dan poin penting..."
               className={`w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 resize-none ${formData.fontFamily}`}
             />
+            <p className="text-[11px] text-emerald-700 mt-1">
+              Tautan web (<span className="font-mono">https://...</span> atau <span className="font-mono">www...</span>) di dalam isi/ringkasan berita otomatis berubah menjadi link yang bisa diklik.
+            </p>
           </div>
 
           {isAdmin && (
@@ -766,13 +849,13 @@ export const ActivitiesView: React.FC = () => {
             </div>
 
             {detailActivity.summary && (
-              <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs font-medium text-emerald-950 leading-relaxed">
-                {detailActivity.summary}
+              <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs font-medium text-emerald-950 leading-relaxed break-words">
+                {renderTextWithLinks(detailActivity.summary)}
               </div>
             )}
 
             <div
-              className={`text-sm text-slate-700 whitespace-pre-line leading-relaxed ${
+              className={`text-sm text-slate-700 whitespace-pre-line break-words leading-relaxed ${
                 detailActivity.fontFamily || 'font-sans'
               } ${
                 detailActivity.paragraphStyle === 'quote'
@@ -782,7 +865,12 @@ export const ActivitiesView: React.FC = () => {
                   : ''
               }`}
             >
-              {detailActivity.content || detailActivity.description || detailActivity.summary || 'Belum ada isi laporan kegiatan.'}
+              {renderTextWithLinks(
+                detailActivity.content ||
+                  detailActivity.description ||
+                  detailActivity.summary ||
+                  'Belum ada isi laporan kegiatan.'
+              )}
             </div>
 
             {detailActivity.photos && detailActivity.photos.length > 0 && (

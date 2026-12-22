@@ -33,6 +33,7 @@ export const SupervisorsView: React.FC = () => {
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'all' | 'supervisors' | 'alumni'>('all');
+  const [alumniOrgFilter, setAlumniOrgFilter] = useState<'ALL' | 'IPNU' | 'IPPNU'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Modals
@@ -62,6 +63,7 @@ export const SupervisorsView: React.FC = () => {
   // Alumni Form
   const [almForm, setAlmForm] = useState({
     fullName: '',
+    organization: 'IPNU' as 'IPNU' | 'IPPNU',
     gender: 'L' as 'L' | 'P',
     pastPosition: '',
     period: '2018 - 2020',
@@ -112,12 +114,22 @@ export const SupervisorsView: React.FC = () => {
       (s.originOrganization && s.originOrganization.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
-  const filteredAlumni = alumni.filter(
-    (a) =>
-      a.fullName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (a.pastPosition && a.pastPosition.toLowerCase().includes(searchQuery.toLowerCase())) ||
-      (a.currentActivity && a.currentActivity.toLowerCase().includes(searchQuery.toLowerCase()))
-  );
+  const getAlumniOrg = (a: Alumni): 'IPNU' | 'IPPNU' => {
+    if (a.organization === 'IPNU' || a.organization === 'IPPNU') return a.organization;
+    const posLower = `${a.pastPosition || ''} ${a.formerPosition || ''}`.toLowerCase();
+    return posLower.includes('ippnu') || a.gender === 'P' ? 'IPPNU' : 'IPNU';
+  };
+
+  const filteredAlumni = alumni.filter((a) => {
+    const matchOrg = alumniOrgFilter === 'ALL' || getAlumniOrg(a) === alumniOrgFilter;
+    const q = searchQuery.toLowerCase();
+    const matchQuery =
+      a.fullName.toLowerCase().includes(q) ||
+      (a.pastPosition && a.pastPosition.toLowerCase().includes(q)) ||
+      (a.currentActivity && a.currentActivity.toLowerCase().includes(q)) ||
+      (a.address && a.address.toLowerCase().includes(q));
+    return matchOrg && matchQuery;
+  });
 
   const handleOpenAddSup = () => {
     setSelectedSup(null);
@@ -165,8 +177,10 @@ export const SupervisorsView: React.FC = () => {
     setSelectedAlm(null);
     setAlmForm({
       fullName: '',
-      gender: 'L',
-      pastPosition: 'Ketua PAC IPNU Dukun',
+      organization: alumniOrgFilter === 'IPPNU' ? 'IPPNU' : 'IPNU',
+      gender: alumniOrgFilter === 'IPPNU' ? 'P' : 'L',
+      pastPosition:
+        alumniOrgFilter === 'IPPNU' ? 'Ketua PAC IPPNU Dukun' : 'Ketua PAC IPNU Dukun',
       period: '2020 - 2022',
       phone: '',
       address: '',
@@ -178,10 +192,12 @@ export const SupervisorsView: React.FC = () => {
   };
 
   const handleOpenEditAlm = (a: Alumni) => {
+    const org = getAlumniOrg(a);
     setSelectedAlm(a);
     setAlmForm({
       fullName: a.fullName,
-      gender: a.gender || 'L',
+      organization: org,
+      gender: a.gender || (org === 'IPPNU' ? 'P' : 'L'),
       pastPosition: a.pastPosition || a.formerPosition || '',
       period: a.period || '',
       phone: a.phone || '',
@@ -378,14 +394,46 @@ export const SupervisorsView: React.FC = () => {
       {/* Alumni Content (Dewan Pembina) */}
       {(activeTab === 'all' || activeTab === 'alumni') && (
         <div className="space-y-3 pt-2">
-          {activeTab === 'all' && (
-            <div className="flex items-center gap-2 text-xs font-bold text-teal-800 uppercase tracking-wider px-1">
-              <GraduationCap className="w-4 h-4" />
-              <span>Kategori 2: Dewan Pembina / Majelis Alumni ({filteredAlumni.length})</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            {activeTab === 'all' ? (
+              <div className="flex items-center gap-2 text-xs font-bold text-teal-800 uppercase tracking-wider">
+                <GraduationCap className="w-4 h-4" />
+                <span>Kategori 2: Dewan Pembina / Majelis Alumni ({filteredAlumni.length})</span>
+              </div>
+            ) : (
+              <span className="text-xs font-bold text-teal-800">Filter Majelis Alumni:</span>
+            )}
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white border border-slate-200">
+              {([
+                { id: 'ALL', label: `Semua Alumni (${alumni.length})` },
+                {
+                  id: 'IPNU',
+                  label: `Majelis Alumni IPNU (${alumni.filter((a) => getAlumniOrg(a) === 'IPNU').length})`,
+                },
+                {
+                  id: 'IPPNU',
+                  label: `Majelis Alumni IPPNU (${alumni.filter((a) => getAlumniOrg(a) === 'IPPNU').length})`,
+                },
+              ] as const).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setAlumniOrgFilter(tab.id)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                    alumniOrgFilter === tab.id
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-emerald-50 hover:text-emerald-800'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
-          )}
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredAlumni.map((alm) => (
+          {filteredAlumni.map((alm) => {
+            const almOrg = getAlumniOrg(alm);
+            return (
             <div
               key={alm.id}
               className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between hover:shadow-md transition"
@@ -399,19 +447,30 @@ export const SupervisorsView: React.FC = () => {
                       className="w-12 h-14 rounded-xl object-cover border border-slate-200 shrink-0 shadow-2xs"
                     />
                   ) : (
-                    <div className="w-12 h-14 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-800 font-bold text-sm shrink-0">
+                    <div className="w-12 h-14 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-800 font-bold text-sm shrink-0">
                       {alm.fullName.charAt(0)}
                     </div>
                   )}
 
                   <div className="flex-1 min-w-0">
                     <h3 className="font-bold text-slate-900 text-sm line-clamp-1">{alm.fullName}</h3>
-                    <p className="text-xs text-blue-700 font-semibold line-clamp-1">
+                    <p className="text-xs text-emerald-700 font-semibold line-clamp-1">
                       {alm.pastPosition || alm.formerPosition}
                     </p>
-                    <span className="inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-slate-100 text-slate-600">
-                      Periode: {alm.period}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1 mt-1">
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
+                          almOrg === 'IPPNU'
+                            ? 'bg-teal-50 text-teal-800 border border-teal-200'
+                            : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                        }`}
+                      >
+                        Majelis Alumni {almOrg}
+                      </span>
+                      <span className="inline-block px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-slate-100 text-slate-600">
+                        {alm.period}
+                      </span>
+                    </div>
                   </div>
                 </div>
 
@@ -458,7 +517,8 @@ export const SupervisorsView: React.FC = () => {
                 </button>
               </div>
             </div>
-          ))}
+            );
+          })}
           </div>
         </div>
       )}
@@ -674,13 +734,38 @@ export const SupervisorsView: React.FC = () => {
             </div>
 
             <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Majelis Alumni *
+              </label>
+              <select
+                value={almForm.organization}
+                onChange={(e) => {
+                  const org = e.target.value as 'IPNU' | 'IPPNU';
+                  setAlmForm({
+                    ...almForm,
+                    organization: org,
+                    gender: org === 'IPPNU' ? 'P' : 'L',
+                  });
+                }}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500"
+              >
+                <option value="IPNU">Majelis Alumni IPNU</option>
+                <option value="IPPNU">Majelis Alumni IPPNU</option>
+              </select>
+            </div>
+
+            <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Jabatan Masa Khidmat Dahulu *</label>
               <input
                 type="text"
                 required
                 value={almForm.pastPosition}
                 onChange={(e) => setAlmForm({ ...almForm, pastPosition: e.target.value })}
-                placeholder="Contoh: Ketua PAC IPNU Dukun"
+                placeholder={
+                  almForm.organization === 'IPPNU'
+                    ? 'Contoh: Ketua PAC IPPNU Dukun'
+                    : 'Contoh: Ketua PAC IPNU Dukun'
+                }
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
               />
             </div>
@@ -715,6 +800,19 @@ export const SupervisorsView: React.FC = () => {
                 value={almForm.currentActivity}
                 onChange={(e) => setAlmForm({ ...almForm, currentActivity: e.target.value })}
                 placeholder="Contoh: Dosen / Pengusaha / Tokoh Masyarakat"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Domisili / Alamat
+              </label>
+              <input
+                type="text"
+                value={almForm.address}
+                onChange={(e) => setAlmForm({ ...almForm, address: e.target.value })}
+                placeholder="Contoh: Desa Dukun, Kec. Dukun, Gresik"
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
               />
             </div>

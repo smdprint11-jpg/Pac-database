@@ -1,12 +1,14 @@
 import type { PagesContext } from '../_types';
 import {
   buildCorsHeaders,
+  buildSessionCookie,
   createSession,
   getSession,
   isSuperAdminSession,
   jsonResponse,
   readCollection,
   toSafePublicUser,
+  withSetCookieHeader,
 } from '../_auth';
 
 export async function onRequestOptions(context: PagesContext) {
@@ -55,7 +57,7 @@ export async function onRequestPost(context: PagesContext) {
       isReturningToSelf ? undefined : rootAdminId
     );
 
-    return jsonResponse(
+    const resp = jsonResponse(
       request,
       {
         ok: true,
@@ -69,6 +71,7 @@ export async function onRequestPost(context: PagesContext) {
       200,
       env
     );
+    return withSetCookieHeader(resp, buildSessionCookie(request, nextSession.token));
   } catch (error: any) {
     return jsonResponse(request, { error: error?.message || 'Gagal beralih perspektif akun' }, 500, env);
   }

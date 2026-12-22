@@ -33,9 +33,8 @@ import {
 } from '../data/initialData';
 import {
   DEFAULT_WEIGHTS,
-  calculateCompletenessScore,
+  calculateProportionalCompletenessScore,
   getCompletenessGrade,
-  evaluateUnitIndicators,
   validateNia,
 } from '../utils/scoring';
 import {
@@ -96,6 +95,7 @@ interface AppContextType {
   notifications: SystemNotification[];
   weights: CompletenessWeights;
   currentUser: UserAccount | null;
+  isAuthChecking: boolean;
   toasts: ToastMessage[];
 
   // Auth
@@ -206,7 +206,10 @@ const syncChannel =
 let activeServerSessionToken: string | null = null;
 
 function getAuthHeaders(extra: Record<string, string> = {}): Record<string, string> {
-  const headers: Record<string, string> = { ...extra };
+  const headers: Record<string, string> = {
+    'X-Requested-With': 'XMLHttpRequest',
+    ...extra,
+  };
   if (activeServerSessionToken) {
     headers['Authorization'] = `Bearer ${activeServerSessionToken}`;
   }
@@ -224,19 +227,22 @@ function persistToApiBackend<T>(key: string, data: T, shouldSyncRemote = true): 
     // Ignore BroadcastChannel errors
   }
 
-  // Persist to Backend API / Cloudflare Pages Functions (KV & D1) using active session token
+  // Persist to Backend API / Cloudflare Pages Functions (KV & D1) using active session cookie or token
   (async () => {
     try {
       const fbToken = await getValidAuthToken();
       const token = activeServerSessionToken || fbToken;
-      if (!token) return;
-      const endpoint = '/api/protected/state';
-      await fetch(endpoint, {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      };
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+      await fetch('/api/protected/state', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
+        credentials: 'include',
+        headers,
         body: JSON.stringify({ collectionKey: key, data }),
       });
     } catch {
@@ -301,8 +307,16 @@ function normalizeSupervisor(s: Supervisor): Supervisor {
 function normalizeAlumni(a: Alumni): Alumni {
   const pos = a.pastPosition || a.formerPosition || 'Dewan Pembina PAC';
   const act = a.currentActivity || a.currentProfession || '';
+  const posLower = pos.toLowerCase();
+  const inferredOrg: 'IPNU' | 'IPPNU' =
+    a.organization === 'IPNU' || a.organization === 'IPPNU'
+      ? a.organization
+      : posLower.includes('ippnu') || a.gender === 'P'
+      ? 'IPPNU'
+      : 'IPNU';
   return {
     ...a,
+    organization: inferredOrg,
     pastPosition: pos,
     formerPosition: pos,
     currentActivity: act,
@@ -350,6 +364,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [notifications, setNotifications] = useState<SystemNotification[]>(INITIAL_NOTIFICATIONS);
   const [weights, setWeights] = useState<CompletenessWeights>(DEFAULT_WEIGHTS);
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
   const [impersonatedBy, setImpersonatedBy] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -400,12 +415,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       ...authHeaders,
       ...(init?.headers ? (init.headers as Record<string, string>) : {}),
     };
-    return fetch(url, { ...init, headers: mergedHeaders });
+    return fetch(url, { ...init, credentials: 'include', headers: mergedHeaders });
   };
 
   const refreshStateFromServer = async () => {
     try {
-      const res = await fetch('/api/state', { headers: getAuthHeaders() });
+      const res = await fetch('/api/state', {
+        credentials: 'include',
+        headers: getAuthHeaders(),
+      });
       if (!res.ok) return;
       const payload = await res.json();
       if (payload?.collections) {
@@ -416,12 +434,40 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
-  // Hydrate from Backend API / Pages Functions (KV & D1) on initial load
+  // Restore HttpOnly cookie session & hydrate from Backend API (KV & D1) on initial load
   useEffect(() => {
     let mounted = true;
     (async () => {
+      let hasRestoredUser = false;
       try {
-        const res = await fetch('/api/state');
+        // 1. Check if browser holds a valid HttpOnly session cookie
+        try {
+          const meRes = await fetch('/api/auth/me', {
+            credentials: 'include',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+          });
+          if (meRes.ok && mounted) {
+            const mePayload = await meRes.json().catch(() => ({}));
+            if (mePayload?.user) {
+              hasRestoredUser = true;
+              const restoredUser: UserAccount = {
+                ...mePayload.user,
+                scopeId: mePayload.scopeId || mePayload.user.scopeId || mePayload.user.targetUnitId,
+                targetUnitId: mePayload.user.targetUnitId || mePayload.scopeId,
+              };
+              setCurrentUser(restoredUser);
+              setImpersonatedBy(mePayload.impersonatedBy || null);
+            }
+          }
+        } catch {
+          // Proceed as guest if auth check temporarily unreachable
+        }
+
+        // 2. Hydrate database state (authenticated cookie returns full collections)
+        const res = await fetch('/api/state', {
+          credentials: 'include',
+          headers: getAuthHeaders(),
+        });
         if (!res.ok) {
           isHydratingFromRemote.current = false;
           hasInitializedFromApi.current = true;
@@ -432,6 +478,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const cols = payload?.collections || {};
 
         if (Object.keys(cols).length > 0) {
+          if (hasRestoredUser && Array.isArray(cols.members)) {
+            isHydratingFromRemote.current = true;
+          }
           applyRemoteCollections(cols);
         } else {
           // Seed initial collections to KV/D1 backend on first run
@@ -439,7 +488,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           hasInitializedFromApi.current = true;
           await fetch('/api/state', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({
               collections: {
                 settings: INITIAL_SETTINGS,
@@ -462,6 +512,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       } catch {
         isHydratingFromRemote.current = false;
         hasInitializedFromApi.current = true;
+      } finally {
+        if (mounted) setIsAuthChecking(false);
       }
     })();
     return () => {
@@ -639,24 +691,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           : u.spIppnuStatus;
 
         const effectiveMembersCount = unitMembers.length;
+        const activeMembersCount = unitMembers.filter(
+          (m) => (m.membershipStatus || 'Aktif') === 'Aktif'
+        ).length;
         const effectiveOfficersCount = Math.max(u.officersCount, unitOfficers.length);
         const effectiveActivitiesCount = Math.max(u.activitiesCount, unitActs.length);
 
-        const indicators = evaluateUnitIndicators({
-          leaderIpnu: nextLeaderIpnu,
-          leaderIppnu: nextLeaderIppnu,
-          address: u.address,
-          officersCount: effectiveOfficersCount,
-          membersCount: effectiveMembersCount,
-          spIpnuStatus: nextSpIpnuStatus,
-          spIppnuStatus: nextSpIppnuStatus,
-          activitiesCount: effectiveActivitiesCount,
-          hasDocumentation:
-            unitActs.some((a) => (a.photos && a.photos.length > 0) || !!a.imageUrl || !!a.coverImage) ||
-            effectiveActivitiesCount > 0,
-        });
-
-        const score = calculateCompletenessScore(indicators, weights);
+        const score = calculateProportionalCompletenessScore(
+          {
+            leaderIpnu: nextLeaderIpnu,
+            leaderIppnu: nextLeaderIppnu,
+            address: u.address,
+            officersCount: effectiveOfficersCount,
+            membersCount: activeMembersCount,
+            spIpnuStatus: nextSpIpnuStatus,
+            spIppnuStatus: nextSpIppnuStatus,
+            activitiesCount: effectiveActivitiesCount,
+            hasDocumentation:
+              unitActs.some(
+                (a) => (a.photos && a.photos.length > 0) || !!a.imageUrl || !!a.coverImage
+              ) || effectiveActivitiesCount > 0,
+            documentedActivitiesCount: unitActs.filter(
+              (a) => (a.photos && a.photos.length > 0) || !!a.imageUrl || !!a.coverImage
+            ).length,
+          },
+          weights
+        );
         const grade = getCompletenessGrade(score);
 
         if (
@@ -704,24 +764,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const unitSps = spDocuments.filter((s) => s.unitId === u.id && s.status === 'AKTIF');
 
         const effectiveMembersCount = unitMembers.length;
+        const activeMembersCount = unitMembers.filter(
+          (m) => (m.membershipStatus || 'Aktif') === 'Aktif'
+        ).length;
         const effectiveOfficersCount = Math.max(u.officersCount, unitOfficers.length);
         const effectiveActivitiesCount = Math.max(u.activitiesCount, unitActs.length);
 
-        const indicators = evaluateUnitIndicators({
-          leaderIpnu: u.leaderIpnu,
-          leaderIppnu: u.leaderIppnu,
-          address: u.address,
-          officersCount: effectiveOfficersCount,
-          membersCount: effectiveMembersCount,
-          spIpnuStatus: unitSps.some((s) => s.organization === 'IPNU') ? 'AKTIF' : u.spIpnuStatus,
-          spIppnuStatus: unitSps.some((s) => s.organization === 'IPPNU') ? 'AKTIF' : u.spIppnuStatus,
-          activitiesCount: effectiveActivitiesCount,
-          hasDocumentation:
-            unitActs.some((a) => (a.photos && a.photos.length > 0) || !!a.imageUrl || !!a.coverImage) ||
-            effectiveActivitiesCount > 0,
-        });
-
-        const score = calculateCompletenessScore(indicators, weights);
+        const score = calculateProportionalCompletenessScore(
+          {
+            leaderIpnu: u.leaderIpnu,
+            leaderIppnu: u.leaderIppnu,
+            address: u.address,
+            officersCount: effectiveOfficersCount,
+            membersCount: activeMembersCount,
+            spIpnuStatus: unitSps.some((s) => s.organization === 'IPNU') ? 'AKTIF' : u.spIpnuStatus,
+            spIppnuStatus: unitSps.some((s) => s.organization === 'IPPNU') ? 'AKTIF' : u.spIppnuStatus,
+            activitiesCount: effectiveActivitiesCount,
+            hasDocumentation:
+              unitActs.some(
+                (a) => (a.photos && a.photos.length > 0) || !!a.imageUrl || !!a.coverImage
+              ) || effectiveActivitiesCount > 0,
+            documentedActivitiesCount: unitActs.filter(
+              (a) => (a.photos && a.photos.length > 0) || !!a.imageUrl || !!a.coverImage
+            ).length,
+          },
+          weights
+        );
         const grade = getCompletenessGrade(score);
 
         return {
@@ -748,7 +816,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
         body: JSON.stringify({ username: cleanUser, password }),
       });
 
@@ -833,6 +905,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     try {
       const res = await fetch('/api/auth/switch-role', {
         method: 'POST',
+        credentials: 'include',
         headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ targetUserId: userId }),
       });
@@ -857,15 +930,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const logout = () => {
-    const token = activeServerSessionToken;
     if (currentUser) {
       logActivity('Logout Pengguna', currentUser.fullName, 'Keluar dari sesi');
     }
-    if (token) {
-      fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-      }).catch(() => {});
+    fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+      headers: getAuthHeaders(),
+    }).catch(() => {});
+    try {
+      window.sessionStorage.removeItem('pac_nu_view_mode');
+    } catch {
+      // ignore storage errors
     }
     activeServerSessionToken = null;
     setAuthToken(null);
@@ -1132,18 +1208,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const addUnit = (unitData: Omit<UnitOrganization, 'id' | 'completenessScore' | 'completenessGrade' | 'lastUpdated'>) => {
     if (!ensureMutationAllowed('create', 'branches')) return;
     const id = (unitData.type === 'RANTING' ? 'pr-' : 'pk-') + unitData.name.toLowerCase().replace(/[^a-z0-9]/g, '-').slice(0, 20) + '-' + Date.now().toString().slice(-3);
-    const indicators = evaluateUnitIndicators({
-      leaderIpnu: unitData.leaderIpnu,
-      leaderIppnu: unitData.leaderIppnu,
-      address: unitData.address,
-      officersCount: unitData.officersCount || 0,
-      membersCount: 0,
-      spIpnuStatus: unitData.spIpnuStatus,
-      spIppnuStatus: unitData.spIppnuStatus,
-      activitiesCount: unitData.activitiesCount || 0,
-      hasDocumentation: (unitData.activitiesCount || 0) > 0,
-    });
-    const score = calculateCompletenessScore(indicators, weights);
+    const score = calculateProportionalCompletenessScore(
+      {
+        leaderIpnu: unitData.leaderIpnu,
+        leaderIppnu: unitData.leaderIppnu,
+        address: unitData.address,
+        officersCount: unitData.officersCount || 0,
+        membersCount: 0,
+        spIpnuStatus: unitData.spIpnuStatus,
+        spIppnuStatus: unitData.spIppnuStatus,
+        activitiesCount: unitData.activitiesCount || 0,
+        hasDocumentation: (unitData.activitiesCount || 0) > 0,
+      },
+      weights
+    );
     const grade = getCompletenessGrade(score);
 
     const newUnit: UnitOrganization = {
@@ -1174,18 +1252,31 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             membersCount: actualMembersCount,
             lastUpdated: new Date().toISOString().split('T')[0],
           };
-          const indicators = evaluateUnitIndicators({
-            leaderIpnu: merged.leaderIpnu,
-            leaderIppnu: merged.leaderIppnu,
-            address: merged.address,
-            officersCount: merged.officersCount,
-            membersCount: actualMembersCount,
-            spIpnuStatus: merged.spIpnuStatus,
-            spIppnuStatus: merged.spIppnuStatus,
-            activitiesCount: merged.activitiesCount,
-            hasDocumentation: merged.activitiesCount > 0,
-          });
-          const score = calculateCompletenessScore(indicators, weights);
+          const unitMembersForUnit = members.filter(
+            (m) => m.unitId === id || (m.unitName && m.unitName.toLowerCase() === targetName)
+          );
+          const activeMembersCount = unitMembersForUnit.filter(
+            (m) => (m.membershipStatus || 'Aktif') === 'Aktif'
+          ).length;
+          const unitActs = activities.filter((a) => a.unitId === id);
+          const documentedActivitiesCount = unitActs.filter(
+            (a) => (a.photos && a.photos.length > 0) || !!a.imageUrl || !!a.coverImage
+          ).length;
+          const score = calculateProportionalCompletenessScore(
+            {
+              leaderIpnu: merged.leaderIpnu,
+              leaderIppnu: merged.leaderIppnu,
+              address: merged.address,
+              officersCount: merged.officersCount,
+              membersCount: activeMembersCount,
+              spIpnuStatus: merged.spIpnuStatus,
+              spIppnuStatus: merged.spIppnuStatus,
+              activitiesCount: merged.activitiesCount,
+              hasDocumentation: documentedActivitiesCount > 0 || merged.activitiesCount > 0,
+              documentedActivitiesCount,
+            },
+            weights
+          );
           const grade = getCompletenessGrade(score);
           return {
             ...merged,
@@ -2013,10 +2104,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       try {
         await fetch('/api/state/reset', {
           method: 'POST',
+          credentials: 'include',
           headers: getAuthHeaders(),
         });
         await fetch('/api/state', {
           method: 'POST',
+          credentials: 'include',
           headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             collections: {
@@ -2061,6 +2154,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         notifications,
         weights,
         currentUser,
+        isAuthChecking,
         toasts,
         login,
         loginWithGoogle,

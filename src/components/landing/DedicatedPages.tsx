@@ -713,15 +713,24 @@ export const PelindungPembinaDedicatedPage: React.FC<DedicatedPageProps> = ({
   onSwitchPage,
 }) => {
   const { supervisors, alumni, settings } = useApp();
-  const [categoryFilter, setCategoryFilter] = useState<'ALL' | 'PELINDUNG' | 'PEMBINA'>('ALL');
+  const [categoryFilter, setCategoryFilter] = useState<
+    'ALL' | 'PELINDUNG' | 'PEMBINA' | 'ALUMNI_IPNU' | 'ALUMNI_IPPNU'
+  >('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const titles = settings.sectionTitles || {};
+
+  const getAlumniOrg = (alm: (typeof alumni)[number]): 'IPNU' | 'IPPNU' => {
+    if (alm.organization === 'IPNU' || alm.organization === 'IPPNU') return alm.organization;
+    const posLower = `${alm.pastPosition || ''} ${alm.formerPosition || ''}`.toLowerCase();
+    return posLower.includes('ippnu') || alm.gender === 'P' ? 'IPPNU' : 'IPNU';
+  };
 
   const unifiedList = [
     ...supervisors.map((sup) => ({
       id: sup.id,
       fullName: sup.fullName,
       category: 'PELINDUNG' as const,
+      alumniOrg: undefined as 'IPNU' | 'IPPNU' | undefined,
       categoryLabel: 'Dewan Pelindung',
       roleLabel: sup.role || sup.roleOrTitle || sup.title || 'Dewan Pelindung PAC',
       subLabel: sup.originOrganization || 'Tokoh Masyarakat / Ulama NU Dukun',
@@ -731,28 +740,45 @@ export const PelindungPembinaDedicatedPage: React.FC<DedicatedPageProps> = ({
       phone: sup.phone,
       notes: sup.notes,
     })),
-    ...alumni.map((alm) => ({
-      id: alm.id,
-      fullName: alm.fullName,
-      category: 'PEMBINA' as const,
-      categoryLabel: 'Dewan Pembina (Majelis Alumni)',
-      roleLabel: alm.formerPosition || alm.pastPosition || 'Dewan Pembina / Majelis Alumni',
-      subLabel: alm.currentProfession || alm.currentActivity || 'Majelis Alumni IPNU IPPNU',
-      period: alm.period ? `Alumni Periode ${alm.period}` : 'Majelis Alumni PAC',
-      address: alm.address || alm.city || 'Kecamatan Dukun',
-      photo: alm.photo,
-      phone: alm.phone,
-      notes: alm.notes,
-    })),
+    ...alumni.map((alm) => {
+      const org = getAlumniOrg(alm);
+      return {
+        id: alm.id,
+        fullName: alm.fullName,
+        category: 'PEMBINA' as const,
+        alumniOrg: org,
+        categoryLabel: `Majelis Alumni ${org}`,
+        roleLabel: alm.formerPosition || alm.pastPosition || `Majelis Alumni ${org}`,
+        subLabel: alm.currentProfession || alm.currentActivity || `Majelis Alumni ${org}`,
+        period: alm.period ? `Periode ${alm.period}` : `Majelis Alumni ${org}`,
+        address: alm.address || alm.city || 'Kecamatan Dukun',
+        photo: alm.photo,
+        phone: alm.phone,
+        notes: alm.notes,
+      };
+    }),
   ];
 
+  const alumniIpnuCount = alumni.filter((a) => getAlumniOrg(a) === 'IPNU').length;
+  const alumniIppnuCount = alumni.filter((a) => getAlumniOrg(a) === 'IPPNU').length;
+
   const filteredItems = unifiedList.filter((item) => {
-    const matchCat = categoryFilter === 'ALL' || item.category === categoryFilter;
+    const matchCat =
+      categoryFilter === 'ALL'
+        ? true
+        : categoryFilter === 'PELINDUNG'
+        ? item.category === 'PELINDUNG'
+        : categoryFilter === 'PEMBINA'
+        ? item.category === 'PEMBINA'
+        : categoryFilter === 'ALUMNI_IPNU'
+        ? item.category === 'PEMBINA' && item.alumniOrg === 'IPNU'
+        : item.category === 'PEMBINA' && item.alumniOrg === 'IPPNU';
     const matchSearch =
       !searchQuery.trim() ||
       item.fullName.toLowerCase().includes(searchQuery.toLowerCase()) ||
       item.roleLabel.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.subLabel.toLowerCase().includes(searchQuery.toLowerCase());
+      item.subLabel.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      item.address.toLowerCase().includes(searchQuery.toLowerCase());
     return matchCat && matchSearch;
   });
 
@@ -830,7 +856,29 @@ export const PelindungPembinaDedicatedPage: React.FC<DedicatedPageProps> = ({
               }`}
             >
               <Users className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-              <span>Pembina ({alumni.length})</span>
+              <span>Semua Alumni ({alumni.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCategoryFilter('ALUMNI_IPNU')}
+              className={`px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-[10px] sm:text-xs font-bold transition cursor-pointer ${
+                categoryFilter === 'ALUMNI_IPNU'
+                  ? 'glass-btn-primary'
+                  : 'glass-btn-secondary text-[#465950]'
+              }`}
+            >
+              Alumni IPNU ({alumniIpnuCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setCategoryFilter('ALUMNI_IPPNU')}
+              className={`px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-[10px] sm:text-xs font-bold transition cursor-pointer ${
+                categoryFilter === 'ALUMNI_IPPNU'
+                  ? 'glass-btn-primary'
+                  : 'glass-btn-secondary text-[#465950]'
+              }`}
+            >
+              Alumni IPPNU ({alumniIppnuCount})
             </button>
           </div>
 
@@ -888,7 +936,7 @@ export const PelindungPembinaDedicatedPage: React.FC<DedicatedPageProps> = ({
                             : 'bg-blue-50 text-blue-700 border border-blue-200'
                         }`}
                       >
-                        {isPelindung ? 'Pelindung' : 'Pembina'}
+                        {isPelindung ? 'Pelindung' : item.categoryLabel}
                       </span>
                       <h3 className="font-bold text-slate-900 text-xs sm:text-sm leading-snug line-clamp-1">
                         {item.fullName}
@@ -907,7 +955,7 @@ export const PelindungPembinaDedicatedPage: React.FC<DedicatedPageProps> = ({
                     <p className="truncate">
                       <span className="font-semibold text-slate-700">Periode:</span> {item.period}
                     </p>
-                    <p className="hidden sm:block truncate">
+                    <p className="truncate">
                       <span className="font-semibold text-slate-700">Domisili:</span> {item.address}
                     </p>
                   </div>

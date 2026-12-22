@@ -1,6 +1,7 @@
 import type { PagesContext } from '../_types';
 import {
   buildCorsHeaders,
+  buildSessionCookie,
   createSession,
   destroySession,
   extractBearerToken,
@@ -15,6 +16,7 @@ import {
   revokeUserSessions,
   toSafePublicUser,
   verifyPassword,
+  withSetCookieHeader,
   writeCollection,
 } from '../_auth';
 
@@ -224,7 +226,7 @@ export async function onRequestPost(context: PagesContext) {
 
     const nextSession = await createSession(env, updatedUser, session.impersonatedBy);
 
-    return jsonResponse(
+    const resp = jsonResponse(
       request,
       {
         ok: true,
@@ -235,6 +237,7 @@ export async function onRequestPost(context: PagesContext) {
       200,
       env
     );
+    return withSetCookieHeader(resp, buildSessionCookie(request, nextSession.token));
   } catch (error: any) {
     return jsonResponse(
       request,

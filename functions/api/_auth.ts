@@ -52,7 +52,7 @@ export function buildCorsHeaders(request: Request, env?: Env): Record<string, st
   const headers: Record<string, string> = {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With',
     'Access-Control-Allow-Credentials': 'true',
     'Vary': 'Origin',
     'Cache-Control': 'no-store',
@@ -284,13 +284,74 @@ export function validateUsersMutationBySession(
   return { ok: true };
 }
 
+export const SESSION_COOKIE_NAME = 'pac_nu_session';
+
+function parseCookieValue(cookieHeader: string | null, name: string): string | null {
+  if (!cookieHeader) return null;
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = part.slice(0, eqIdx).trim();
+    if (key === name) {
+      const val = part.slice(eqIdx + 1).trim();
+      try {
+        return decodeURIComponent(val) || null;
+      } catch {
+        return val || null;
+      }
+    }
+  }
+  return null;
+}
+
 export function extractBearerToken(request: Request): string | null {
   const authHeader = request.headers.get('Authorization') || '';
   if (authHeader.startsWith('Bearer ')) {
     const token = authHeader.slice(7).trim();
-    return token.length > 0 ? token : null;
+    if (token.length > 0) return token;
+  }
+  const cookieToken = parseCookieValue(request.headers.get('Cookie'), SESSION_COOKIE_NAME);
+  if (cookieToken && /^[a-f0-9]{32,128}$/i.test(cookieToken)) {
+    return cookieToken;
   }
   return null;
+}
+
+function isHttpsRequest(request: Request): boolean {
+  const proto = (request.headers.get('X-Forwarded-Proto') || '').split(',')[0].trim().toLowerCase();
+  if (proto === 'https') return true;
+  if (proto === 'http') return false;
+  try {
+    return new URL(request.url).protocol === 'https:';
+  } catch {
+    return true;
+  }
+}
+
+export function buildSessionCookie(request: Request, token: string): string {
+  const maxAge = SESSION_TTL_SECONDS;
+  if (isHttpsRequest(request)) {
+    return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=None; Partitioned`;
+  }
+  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax`;
+}
+
+export function buildClearSessionCookie(request: Request): string {
+  if (isHttpsRequest(request)) {
+    return `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`;
+  }
+  return `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`;
+}
+
+export function withSetCookieHeader(response: Response, cookieValue: string): Response {
+  const headers = new Headers(response.headers);
+  headers.append('Set-Cookie', cookieValue);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 export function toSafePublicUser(user: any) {

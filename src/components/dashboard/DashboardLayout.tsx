@@ -247,19 +247,29 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
 
   return (
     <div className="min-h-screen glass-canvas flex antialiased text-[#12211A]">
-      {/* Full-height Smoked Emerald Glass Desktop Sidebar */}
+      {/* Rounded Liquid-Glass Calm Emerald Desktop Sidebar (Reference-matched) */}
       <aside
-        className={`hidden lg:flex flex-col glass-dark text-white transition-all duration-200 shrink-0 sticky top-0 h-screen z-20 rounded-none border-y-0 border-l-0 border-r border-white/20 ${
-          sidebarCollapsed ? 'w-[80px]' : 'w-[252px]'
+        className={`hidden lg:flex flex-col text-white transition-all duration-300 shrink-0 sticky top-0 h-screen z-20 rounded-r-3xl border-r border-white/25 shadow-[0_18px_40px_-18px_rgba(9,56,35,0.45)] ${
+          sidebarCollapsed ? 'w-[84px]' : 'w-[258px]'
         }`}
+        style={{
+          background:
+            'linear-gradient(165deg, rgba(15, 107, 67, 0.94) 0%, rgba(18, 126, 79, 0.9) 55%, rgba(11, 79, 50, 0.96) 100%)',
+          backdropFilter: 'blur(24px)',
+        }}
       >
-        {/* User Profile Header inside glass sidebar */}
+        {/* Brand mark & circular user avatar top */}
         <div
           className={`px-4 pt-6 pb-5 border-b border-white/15 ${
             sidebarCollapsed ? 'flex flex-col items-center px-2' : 'flex flex-col items-center text-center'
           }`}
         >
-          <div className="glass-icon-dark w-12 h-12 rounded-2xl font-bold text-lg shrink-0">
+          {!sidebarCollapsed && (
+            <div className="text-[11px] font-bold tracking-wider uppercase text-emerald-100/85 mb-3.5 truncate max-w-full">
+              {settings.navbarBrandTitle || 'PELAJAR NU DUKUN'}
+            </div>
+          )}
+          <div className="w-16 h-16 rounded-full bg-white/20 backdrop-blur-md border-2 border-white/75 shadow-md flex items-center justify-center font-extrabold text-xl text-white shrink-0">
             <span>{currentUser?.fullName.charAt(0) || 'U'}</span>
           </div>
           {!sidebarCollapsed && (
@@ -274,8 +284,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
           )}
         </div>
 
-        {/* Navigation Links with specular glass icon pills */}
-        <nav className="flex-1 py-4 px-3 space-y-1.5 overflow-y-auto no-scrollbar">
+        {/* Navigation Links with protruding frosted active pill tab */}
+        <nav className={`flex-1 py-4 ${sidebarCollapsed ? 'px-2.5' : 'pl-3.5 pr-0'} space-y-1 overflow-y-auto no-scrollbar`}>
           {navMenuItems.map((item) => {
             const isActive = currentTab === item.id;
             return (
@@ -283,17 +293,21 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
                 key={item.id}
                 type="button"
                 onClick={() => handleSelectTab(item.id)}
-                className={`w-full flex items-center gap-3 px-2.5 py-2 text-[13px] rounded-xl transition-all cursor-pointer ${
+                className={`w-full flex items-center gap-3 text-[13px] transition-all duration-300 cursor-pointer ${
                   isActive
-                    ? 'bg-white/88 backdrop-blur-md text-[#0F6B43] font-bold shadow-[0_8px_20px_-10px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.96)]'
-                    : 'text-emerald-50/90 hover:bg-white/12 hover:text-white font-medium'
-                } ${sidebarCollapsed ? 'justify-center px-0' : ''}`}
+                    ? sidebarCollapsed
+                      ? 'justify-center p-2 rounded-2xl bg-white/95 text-[#0F6B43] font-bold shadow-md'
+                      : 'sidebar-tab-active pl-3 pr-5 py-2.5 rounded-l-full -mr-px text-[#0F6B43] font-bold'
+                    : sidebarCollapsed
+                    ? 'justify-center p-2 rounded-2xl text-emerald-50/90 hover:bg-white/15 hover:text-white font-medium'
+                    : 'px-3 py-2.5 mr-3 rounded-xl text-emerald-50/90 hover:bg-white/14 hover:text-white font-medium'
+                }`}
                 title={item.label}
               >
                 <span
                   className={`${
-                    isActive ? 'glass-icon-emerald' : 'glass-icon-dark'
-                  } w-8 h-8 rounded-lg shrink-0`}
+                    isActive ? 'glass-icon-emerald' : 'bg-white/12 text-emerald-50'
+                  } w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-transform duration-300`}
                 >
                   {item.icon}
                 </span>

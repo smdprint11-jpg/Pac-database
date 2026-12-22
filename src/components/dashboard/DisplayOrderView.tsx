@@ -134,6 +134,9 @@ const DEFAULT_LANDING_LAYOUT: Required<Omit<LandingLayoutConfig, 'sectionVisibil
   patronCardAspect: '3/4',
   patronPerSlide: 1,
   leadershipAutoPlayMs: 5500,
+  rantingPerRow: 4,
+  rantingAutoPlayMs: 5500,
+  rantingShowArrows: true,
   sectionVisibility: { ...DEFAULT_SECTION_VISIBILITY },
 };
 
@@ -787,8 +790,8 @@ export const DisplayOrderView: React.FC = () => {
                 <span>Pengaturan Hero &amp; Slideshow Pengurus Harian</span>
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Atur teks override hero, tinggi hero, perataan teks, serta posisi dan ukuran kartu slideshow
-                Ketua &amp; Pengurus Harian di dalam hero.
+                Atur teks override hero, tinggi hero, perataan teks, serta tampilan dan ukuran kartu slideshow
+                Ketua &amp; Pengurus Harian di bawah header Profil Organisasi.
               </p>
             </div>
 
@@ -920,9 +923,9 @@ export const DisplayOrderView: React.FC = () => {
                   }
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
                 >
-                  <option value="bottom">Di Bawah Teks Hero</option>
-                  <option value="right">Di Samping Kanan (Desktop)</option>
-                  <option value="hidden">Sembunyikan Slider Hero</option>
+                  <option value="bottom">Tampilkan di Bawah Profil Organisasi</option>
+                  <option value="right">Tampilkan di Bawah Profil Organisasi</option>
+                  <option value="hidden">Sembunyikan Slider Pengurus</option>
                 </select>
               </div>
               <div>
@@ -1169,6 +1172,76 @@ export const DisplayOrderView: React.FC = () => {
                       <option value="2">2 Kartu</option>
                     </select>
                   </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Slideshow Ranting & PK (2 Baris) */}
+            <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200/80 space-y-2.5">
+              <div>
+                <div className="text-xs font-bold text-emerald-900">
+                  Slideshow Ranting &amp; PK (Maksimal 2 Baris Rapi)
+                </div>
+                <p className="text-[11px] text-emerald-800/80 mt-0.5">
+                  Direktori Pimpinan Ranting Desa &amp; Pimpinan Komisariat selalu tampil maksimal 2 baris
+                  dalam bentuk slideshow horizontal agar tidak menumpuk.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[10px] font-semibold text-emerald-900 mb-1">
+                    Kartu Per Baris (Desktop)
+                  </label>
+                  <select
+                    value={String(draftLayout.rantingPerRow)}
+                    onChange={(e) =>
+                      setDraftLayout((prev) => ({
+                        ...prev,
+                        rantingPerRow: Number(e.target.value) as 2 | 3 | 4,
+                      }))
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg border border-emerald-200 bg-white text-xs font-medium text-slate-900"
+                  >
+                    <option value="2">2 Kartu × 2 Baris (4/slide)</option>
+                    <option value="3">3 Kartu × 2 Baris (6/slide)</option>
+                    <option value="4">4 Kartu × 2 Baris (8/slide)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold text-emerald-900 mb-1">
+                    Interval Auto-Slide Ranting &amp; PK
+                  </label>
+                  <select
+                    value={String(draftLayout.rantingAutoPlayMs)}
+                    onChange={(e) =>
+                      setDraftLayout((prev) => ({
+                        ...prev,
+                        rantingAutoPlayMs: Number(e.target.value),
+                      }))
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg border border-emerald-200 bg-white text-xs font-medium text-slate-900"
+                  >
+                    <option value="0">Manual (Nonaktif)</option>
+                    <option value="4000">Cepat (4 detik)</option>
+                    <option value="5500">Normal (5,5 detik)</option>
+                    <option value="7500">Santai (7,5 detik)</option>
+                  </select>
+                </div>
+                <div className="flex items-end">
+                  <label className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-emerald-200 bg-white text-xs font-semibold text-slate-800 cursor-pointer">
+                    <span>Tampilkan Panah Geser</span>
+                    <input
+                      type="checkbox"
+                      checked={draftLayout.rantingShowArrows !== false}
+                      onChange={(e) =>
+                        setDraftLayout((prev) => ({
+                          ...prev,
+                          rantingShowArrows: e.target.checked,
+                        }))
+                      }
+                      className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                  </label>
                 </div>
               </div>
             </div>

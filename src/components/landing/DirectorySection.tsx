@@ -214,18 +214,73 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
     return matchesSearch && matchesType && matchesStatus;
   });
 
-  const ITEMS_PER_PAGE = 8;
+  const layout = settings.landingLayout || {};
+  const configuredPerRow =
+    layout.rantingPerRow === 2 || layout.rantingPerRow === 3 || layout.rantingPerRow === 4
+      ? layout.rantingPerRow
+      : 4;
+  const rantingAutoPlayMs =
+    typeof layout.rantingAutoPlayMs === 'number' && Number.isFinite(layout.rantingAutoPlayMs)
+      ? layout.rantingAutoPlayMs
+      : 5500;
+  const showArrows = layout.rantingShowArrows !== false;
+
+  const [viewportCols, setViewportCols] = useState<number>(() => {
+    if (typeof window === 'undefined') return configuredPerRow;
+    if (window.innerWidth < 640) return 1;
+    if (window.innerWidth < 1024) return Math.min(2, configuredPerRow);
+    return configuredPerRow;
+  });
+  const [isCarouselHovered, setIsCarouselHovered] = useState(false);
+
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth < 640) setViewportCols(1);
+      else if (window.innerWidth < 1024) setViewportCols(Math.min(2, configuredPerRow));
+      else setViewportCols(configuredPerRow);
+    };
+    onResize();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [configuredPerRow]);
+
+  // Strictly 2 rows max per slide
+  const ITEMS_PER_PAGE = Math.max(2, viewportCols * 2);
   const [currentPage, setCurrentPage] = useState(0);
-  const totalPages = Math.max(1, Math.ceil(filteredUnits.length / ITEMS_PER_PAGE));
+  const pages = React.useMemo(() => {
+    const chunks: UnitOrganization[][] = [];
+    for (let i = 0; i < filteredUnits.length; i += ITEMS_PER_PAGE) {
+      chunks.push(filteredUnits.slice(i, i + ITEMS_PER_PAGE));
+    }
+    return chunks;
+  }, [filteredUnits, ITEMS_PER_PAGE]);
+
+  const totalPages = Math.max(1, pages.length);
 
   useEffect(() => {
     setCurrentPage(0);
-  }, [searchQuery, selectedType, statusFilter]);
+  }, [searchQuery, selectedType, statusFilter, ITEMS_PER_PAGE]);
 
-  const displayedUnits = filteredUnits.slice(
-    currentPage * ITEMS_PER_PAGE,
-    (currentPage + 1) * ITEMS_PER_PAGE
-  );
+  useEffect(() => {
+    if (currentPage >= totalPages) setCurrentPage(0);
+  }, [currentPage, totalPages]);
+
+  useEffect(() => {
+    if (rantingAutoPlayMs <= 0 || totalPages <= 1 || isCarouselHovered || isDetailModalOpen) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setCurrentPage((prev) => (prev + 1) % totalPages);
+    }, rantingAutoPlayMs);
+    return () => window.clearInterval(timer);
+  }, [rantingAutoPlayMs, totalPages, isCarouselHovered, isDetailModalOpen]);
+
+  const pageGridColsClass =
+    configuredPerRow === 2
+      ? 'grid-cols-1 sm:grid-cols-2'
+      : configuredPerRow === 3
+      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+      : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4';
 
   return (
     <section id="ranting-pk" className="py-12 sm:py-20 border-b border-white/50">
@@ -307,95 +362,113 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
           </div>
         </div>
 
-        {/* Unit Cards Grid: 1 col mobile / 2 tablet / 4 desktop */}
-        {displayedUnits.length > 0 ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {displayedUnits.map((unit) => {
-              const statusStyle = getActiveStatusBadge(unit.activeStatus);
-              const isRanting = unit.type === 'RANTING';
-
-              return (
-                <button
-                  key={unit.id}
-                  type="button"
-                  onClick={() => openUnitDetail(unit)}
-                  className="text-left glass-card rounded-2xl p-4 hover:-translate-y-0.5 flex flex-col justify-between gap-4 cursor-pointer group"
+        {/* Strictly 2-Row Smooth Horizontal Slideshow */}
+        {pages.length > 0 ? (
+          <div
+            className="overflow-hidden rounded-3xl"
+            onMouseEnter={() => setIsCarouselHovered(true)}
+            onMouseLeave={() => setIsCarouselHovered(false)}
+            onPointerLeave={() => setIsCarouselHovered(false)}
+            onTouchEnd={() => setIsCarouselHovered(false)}
+          >
+            <div
+              className="flex transition-transform duration-700 ease-out"
+              style={{ transform: `translateX(-${currentPage * 100}%)` }}
+            >
+              {pages.map((pageUnits, pageIdx) => (
+                <div
+                  key={`unit-page-${pageIdx}`}
+                  className={`w-full shrink-0 grid ${pageGridColsClass} gap-3.5 sm:gap-4 p-0.5`}
                 >
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-2 text-[11px] font-semibold text-[#465950]">
-                        <span className="glass-icon w-7 h-7 rounded-lg shrink-0">
-                          {isRanting ? (
-                            <Building2 className="w-3.5 h-3.5" />
-                          ) : (
-                            <School className="w-3.5 h-3.5" />
-                          )}
-                        </span>
-                        <span>{isRanting ? 'Ranting' : 'Komisariat'}</span>
-                      </span>
-                      <span className="text-[11px] font-semibold text-[#0F6B43]">
-                        {statusStyle.label}
-                      </span>
-                    </div>
+                  {pageUnits.map((unit) => {
+                    const statusStyle = getActiveStatusBadge(unit.activeStatus);
+                    const isRanting = unit.type === 'RANTING';
 
-                    <div>
-                      <h3 className="text-sm font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors line-clamp-1">
-                        {unit.name}
-                      </h3>
-                      <p className="text-xs text-[#465950] flex items-center gap-1 mt-0.5 truncate">
-                        <MapPin className="w-3 h-3 shrink-0" />
-                        <span className="truncate">{unit.villageOrSchool}</span>
-                      </p>
-                    </div>
+                    return (
+                      <button
+                        key={unit.id}
+                        type="button"
+                        onClick={() => openUnitDetail(unit)}
+                        className="text-left glass-card glass-hover-emerald rounded-2xl p-4 hover:-translate-y-0.5 flex flex-col justify-between gap-3.5 cursor-pointer group transition-all duration-300"
+                      >
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-2 text-[11px] font-semibold text-[#465950]">
+                              <span className="glass-icon w-7 h-7 rounded-lg shrink-0">
+                                {isRanting ? (
+                                  <Building2 className="w-3.5 h-3.5" />
+                                ) : (
+                                  <School className="w-3.5 h-3.5" />
+                                )}
+                              </span>
+                              <span>{isRanting ? 'Ranting' : 'Komisariat'}</span>
+                            </span>
+                            <span className="text-[11px] font-semibold text-[#0F6B43]">
+                              {statusStyle.label}
+                            </span>
+                          </div>
 
-                    <div className="space-y-1 text-xs glass-tint rounded-xl p-2.5">
-                      <div className="flex justify-between gap-2">
-                        <span className="text-[#465950]">IPNU</span>
-                        <span className="font-medium text-[#12211A] truncate">
-                          {unit.leaderIpnu || '-'}
-                        </span>
-                      </div>
-                      <div className="flex justify-between gap-2">
-                        <span className="text-[#465950]">IPPNU</span>
-                        <span className="font-medium text-[#12211A] truncate">
-                          {unit.leaderIppnu || '-'}
-                        </span>
-                      </div>
-                    </div>
+                          <div>
+                            <h3 className="text-sm font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors line-clamp-1">
+                              {unit.name}
+                            </h3>
+                            <p className="text-xs text-[#465950] flex items-center gap-1 mt-0.5 truncate">
+                              <MapPin className="w-3 h-3 shrink-0" />
+                              <span className="truncate">{unit.villageOrSchool}</span>
+                            </p>
+                          </div>
 
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="text-[#465950]">Kelengkapan</span>
-                        <span className="font-semibold text-[#12211A] tabular-nums">
-                          {unit.completenessScore}%
-                        </span>
-                      </div>
-                      <div className="w-full h-1.5 bg-white/60 border border-white/80 rounded-full overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-[#0F6B43] transition-all duration-300"
-                          style={{ width: `${unit.completenessScore}%` }}
-                        />
-                      </div>
-                    </div>
-                  </div>
+                          <div className="space-y-1 text-xs glass-tint rounded-xl p-2.5">
+                            <div className="flex justify-between gap-2">
+                              <span className="text-[#465950]">IPNU</span>
+                              <span className="font-medium text-[#12211A] truncate">
+                                {unit.leaderIpnu || '-'}
+                              </span>
+                            </div>
+                            <div className="flex justify-between gap-2">
+                              <span className="text-[#465950]">IPPNU</span>
+                              <span className="font-medium text-[#12211A] truncate">
+                                {unit.leaderIppnu || '-'}
+                              </span>
+                            </div>
+                          </div>
 
-                  <div className="pt-3 border-t border-white/60 flex items-center justify-between text-xs">
-                    <span className="text-[#465950] tabular-nums">
-                      {unit.membersCount} anggota ·{' '}
-                      <span className="text-[#0F6B43] font-medium">
-                        {unit.spIpnuStatus === 'AKTIF' ? 'SP Sah' : 'Proses'}
-                      </span>
-                    </span>
-                    <span className="inline-flex items-center gap-1 font-semibold text-[#0F6B43] shrink-0">
-                      <span>Detail</span>
-                      <span className="glass-icon w-5 h-5 rounded-md">
-                        <ChevronRight className="w-3 h-3" />
-                      </span>
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="text-[#465950]">Kelengkapan</span>
+                              <span className="font-semibold text-[#12211A] tabular-nums">
+                                {unit.completenessScore}%
+                              </span>
+                            </div>
+                            <div className="w-full h-1.5 bg-white/60 border border-white/80 rounded-full overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-gradient-to-r from-[#0F6B43] to-[#209E68] transition-all duration-500"
+                                style={{ width: `${unit.completenessScore}%` }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="pt-3 border-t border-white/60 flex items-center justify-between text-xs">
+                          <span className="text-[#465950] tabular-nums">
+                            {unit.membersCount} anggota ·{' '}
+                            <span className="text-[#0F6B43] font-medium">
+                              {unit.spIpnuStatus === 'AKTIF' ? 'SP Sah' : 'Proses'}
+                            </span>
+                          </span>
+                          <span className="inline-flex items-center gap-1 font-semibold text-[#0F6B43] shrink-0">
+                            <span>Detail</span>
+                            <span className="glass-icon w-5 h-5 rounded-md">
+                              <ChevronRight className="w-3 h-3" />
+                            </span>
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
           </div>
         ) : (
           <div className="text-center py-12 glass-surface rounded-2xl">
@@ -409,30 +482,49 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
           </div>
         )}
 
-        {/* Pagination */}
+        {/* Slideshow Dots & Arrow Controls */}
         {totalPages > 1 && (
-          <div className="flex items-center justify-between pt-1">
-            <span className="text-xs text-[#465950] tabular-nums">
-              Halaman {currentPage + 1} dari {totalPages} · {filteredUnits.length} unit
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setCurrentPage((prev) => (prev - 1 + totalPages) % totalPages)}
-                className="glass-icon w-9 h-9 rounded-xl hover:scale-105 transition-transform cursor-pointer"
-                aria-label="Halaman unit sebelumnya"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setCurrentPage((prev) => (prev + 1) % totalPages)}
-                className="glass-icon w-9 h-9 rounded-xl hover:scale-105 transition-transform cursor-pointer"
-                aria-label="Halaman unit berikutnya"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="flex items-center gap-2.5">
+              <span className="text-xs text-[#465950] tabular-nums">
+                Slide {currentPage + 1} dari {totalPages} · {filteredUnits.length} unit
+              </span>
+              <div className="flex items-center gap-1.5">
+                {Array.from({ length: totalPages }).map((_, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setCurrentPage(idx)}
+                    className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${
+                      idx === currentPage
+                        ? 'w-6 bg-[#0F6B43]'
+                        : 'w-2 bg-[#0F6B43]/25 hover:bg-[#0F6B43]/55'
+                    }`}
+                    aria-label={`Slide ranting ${idx + 1}`}
+                  />
+                ))}
+              </div>
             </div>
+            {showArrows && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((prev) => (prev - 1 + totalPages) % totalPages)}
+                  className="glass-icon glass-hover-emerald w-9 h-9 rounded-xl hover:scale-105 transition-all cursor-pointer"
+                  aria-label="Halaman unit sebelumnya"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCurrentPage((prev) => (prev + 1) % totalPages)}
+                  className="glass-icon glass-hover-emerald w-9 h-9 rounded-xl hover:scale-105 transition-all cursor-pointer"
+                  aria-label="Halaman unit berikutnya"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

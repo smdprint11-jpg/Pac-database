@@ -206,7 +206,7 @@ function buildCorsHeaders(request, env) {
     "Content-Type": "application/json; charset=utf-8",
     "Access-Control-Allow-Origin": origin && (origin === allowedOrigin || origin === reqUrl.origin) ? origin : reqUrl.origin,
     "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With",
     "Access-Control-Allow-Credentials": "true",
     "Vary": "Origin",
     "Cache-Control": "no-store",
@@ -338,11 +338,64 @@ function toSafeUser(user) {
   };
 }
 
+const SESSION_COOKIE_NAME = "pac_nu_session";
+
+function parseCookieValue(cookieHeader, name) {
+  if (!cookieHeader) return null;
+  const parts = cookieHeader.split(";");
+  for (const part of parts) {
+    const eqIdx = part.indexOf("=");
+    if (eqIdx === -1) continue;
+    if (part.slice(0, eqIdx).trim() === name) {
+      const val = part.slice(eqIdx + 1).trim();
+      try {
+        return decodeURIComponent(val) || null;
+      } catch {
+        return val || null;
+      }
+    }
+  }
+  return null;
+}
+
+function isHttpsRequest(request) {
+  const proto = String(request.headers.get("X-Forwarded-Proto") || "").split(",")[0].trim().toLowerCase();
+  if (proto === "https") return true;
+  if (proto === "http") return false;
+  try {
+    return new URL(request.url).protocol === "https:";
+  } catch {
+    return true;
+  }
+}
+
+function withSessionCookie(request, response, token) {
+  const headers = new Headers(response.headers);
+  const cookie = isHttpsRequest(request)
+    ? `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; HttpOnly; Secure; SameSite=None; Partitioned`
+    : `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; HttpOnly; SameSite=Lax`;
+  headers.append("Set-Cookie", cookie);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+function withClearSessionCookie(request, response) {
+  const headers = new Headers(response.headers);
+  const cookie = isHttpsRequest(request)
+    ? `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`
+    : `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`;
+  headers.append("Set-Cookie", cookie);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 function extractBearer(request) {
   const h = request.headers.get("Authorization") || "";
   if (h.startsWith("Bearer ")) {
     const token = h.slice(7).trim();
-    return token || null;
+    if (token) return token;
+  }
+  const cookieToken = parseCookieValue(request.headers.get("Cookie"), SESSION_COOKIE_NAME);
+  if (cookieToken && /^[a-f0-9]{32,128}$/i.test(cookieToken)) {
+    return cookieToken;
   }
   return null;
 }
@@ -834,14 +887,18 @@ export default {
         await writeCol(env, "users", nextUsers);
 
         const session = await createSession(env, updatedUser);
-        return json(request, env, {
-          ok: true,
-          token: session.token,
-          expiresAt: session.expiresAt,
-          user: toSafeUser(updatedUser),
-          role: session.canonicalRole,
-          scopeId: session.scopeId,
-        });
+        return withSessionCookie(
+          request,
+          json(request, env, {
+            ok: true,
+            token: session.token,
+            expiresAt: session.expiresAt,
+            user: toSafeUser(updatedUser),
+            role: session.canonicalRole,
+            scopeId: session.scopeId,
+          }),
+          session.token
+        );
       } catch (err) {
         return json(request, env, { ok: false, error: err?.message || "Gagal login." }, 500);
       }
@@ -1041,12 +1098,16 @@ export default {
         }
         const nextSession = await createSession(env, updatedUser, session.impersonatedBy);
 
-        return json(request, env, {
-          ok: true,
-          token: nextSession.token,
-          expiresAt: nextSession.expiresAt,
-          user: toSafeUser(updatedUser),
-        });
+        return withSessionCookie(
+          request,
+          json(request, env, {
+            ok: true,
+            token: nextSession.token,
+            expiresAt: nextSession.expiresAt,
+            user: toSafeUser(updatedUser),
+          }),
+          nextSession.token
+        );
       } catch (err) {
         return json(request, env, { ok: false, error: err?.message || "Gagal memperbarui akun." }, 500);
       }
@@ -1056,7 +1117,7 @@ export default {
     if (pathname === "/api/auth/logout" && request.method === "POST") {
       const token = extractBearer(request);
       await destroySession(token, env);
-      return json(request, env, { ok: true });
+      return withClearSessionCookie(request, json(request, env, { ok: true }));
     }
 
     // 3. Auth: Me
@@ -1093,15 +1154,19 @@ export default {
         if (!target) return json(request, env, { error: "Akun tujuan tidak ditemukan" }, 404);
         const rootAdminId = session.impersonatedBy || session.userId;
         const nextSession = await createSession(env, target, String(target.id) === rootAdminId ? undefined : rootAdminId);
-        return json(request, env, {
-          ok: true,
-          token: nextSession.token,
-          expiresAt: nextSession.expiresAt,
-          user: toSafeUser(target),
-          role: nextSession.canonicalRole,
-          scopeId: nextSession.scopeId,
-          impersonatedBy: nextSession.impersonatedBy || null,
-        });
+        return withSessionCookie(
+          request,
+          json(request, env, {
+            ok: true,
+            token: nextSession.token,
+            expiresAt: nextSession.expiresAt,
+            user: toSafeUser(target),
+            role: nextSession.canonicalRole,
+            scopeId: nextSession.scopeId,
+            impersonatedBy: nextSession.impersonatedBy || null,
+          }),
+          nextSession.token
+        );
       } catch (err) {
         return json(request, env, { error: err?.message || "Gagal berganti akun" }, 500);
       }
@@ -1371,6 +1436,19 @@ export default {
         if (input.patronPerSlide !== undefined) {
           const n = Number(input.patronPerSlide);
           if (n === 1 || n === 2) out.patronPerSlide = n;
+        }
+        if (input.rantingPerRow !== undefined) {
+          const n = Number(input.rantingPerRow);
+          if (n === 2 || n === 3 || n === 4) out.rantingPerRow = n;
+        }
+        if (input.rantingAutoPlayMs !== undefined) {
+          const ms = Number(input.rantingAutoPlayMs);
+          if (Number.isFinite(ms)) {
+            out.rantingAutoPlayMs = ms <= 0 ? 0 : Math.max(2000, Math.min(15000, Math.round(ms)));
+          }
+        }
+        if (input.rantingShowArrows !== undefined) {
+          out.rantingShowArrows = Boolean(input.rantingShowArrows);
         }
         if (input.sectionVisibility && typeof input.sectionVisibility === "object") {
           const nextVis = { ...(prev.sectionVisibility || {}) };

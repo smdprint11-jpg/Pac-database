@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { Activity } from '../../types';
@@ -12,6 +12,8 @@ import {
   BookOpen,
   Loader2,
   AlertCircle,
+  Camera,
+  Newspaper,
 } from 'lucide-react';
 import {
   findActivityByIdentifier,
@@ -20,6 +22,7 @@ import {
   resolveImageUrl,
   slugifyIdentifier,
 } from '../../utils/rbac';
+import { renderTextWithLinks } from '../../utils/linkify';
 
 interface NewsSectionProps {
   initialDetailId?: string | null;
@@ -33,11 +36,20 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
   onViewAll,
 }) => {
   const { activities, settings, fetchWithAuth } = useApp();
+  const [contentMode, setContentMode] = useState<'berita' | 'foto'>('berita');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [showAllNews, setShowAllNews] = useState(false);
   const [activeArticle, setActiveArticle] = useState<Activity | null>(null);
   const [isReaderOpen, setIsReaderOpen] = useState(false);
   const [isReaderLoading, setIsReaderLoading] = useState(false);
   const [readerError, setReaderError] = useState<string | null>(null);
+  const [activePhoto, setActivePhoto] = useState<{
+    url: string;
+    title: string;
+    organizer: string;
+    date: string;
+    category: string;
+  } | null>(null);
 
   const openArticleDetail = async (articleOrId: Activity | string) => {
     const key =
@@ -95,17 +107,113 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
 
   useEffect(() => {
     if (initialDetailId) {
+      setContentMode('berita');
       openArticleDetail(initialDetailId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialDetailId]);
 
-  const published = activities.filter((a) => a.publicationStatus !== 'DRAFT');
-  const filtered = published.filter((a) =>
-    selectedCategory === 'ALL' ? true : a.category === selectedCategory
+  const published = useMemo(
+    () => activities.filter((a) => a.publicationStatus !== 'DRAFT'),
+    [activities]
   );
-  const categories = ['ALL', 'Kaderisasi', 'Organisasi', 'Keagamaan', 'Sosial', 'Kegiatan PAC'];
-  const previewItems = filtered.slice(0, 3);
+
+  // Dynamically include EVERY category present in published activities
+  const categories = useMemo(() => {
+    const base = [
+      'ALL',
+      'Kaderisasi',
+      'Organisasi',
+      'Keagamaan',
+      'Sosial',
+      'Kegiatan PAC',
+      'Kegiatan Ranting',
+      'Kegiatan PK',
+    ];
+    published.forEach((item) => {
+      if (item.category && !base.includes(item.category)) {
+        base.push(item.category);
+      }
+    });
+    return base.filter(
+      (cat) => cat === 'ALL' || published.some((a) => a.category === cat)
+    );
+  }, [published]);
+
+  const filtered = useMemo(
+    () =>
+      published.filter((a) =>
+        selectedCategory === 'ALL' ? true : a.category === selectedCategory
+      ),
+    [published, selectedCategory]
+  );
+
+  const visibleItems = showAllNews ? filtered : filtered.slice(0, 6);
+
+  // Combined photo gallery items for the Foto tab
+  const photoItems = useMemo(() => {
+    const list: Array<{
+      url: string;
+      title: string;
+      organizer: string;
+      date: string;
+      category: string;
+    }> = [];
+    const seen = new Set<string>();
+    const pushPhoto = (item: {
+      url?: string;
+      title: string;
+      organizer: string;
+      date: string;
+      category: string;
+    }) => {
+      const clean = (item.url || '').trim();
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      list.push({ ...item, url: clean });
+    };
+
+    if (Array.isArray(settings.activityGallery)) {
+      settings.activityGallery.forEach((g) =>
+        pushPhoto({
+          url: g.imageUrl,
+          title: g.title,
+          organizer: g.unitName || 'PAC IPNU IPPNU Dukun',
+          date: g.date || '-',
+          category: g.category || 'Dokumentasi',
+        })
+      );
+    }
+    published.forEach((act) => {
+      pushPhoto({
+        url: act.coverImage || act.imageUrl,
+        title: act.title,
+        organizer: act.organizer || 'PAC IPNU IPPNU Dukun',
+        date: act.date || '-',
+        category: act.category || 'Dokumentasi',
+      });
+      if (Array.isArray(act.photos)) {
+        act.photos.forEach((p, idx) =>
+          pushPhoto({
+            url: p,
+            title: `${act.title} (${idx + 1})`,
+            organizer: act.organizer || 'PAC IPNU IPPNU Dukun',
+            date: act.date || '-',
+            category: act.category || 'Dokumentasi',
+          })
+        );
+      }
+    });
+    return list;
+  }, [published, settings.activityGallery]);
+
+  const filteredPhotos = useMemo(
+    () =>
+      photoItems.filter((p) =>
+        selectedCategory === 'ALL' ? true : p.category === selectedCategory
+      ),
+    [photoItems, selectedCategory]
+  );
 
   return (
     <section id="kegiatan" className="py-12 sm:py-20 border-b border-white/50">
@@ -125,106 +233,202 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
             </p>
           </div>
 
-          {onViewAll && (
-            <button
-              type="button"
-              onClick={onViewAll}
-              className="self-start md:self-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl glass-btn-secondary text-xs font-semibold cursor-pointer shrink-0"
-            >
-              <span>Lihat Semua</span>
-              <span className="glass-icon w-5 h-5 rounded-md">
-                <ArrowRight className="w-3 h-3" />
-              </span>
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
+            {/* Berita / Foto Tab Switcher */}
+            <div className="inline-flex items-center gap-1 p-1 glass-tint rounded-xl">
+              <button
+                type="button"
+                onClick={() => setContentMode('berita')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  contentMode === 'berita'
+                    ? 'glass-btn-primary'
+                    : 'text-[#465950] hover:text-[#12211A]'
+                }`}
+              >
+                <Newspaper className="w-3.5 h-3.5" />
+                <span>Berita ({published.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setContentMode('foto')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  contentMode === 'foto'
+                    ? 'glass-btn-primary'
+                    : 'text-[#465950] hover:text-[#12211A]'
+                }`}
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <span>Foto ({photoItems.length})</span>
+              </button>
+            </div>
+
+            {onViewAll && (
+              <button
+                type="button"
+                onClick={onViewAll}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl glass-btn-secondary glass-hover-emerald text-xs font-semibold cursor-pointer shrink-0"
+              >
+                <span>Lihat Halaman Penuh</span>
+                <span className="glass-icon w-5 h-5 rounded-md">
+                  <ArrowRight className="w-3 h-3" />
+                </span>
+              </button>
+            )}
+          </div>
         </div>
 
-        {/* Clean Filter Bar */}
+        {/* Dynamic Filter Bar */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
           {categories.map((cat) => (
             <button
               key={cat}
               type="button"
-              onClick={() => setSelectedCategory(cat)}
+              onClick={() => {
+                setSelectedCategory(cat);
+                setShowAllNews(false);
+              }}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 selectedCategory === cat
                   ? 'glass-btn-primary'
-                  : 'glass-btn-secondary text-[#465950] hover:text-[#12211A]'
+                  : 'glass-btn-secondary glass-hover-emerald text-[#465950] hover:text-[#12211A]'
               }`}
             >
-              {cat === 'ALL' ? 'Semua' : cat}
+              {cat === 'ALL' ? `Semua (${published.length})` : cat}
             </button>
           ))}
         </div>
 
-        {/* Clean 1-col mobile / 2-col tablet / 3-col desktop grid */}
-        {previewItems.length > 0 ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-            {previewItems.map((item) => (
-              <article
-                key={item.id}
-                onClick={() => openArticleDetail(item)}
-                className="glass-card rounded-2xl overflow-hidden hover:-translate-y-0.5 flex flex-col justify-between group cursor-pointer"
-              >
-                <div>
-                  <div className="aspect-[16/10] overflow-hidden bg-white/40 border-b border-white/60">
-                    <img
-                      src={resolveImageUrl(
-                        item.coverImage || item.imageUrl,
-                        LOCAL_FALLBACK_IMAGES.activity
-                      )}
-                      alt={item.title}
-                      onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
+        {/* Content Grid: Berita vs Foto */}
+        {contentMode === 'berita' ? (
+          visibleItems.length > 0 ? (
+            <div className="space-y-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+                {visibleItems.map((item) => (
+                  <article
+                    key={item.id}
+                    onClick={() => openArticleDetail(item)}
+                    className="glass-card glass-hover-emerald rounded-2xl overflow-hidden hover:-translate-y-0.5 flex flex-col justify-between group cursor-pointer transition-all duration-300"
+                  >
+                    <div>
+                      <div className="aspect-[16/10] overflow-hidden bg-white/40 border-b border-white/60">
+                        <img
+                          src={resolveImageUrl(
+                            item.coverImage || item.imageUrl,
+                            LOCAL_FALLBACK_IMAGES.activity
+                          )}
+                          alt={item.title}
+                          onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        />
+                      </div>
 
-                  <div className="p-4 sm:p-5 space-y-2">
-                    <p className="text-[11px] font-medium text-[#465950]">
-                      <span className="font-semibold text-[#0F6B43]">{item.category}</span>
-                      {' · '}
-                      <span>{item.date}</span>
-                    </p>
+                      <div className="p-4 sm:p-5 space-y-2">
+                        <p className="text-[11px] font-medium text-[#465950]">
+                          <span className="font-semibold text-[#0F6B43]">{item.category}</span>
+                          {' · '}
+                          <span>{item.date}</span>
+                        </p>
 
-                    <h3 className="text-base font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors leading-snug line-clamp-2">
-                      {item.title}
-                    </h3>
+                        <h3 className="text-base font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors leading-snug line-clamp-2">
+                          {item.title}
+                        </h3>
 
-                    <p className="text-xs text-[#465950] leading-relaxed line-clamp-2">
-                      {item.description || item.summary}
-                    </p>
-                  </div>
-                </div>
+                        <p className="text-xs text-[#465950] leading-relaxed line-clamp-2">
+                          {renderTextWithLinks(item.description || item.summary || '')}
+                        </p>
+                      </div>
+                    </div>
 
-                <div className="px-4 sm:px-5 py-3 border-t border-white/60 flex items-center justify-between text-xs">
-                  <span className="text-[#465950] truncate">{item.organizer}</span>
-                  <span className="inline-flex items-center gap-1 font-semibold text-[#0F6B43] shrink-0">
-                    <span>Baca</span>
-                    <span className="glass-icon w-5 h-5 rounded-md">
-                      <ChevronRight className="w-3 h-3" />
+                    <div className="px-4 sm:px-5 py-3 border-t border-white/60 flex items-center justify-between text-xs">
+                      <span className="text-[#465950] truncate">{item.organizer}</span>
+                      <span className="inline-flex items-center gap-1 font-semibold text-[#0F6B43] shrink-0">
+                        <span>Baca</span>
+                        <span className="glass-icon w-5 h-5 rounded-md">
+                          <ChevronRight className="w-3 h-3" />
+                        </span>
+                      </span>
+                    </div>
+                  </article>
+                ))}
+              </div>
+
+              {filtered.length > 6 && (
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllNews((prev) => !prev)}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl glass-btn-secondary glass-hover-emerald text-xs font-semibold cursor-pointer"
+                  >
+                    <span>
+                      {showAllNews
+                        ? 'Tampilkan Lebih Ringkas'
+                        : `Tampilkan Semua Berita (${filtered.length})`}
                     </span>
-                  </span>
+                    <ArrowRight className="w-3.5 h-3.5 text-[#0F6B43]" />
+                  </button>
                 </div>
-              </article>
+              )}
+            </div>
+          ) : (
+            <div className="text-center py-10 glass-surface rounded-2xl">
+              <span className="glass-icon w-11 h-11 rounded-2xl mx-auto mb-2.5">
+                <BookOpen className="w-5 h-5" />
+              </span>
+              <p className="text-sm font-semibold text-[#12211A]">
+                Belum ada berita pada kategori ini
+              </p>
+            </div>
+          )
+        ) : filteredPhotos.length > 0 ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-4">
+            {filteredPhotos.map((photo, idx) => (
+              <button
+                key={`${photo.url}-${idx}`}
+                type="button"
+                onClick={() => setActivePhoto(photo)}
+                className="group glass-card glass-hover-emerald rounded-2xl overflow-hidden text-left hover:-translate-y-0.5 cursor-pointer flex flex-col transition-all duration-300"
+              >
+                <div className="aspect-[4/3] w-full overflow-hidden bg-white/40 border-b border-white/60">
+                  <img
+                    src={resolveImageUrl(photo.url, LOCAL_FALLBACK_IMAGES.activity)}
+                    alt={photo.title}
+                    onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                  />
+                </div>
+                <div className="p-3 space-y-0.5">
+                  <p className="text-[10px] font-semibold text-[#0F6B43] truncate">
+                    {photo.category} · {photo.date}
+                  </p>
+                  <h4 className="text-xs font-bold text-[#12211A] line-clamp-1 group-hover:text-[#0F6B43] transition-colors">
+                    {photo.title}
+                  </h4>
+                  <p className="text-[11px] text-[#465950] truncate">{photo.organizer}</p>
+                </div>
+              </button>
             ))}
           </div>
         ) : (
           <div className="text-center py-10 glass-surface rounded-2xl">
             <span className="glass-icon w-11 h-11 rounded-2xl mx-auto mb-2.5">
-              <BookOpen className="w-5 h-5" />
+              <Camera className="w-5 h-5" />
             </span>
-            <p className="text-sm font-semibold text-[#12211A]">Belum ada berita pada kategori ini</p>
+            <p className="text-sm font-semibold text-[#12211A]">
+              Belum ada foto dokumentasi pada kategori ini
+            </p>
           </div>
         )}
       </div>
 
-      {/* Reader Modal */}
+      {/* Article Reader Modal */}
       {isReaderOpen && (
         <Modal
           isOpen={isReaderOpen}
           onClose={closeArticleDetail}
           title={activeArticle?.title || 'Detail Berita & Kegiatan'}
-          subtitle={activeArticle ? `${activeArticle.organizer} · ${activeArticle.date}` : 'Memuat artikel'}
+          subtitle={
+            activeArticle ? `${activeArticle.organizer} · ${activeArticle.date}` : 'Memuat artikel'
+          }
           maxWidth="4xl"
         >
           {isReaderLoading && !activeArticle ? (
@@ -299,15 +503,17 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
               {activeArticle.summary &&
                 activeArticle.summary !== (activeArticle.content || activeArticle.description) && (
                   <p className="text-sm font-medium text-[#12211A] glass-card p-3.5 rounded-2xl leading-relaxed">
-                    {activeArticle.summary}
+                    {renderTextWithLinks(activeArticle.summary)}
                   </p>
                 )}
 
-              <div className="text-sm text-[#12211A] leading-relaxed whitespace-pre-line">
-                {activeArticle.content ||
-                  activeArticle.description ||
-                  activeArticle.summary ||
-                  'Isi lengkap artikel belum tersedia.'}
+              <div className="text-sm text-[#12211A] leading-relaxed whitespace-pre-line break-words">
+                {renderTextWithLinks(
+                  activeArticle.content ||
+                    activeArticle.description ||
+                    activeArticle.summary ||
+                    'Isi lengkap artikel belum tersedia.'
+                )}
               </div>
 
               {activeArticle.photos && activeArticle.photos.length > 0 && (
@@ -348,6 +554,41 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
           )}
         </Modal>
       )}
+
+      {/* Photo Preview Lightbox */}
+      <Modal
+        isOpen={!!activePhoto}
+        onClose={() => setActivePhoto(null)}
+        title={activePhoto?.title || 'Dokumentasi Foto'}
+        subtitle={
+          activePhoto
+            ? `${activePhoto.organizer} · ${activePhoto.category} · ${activePhoto.date}`
+            : undefined
+        }
+        maxWidth="4xl"
+      >
+        {activePhoto && (
+          <div className="space-y-3">
+            <div className="bg-slate-950 rounded-2xl overflow-hidden flex items-center justify-center max-h-[68dvh]">
+              <img
+                src={resolveImageUrl(activePhoto.url, LOCAL_FALLBACK_IMAGES.activity)}
+                alt={activePhoto.title}
+                onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
+                className="max-h-[68dvh] w-auto max-w-full object-contain"
+              />
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setActivePhoto(null)}
+                className="px-4 py-2 rounded-xl glass-btn-secondary text-xs font-semibold cursor-pointer"
+              >
+                Tutup Foto
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </section>
   );
 };

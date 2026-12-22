@@ -34,6 +34,7 @@ import {
   slugifyIdentifier,
   sortByDisplayOrder,
 } from '../../utils/rbac';
+import { renderTextWithLinks } from '../../utils/linkify';
 
 interface DedicatedPageBaseProps {
   onBackHome: () => void;
@@ -266,22 +267,24 @@ export const BeritaDedicatedPage: React.FC<BeritaDedicatedPageProps> = ({
 
                   {activeArticle.summary &&
                     activeArticle.summary !== (activeArticle.content || activeArticle.description) && (
-                      <p className="text-sm sm:text-base font-semibold text-emerald-950 bg-emerald-50/70 p-4 rounded-xl border border-emerald-100 leading-relaxed">
-                        {activeArticle.summary}
+                      <p className="text-sm sm:text-base font-semibold text-emerald-950 bg-emerald-50/70 p-4 rounded-xl border border-emerald-100 leading-relaxed break-words">
+                        {renderTextWithLinks(activeArticle.summary)}
                       </p>
                     )}
 
                   <div
-                    className={`prose prose-slate max-w-none text-sm sm:text-base text-slate-700 leading-relaxed whitespace-pre-line ${
+                    className={`prose prose-slate max-w-none text-sm sm:text-base text-slate-700 leading-relaxed whitespace-pre-line break-words ${
                       activeArticle.paragraphStyle === 'quote'
                         ? 'border-l-4 border-emerald-600 pl-4 italic bg-slate-50 py-3 rounded-r-xl'
                         : ''
                     }`}
                   >
-                    {activeArticle.content ||
-                      activeArticle.description ||
-                      activeArticle.summary ||
-                      'Isi lengkap artikel belum tersedia.'}
+                    {renderTextWithLinks(
+                      activeArticle.content ||
+                        activeArticle.description ||
+                        activeArticle.summary ||
+                        'Isi lengkap artikel belum tersedia.'
+                    )}
                   </div>
 
                   {activeArticle.photos && activeArticle.photos.length > 0 && (

@@ -1,6 +1,7 @@
 import type { PagesContext } from '../_types';
 import {
   buildCorsHeaders,
+  buildSessionCookie,
   createSession,
   getStoredPassword,
   hashPasswordPbkdf2,
@@ -12,6 +13,7 @@ import {
   readCollection,
   toSafePublicUser,
   verifyPassword,
+  withSetCookieHeader,
   writeCollection,
 } from '../_auth';
 
@@ -82,7 +84,7 @@ export async function onRequestPost(context: PagesContext) {
     await writeCollection(env, 'users', nextUsers);
 
     const session = await createSession(env, updatedUser);
-    return jsonResponse(
+    const resp = jsonResponse(
       request,
       {
         ok: true,
@@ -95,6 +97,7 @@ export async function onRequestPost(context: PagesContext) {
       200,
       env
     );
+    return withSetCookieHeader(resp, buildSessionCookie(request, session.token));
   } catch (error: any) {
     return jsonResponse(
       request,
