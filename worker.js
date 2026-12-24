@@ -555,7 +555,10 @@ async function writeCol(env, key, value) {
     await kv.put(`col:${key}`, serialized);
     if (key === "users" || env?.PAC_KV) {
       await kv.put(`pac_state:${key}`, serialized);
+    }
     await kv.put("state_version", String(Date.now()));
+  }
+}
   }
   const d1 = getD1(env);
   if (d1) {
@@ -836,7 +839,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const pathname = url.pathname;
-
+}
     if (pathname.startsWith("/api/") && request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: buildCorsHeaders(request, env) });
     }
