@@ -1,7 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { ToastContainer } from './components/common/ToastContainer';
-import { LoginModal } from './components/auth/LoginModal';
 import { Navbar } from './components/landing/Navbar';
 import { HeroCarousel } from './components/landing/HeroCarousel';
 import { QuickStats } from './components/landing/QuickStats';
@@ -12,20 +11,32 @@ import { NewsSection } from './components/landing/NewsSection';
 import { GallerySection } from './components/landing/GallerySection';
 import { ContactSection } from './components/landing/ContactSection';
 import { Footer } from './components/landing/Footer';
-import {
-  ProfilPacDedicatedPage,
-  PelindungPembinaDedicatedPage,
-} from './components/landing/DedicatedPages';
-import {
-  BeritaDedicatedPage,
-  GaleriDedicatedPage,
-  PengurusDedicatedPage,
-} from './components/landing/PublicDirectoryPages';
 import type { PublicPageKey } from './components/landing/Navbar';
-import { DashboardLayout } from './components/dashboard/DashboardLayout';
+
+const LoginModal = lazy(() =>
+  import('./components/auth/LoginModal').then((m) => ({ default: m.LoginModal }))
+);
+const DashboardLayout = lazy(() =>
+  import('./components/dashboard/DashboardLayout').then((m) => ({ default: m.DashboardLayout }))
+);
+const ProfilPacDedicatedPage = lazy(() =>
+  import('./components/landing/DedicatedPages').then((m) => ({ default: m.ProfilPacDedicatedPage }))
+);
+const PelindungPembinaDedicatedPage = lazy(() =>
+  import('./components/landing/DedicatedPages').then((m) => ({ default: m.PelindungPembinaDedicatedPage }))
+);
+const BeritaDedicatedPage = lazy(() =>
+  import('./components/landing/PublicDirectoryPages').then((m) => ({ default: m.BeritaDedicatedPage }))
+);
+const GaleriDedicatedPage = lazy(() =>
+  import('./components/landing/PublicDirectoryPages').then((m) => ({ default: m.GaleriDedicatedPage }))
+);
+const PengurusDedicatedPage = lazy(() =>
+  import('./components/landing/PublicDirectoryPages').then((m) => ({ default: m.PengurusDedicatedPage }))
+);
 import { CheckCircle2 } from 'lucide-react';
 import { normalizeSectionOrder } from './utils/rbac';
-import { useLenisSmoothScroll } from './components/common/MotionPrimitives';
+import { ScrollProgressBar, useLenisSmoothScroll } from './components/common/MotionPrimitives';
 
 const VIEW_MODE_KEY = 'pac_nu_view_mode';
 
@@ -268,14 +279,26 @@ const MainApp: React.FC = () => {
           </div>
         </div>
       ) : viewMode === 'dashboard' && currentUser ? (
-        <DashboardLayout
-          onBackToLanding={() => {
-            setViewMode('landing');
-            handleSmoothPageChange('home');
-          }}
-        />
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center p-6">
+              <div className="glass-surface-strong rounded-3xl px-8 py-6 text-center space-y-2">
+                <div className="w-8 h-8 border-3 border-[#0F6B43]/30 border-t-[#0F6B43] rounded-full animate-spin mx-auto" />
+                <p className="text-xs font-semibold text-[#12211A]">Memuat dashboard...</p>
+              </div>
+            </div>
+          }
+        >
+          <DashboardLayout
+            onBackToLanding={() => {
+              setViewMode('landing');
+              handleSmoothPageChange('home');
+            }}
+          />
+        </Suspense>
       ) : (
         <div className="flex flex-col min-h-screen">
+          <ScrollProgressBar className="fixed top-0 left-0 right-0 z-[60]" />
           <Navbar
             onOpenLogin={() => setIsLoginModalOpen(true)}
             onGoToDashboard={() => setViewMode('dashboard')}
@@ -290,31 +313,71 @@ const MainApp: React.FC = () => {
             }`}
           >
             {publicPage === 'profil-pac' ? (
-              <ProfilPacDedicatedPage
-                onBackHome={() => handleSmoothPageChange('home')}
-                onSwitchPage={(page) => handleSmoothPageChange(page)}
-              />
+              <Suspense
+                fallback={
+                  <div className="min-h-[55vh] flex items-center justify-center">
+                    <div className="w-8 h-8 border-3 border-[#0F6B43]/25 border-t-[#0F6B43] rounded-full animate-spin" />
+                  </div>
+                }
+              >
+                <ProfilPacDedicatedPage
+                  onBackHome={() => handleSmoothPageChange('home')}
+                  onSwitchPage={(page) => handleSmoothPageChange(page)}
+                />
+              </Suspense>
             ) : publicPage === 'pelindung-pembina' ? (
-              <PelindungPembinaDedicatedPage
-                onBackHome={() => handleSmoothPageChange('home')}
-                onSwitchPage={(page) => handleSmoothPageChange(page)}
-              />
+              <Suspense
+                fallback={
+                  <div className="min-h-[55vh] flex items-center justify-center">
+                    <div className="w-8 h-8 border-3 border-[#0F6B43]/25 border-t-[#0F6B43] rounded-full animate-spin" />
+                  </div>
+                }
+              >
+                <PelindungPembinaDedicatedPage
+                  onBackHome={() => handleSmoothPageChange('home')}
+                  onSwitchPage={(page) => handleSmoothPageChange(page)}
+                />
+              </Suspense>
             ) : publicPage === 'pengurus' ? (
-              <PengurusDedicatedPage
-                onBackHome={() => handleSmoothPageChange('home')}
-                initialDetailId={initialOfficerDetailId}
-                onClearDetailId={() => setInitialOfficerDetailId(null)}
-              />
+              <Suspense
+                fallback={
+                  <div className="min-h-[55vh] flex items-center justify-center">
+                    <div className="w-8 h-8 border-3 border-[#0F6B43]/25 border-t-[#0F6B43] rounded-full animate-spin" />
+                  </div>
+                }
+              >
+                <PengurusDedicatedPage
+                  onBackHome={() => handleSmoothPageChange('home')}
+                  initialDetailId={initialOfficerDetailId}
+                  onClearDetailId={() => setInitialOfficerDetailId(null)}
+                />
+              </Suspense>
             ) : publicPage === 'berita' ? (
-              <BeritaDedicatedPage
-                onBackHome={() => handleSmoothPageChange('home')}
-                initialDetailId={initialNewsDetailId}
-                onClearDetailId={() => setInitialNewsDetailId(null)}
-              />
+              <Suspense
+                fallback={
+                  <div className="min-h-[55vh] flex items-center justify-center">
+                    <div className="w-8 h-8 border-3 border-[#0F6B43]/25 border-t-[#0F6B43] rounded-full animate-spin" />
+                  </div>
+                }
+              >
+                <BeritaDedicatedPage
+                  onBackHome={() => handleSmoothPageChange('home')}
+                  initialDetailId={initialNewsDetailId}
+                  onClearDetailId={() => setInitialNewsDetailId(null)}
+                />
+              </Suspense>
             ) : publicPage === 'galeri' ? (
-              <GaleriDedicatedPage
-                onBackHome={() => handleSmoothPageChange('home')}
-              />
+              <Suspense
+                fallback={
+                  <div className="min-h-[55vh] flex items-center justify-center">
+                    <div className="w-8 h-8 border-3 border-[#0F6B43]/25 border-t-[#0F6B43] rounded-full animate-spin" />
+                  </div>
+                }
+              >
+                <GaleriDedicatedPage
+                  onBackHome={() => handleSmoothPageChange('home')}
+                />
+              </Suspense>
             ) : (
               <>
                 {(() => {
@@ -392,11 +455,15 @@ const MainApp: React.FC = () => {
       )}
 
       {/* Global Modals & Toasts */}
-      <LoginModal
-        isOpen={isLoginModalOpen}
-        onClose={() => setIsLoginModalOpen(false)}
-        onSuccess={handleSmoothLoginSuccess}
-      />
+      {isLoginModalOpen && (
+        <Suspense fallback={null}>
+          <LoginModal
+            isOpen={isLoginModalOpen}
+            onClose={() => setIsLoginModalOpen(false)}
+            onSuccess={handleSmoothLoginSuccess}
+          />
+        </Suspense>
+      )}
       <ToastContainer />
     </div>
   );

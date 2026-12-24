@@ -1,5 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { useApp } from '../../context/AppContext';
+import { ScrollProgressBar, useLenisContainerScroll } from '../common/MotionPrimitives';
 import {
   canAccessTab,
   getUserRoleLabel,
@@ -11,20 +13,49 @@ import {
   LOCAL_FALLBACK_IMAGES,
   handleImageError,
 } from '../../utils/rbac';
-import { AdminOverview } from './AdminOverview';
-import { BranchOverview } from './BranchOverview';
-import { PacOfficersView } from './PacOfficersView';
-import { BranchesDirectoryView } from './BranchesDirectoryView';
-import { MembersView } from './MembersView';
-import { SpDocumentsView } from './SpDocumentsView';
-import { ScoringConfigView } from './ScoringConfigView';
-import { ActivitiesView } from './ActivitiesView';
-import { SupervisorsView } from './SupervisorsView';
-import { UserManagementView } from './UserManagementView';
-import { WebsiteSettingsView } from './WebsiteSettingsView';
-import { DisplayOrderView } from './DisplayOrderView';
-import { ActivityLogsView } from './ActivityLogsView';
-import { AccountSettingsModal } from './AccountSettingsModal';
+
+const AdminOverview = lazy(() =>
+  import('./AdminOverview').then((m) => ({ default: m.AdminOverview }))
+);
+const BranchOverview = lazy(() =>
+  import('./BranchOverview').then((m) => ({ default: m.BranchOverview }))
+);
+const PacOfficersView = lazy(() =>
+  import('./PacOfficersView').then((m) => ({ default: m.PacOfficersView }))
+);
+const BranchesDirectoryView = lazy(() =>
+  import('./BranchesDirectoryView').then((m) => ({ default: m.BranchesDirectoryView }))
+);
+const MembersView = lazy(() =>
+  import('./MembersView').then((m) => ({ default: m.MembersView }))
+);
+const SpDocumentsView = lazy(() =>
+  import('./SpDocumentsView').then((m) => ({ default: m.SpDocumentsView }))
+);
+const ScoringConfigView = lazy(() =>
+  import('./ScoringConfigView').then((m) => ({ default: m.ScoringConfigView }))
+);
+const ActivitiesView = lazy(() =>
+  import('./ActivitiesView').then((m) => ({ default: m.ActivitiesView }))
+);
+const SupervisorsView = lazy(() =>
+  import('./SupervisorsView').then((m) => ({ default: m.SupervisorsView }))
+);
+const UserManagementView = lazy(() =>
+  import('./UserManagementView').then((m) => ({ default: m.UserManagementView }))
+);
+const WebsiteSettingsView = lazy(() =>
+  import('./WebsiteSettingsView').then((m) => ({ default: m.WebsiteSettingsView }))
+);
+const DisplayOrderView = lazy(() =>
+  import('./DisplayOrderView').then((m) => ({ default: m.DisplayOrderView }))
+);
+const ActivityLogsView = lazy(() =>
+  import('./ActivityLogsView').then((m) => ({ default: m.ActivityLogsView }))
+);
+const AccountSettingsModal = lazy(() =>
+  import('./AccountSettingsModal').then((m) => ({ default: m.AccountSettingsModal }))
+);
 import {
   LayoutDashboard,
   Users,
@@ -84,6 +115,16 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
   const [newNotifType, setNewNotifType] = useState<'info' | 'warning' | 'success'>('info');
   const [userSwitcherOpen, setUserSwitcherOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [isScrollContainerReady, setIsScrollContainerReady] = useState(false);
+
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const mainContentRef = useRef<HTMLDivElement | null>(null);
+  const prefersReduced = useReducedMotion();
+  const lenisRef = useLenisContainerScroll(mainScrollRef, mainContentRef, true);
+
+  useEffect(() => {
+    setIsScrollContainerReady(true);
+  }, []);
 
   const isAdmin = isAdminRole(currentUser);
   const isBranchUser = isBranchRole(currentUser);
@@ -199,6 +240,14 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
     }
     setCurrentTab(tabId);
     setMobileSidebarOpen(false);
+    if (lenisRef.current) {
+      lenisRef.current.scrollTo(0, { immediate: Boolean(prefersReduced) });
+    } else if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTo({
+        top: 0,
+        behavior: prefersReduced ? 'auto' : 'smooth',
+      });
+    }
   };
 
   const renderActiveView = () => {
@@ -246,7 +295,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
     navMenuItems.find((i) => i.id === currentTab)?.label || 'Dashboard Utama';
 
   return (
-    <div className="min-h-screen glass-canvas flex antialiased text-[#12211A]">
+    <div className="h-screen overflow-hidden glass-canvas flex antialiased text-[#12211A]">
       {/* Rounded Liquid-Glass Calm Emerald Desktop Sidebar (Reference-matched) */}
       <aside
         className={`hidden lg:flex flex-col text-white transition-all duration-300 shrink-0 sticky top-0 h-screen z-20 rounded-r-3xl border-r border-white/25 shadow-[0_18px_40px_-18px_rgba(9,56,35,0.45)] ${
@@ -285,7 +334,10 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
         </div>
 
         {/* Navigation Links with protruding frosted active pill tab */}
-        <nav className={`flex-1 py-4 ${sidebarCollapsed ? 'px-2.5' : 'pl-3.5 pr-0'} space-y-1 overflow-y-auto no-scrollbar`}>
+        <nav
+          data-lenis-prevent
+          className={`flex-1 py-4 ${sidebarCollapsed ? 'px-2.5' : 'pl-3.5 pr-0'} space-y-1 overflow-y-auto no-scrollbar`}
+        >
           {navMenuItems.map((item) => {
             const isActive = currentTab === item.id;
             return (
@@ -368,6 +420,12 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
       <div className="flex-1 flex flex-col min-w-0">
         {/* Full-width Frosted Glass Sticky Header */}
         <header className="sticky top-0 z-30 glass-surface-strong rounded-none border-x-0 border-t-0 border-b border-white/75 px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 shrink-0">
+          {isScrollContainerReady && (
+            <ScrollProgressBar
+              containerRef={mainScrollRef}
+              className="absolute bottom-0 left-0 right-0 z-20"
+            />
+          )}
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -439,7 +497,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
                           <X className="w-3.5 h-3.5" />
                         </button>
                       </div>
-                      <div className="space-y-1 max-h-60 overflow-y-auto">
+                      <div data-lenis-prevent className="space-y-1 max-h-60 overflow-y-auto">
                         {users.map((u) => (
                           <button
                             key={u.id}
@@ -628,7 +686,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
                     </div>
                   </div>
 
-                  <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                  <div data-lenis-prevent className="space-y-2 max-h-72 overflow-y-auto pr-1">
                     {filteredNotifications.map((notif) => (
                       <div
                         key={notif.id}
@@ -717,8 +775,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
         </header>
 
         {/* Scrollable Workspace Body */}
-        <main className="flex-1 p-3 sm:p-5 lg:p-6 overflow-y-auto">
-          <div className="max-w-7xl mx-auto">
+        <main
+          ref={mainScrollRef}
+          className="flex-1 p-3 sm:p-5 lg:p-6 overflow-y-auto overscroll-contain"
+        >
+          <div ref={mainContentRef} className="max-w-7xl mx-auto">
             {hasCustomAccessRestrictions(currentUser) && (
               <div className="mb-4 p-3.5 rounded-2xl glass-tint border border-amber-300/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#12211A]">
                 <div className="flex items-start sm:items-center gap-2.5">
@@ -764,112 +825,148 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
                 </div>
               </div>
             )}
-            {renderActiveView()}
+            <Suspense
+              fallback={
+                <div className="glass-surface rounded-3xl p-10 flex items-center justify-center">
+                  <div className="w-7 h-7 border-3 border-[#0F6B43]/25 border-t-[#0F6B43] rounded-full animate-spin" />
+                </div>
+              }
+            >
+              {prefersReduced ? (
+                renderActiveView()
+              ) : (
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={currentTab}
+                    initial={{ opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                  >
+                    {renderActiveView()}
+                  </motion.div>
+                </AnimatePresence>
+              )}
+            </Suspense>
           </div>
         </main>
       </div>
 
       {/* Mobile Glass Sidebar Drawer */}
-      {mobileSidebarOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div
-            className="fixed inset-0 bg-[#0B2318]/45 backdrop-blur-md"
-            onClick={() => setMobileSidebarOpen(false)}
-          />
-          <div className="relative w-72 max-w-[82%] glass-dark text-white h-full shadow-2xl flex flex-col z-10 border-r border-white/25">
-            <div className="p-4 border-b border-white/15 flex items-center justify-between">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="glass-icon-dark w-9 h-9 rounded-xl font-bold text-sm shrink-0">
-                  <span>{currentUser?.fullName.charAt(0) || 'U'}</span>
-                </div>
-                <div className="min-w-0">
-                  <div className="font-bold text-xs text-white truncate">
-                    {currentUser?.fullName}
+      <AnimatePresence>
+        {mobileSidebarOpen && (
+          <div className="fixed inset-0 z-50 flex lg:hidden">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: prefersReduced ? 0 : 0.2 }}
+              className="fixed inset-0 bg-[#0B2318]/45 backdrop-blur-md"
+              onClick={() => setMobileSidebarOpen(false)}
+            />
+            <motion.div
+              initial={{ x: prefersReduced ? 0 : '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: prefersReduced ? 0 : '-100%' }}
+              transition={{ duration: prefersReduced ? 0 : 0.28, ease: [0.22, 1, 0.36, 1] }}
+              className="relative w-72 max-w-[82%] glass-dark text-white h-full shadow-2xl flex flex-col z-10 border-r border-white/25"
+            >
+              <div className="p-4 border-b border-white/15 flex items-center justify-between">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="glass-icon-dark w-9 h-9 rounded-xl font-bold text-sm shrink-0">
+                    <span>{currentUser?.fullName.charAt(0) || 'U'}</span>
                   </div>
-                  <div className="text-[10px] text-emerald-100/80 truncate">
-                    {getUserRoleLabel(currentUser?.role)}
+                  <div className="min-w-0">
+                    <div className="font-bold text-xs text-white truncate">
+                      {currentUser?.fullName}
+                    </div>
+                    <div className="text-[10px] text-emerald-100/80 truncate">
+                      {getUserRoleLabel(currentUser?.role)}
+                    </div>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileSidebarOpen(false)}
+                  className="glass-icon-dark w-8 h-8 rounded-xl cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setMobileSidebarOpen(false)}
-                className="glass-icon-dark w-8 h-8 rounded-xl cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
-            <nav className="flex-1 py-3 px-3 space-y-1 overflow-y-auto">
-              {navMenuItems.map((item) => {
-                const isActive = currentTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleSelectTab(item.id)}
-                    className={`w-full flex items-center gap-3 px-2.5 py-2 text-xs rounded-xl transition-all cursor-pointer ${
-                      isActive
-                        ? 'bg-white/90 text-[#0F6B43] font-bold shadow-sm'
-                        : 'text-emerald-50/90 hover:bg-white/12 font-medium'
-                    }`}
-                  >
-                    <span
-                      className={`${
-                        isActive ? 'glass-icon-emerald' : 'glass-icon-dark'
-                      } w-7 h-7 rounded-lg shrink-0`}
+              <nav data-lenis-prevent className="flex-1 py-3 px-3 space-y-1 overflow-y-auto">
+                {navMenuItems.map((item) => {
+                  const isActive = currentTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleSelectTab(item.id)}
+                      className={`w-full flex items-center gap-3 px-2.5 py-2 text-xs rounded-xl transition-all cursor-pointer ${
+                        isActive
+                          ? 'bg-white/90 text-[#0F6B43] font-bold shadow-sm'
+                          : 'text-emerald-50/90 hover:bg-white/12 font-medium'
+                      }`}
                     >
-                      {item.icon}
-                    </span>
-                    <span className="truncate">{item.label}</span>
-                  </button>
-                );
-              })}
-            </nav>
+                      <span
+                        className={`${
+                          isActive ? 'glass-icon-emerald' : 'glass-icon-dark'
+                        } w-7 h-7 rounded-lg shrink-0`}
+                      >
+                        {item.icon}
+                      </span>
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
 
-            <div className="p-4 border-t border-white/15 space-y-2">
-              {isAdmin && (
+              <div className="p-4 border-t border-white/15 space-y-2">
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileSidebarOpen(false);
+                      setAccountModalOpen(true);
+                    }}
+                    className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white font-semibold text-xs cursor-pointer"
+                  >
+                    <KeyRound className="w-4 h-4" />
+                    <span>Pengaturan Akun</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onBackToLanding}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white font-semibold text-xs cursor-pointer"
+                >
+                  <Globe className="w-4 h-4" />
+                  <span>{menuLabels.menuUtamaBtn || 'Beranda'}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {
-                    setMobileSidebarOpen(false);
-                    setAccountModalOpen(true);
+                    logout();
+                    onBackToLanding();
                   }}
-                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white font-semibold text-xs cursor-pointer"
+                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-red-500/25 border border-red-300/25 text-red-100 font-semibold text-xs cursor-pointer"
                 >
-                  <KeyRound className="w-4 h-4" />
-                  <span>Pengaturan Akun</span>
+                  <LogOut className="w-4 h-4" />
+                  <span>Keluar Akun</span>
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={onBackToLanding}
-                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white font-semibold text-xs cursor-pointer"
-              >
-                <Globe className="w-4 h-4" />
-                <span>{menuLabels.menuUtamaBtn || 'Beranda'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  logout();
-                  onBackToLanding();
-                }}
-                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-red-500/25 border border-red-300/25 text-red-100 font-semibold text-xs cursor-pointer"
-              >
-                <LogOut className="w-4 h-4" />
-                <span>Keluar Akun</span>
-              </button>
-            </div>
+              </div>
+            </motion.div>
           </div>
-        </div>
-      )}
+        )}
+      </AnimatePresence>
 
-      {isAdmin && (
-        <AccountSettingsModal
-          isOpen={accountModalOpen}
-          onClose={() => setAccountModalOpen(false)}
-        />
+      {isAdmin && accountModalOpen && (
+        <Suspense fallback={null}>
+          <AccountSettingsModal
+            isOpen={accountModalOpen}
+            onClose={() => setAccountModalOpen(false)}
+          />
+        </Suspense>
       )}
     </div>
   );

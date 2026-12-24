@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { getActiveStatusBadge, computeProportionalRatios } from '../../utils/scoring';
+import { FadeUp, useGsapStaggerFadeUp } from '../common/MotionPrimitives';
 import {
   Building2,
   School,
@@ -25,6 +26,8 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
 
   const scopeId = getUserScopeId(currentUser);
   const unit = scopeId ? units.find((u) => u.id === scopeId) : undefined;
+  const kpiGridRef = useRef<HTMLDivElement | null>(null);
+  useGsapStaggerFadeUp(kpiGridRef, '[data-gsap-card]', [unit?.id]);
 
   if (!unit) {
     return (
@@ -112,7 +115,8 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
   return (
     <div className="space-y-5 sm:space-y-6">
       {/* Header Banner with Quick Actions */}
-      <div className="glass-surface rounded-3xl p-4 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <FadeUp distance={14}>
+        <div className="glass-surface rounded-3xl p-4 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
           <div className="glass-icon-emerald w-12 h-12 rounded-2xl shrink-0">
             {unit.type === 'RANTING' ? (
@@ -164,11 +168,15 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
             <span>Konfirmasi WA</span>
           </a>
         </div>
-      </div>
+        </div>
+      </FadeUp>
 
       {/* 4 Soft-Colored KPI Tiles */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
-        <div className="p-4 sm:p-5 rounded-2xl kpi-emerald text-white flex items-center justify-between gap-2">
+      <div ref={kpiGridRef} className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+        <div
+          data-gsap-card
+          className="p-4 sm:p-5 rounded-2xl kpi-emerald text-white flex items-center justify-between gap-2"
+        >
           <div>
             <p className="text-[11px] font-medium text-emerald-50/90">Kelengkapan</p>
             <div className="text-2xl sm:text-3xl font-bold tabular-nums mt-0.5">
@@ -183,6 +191,7 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
 
         <button
           type="button"
+          data-gsap-card
           onClick={() => onNavigateTab('members')}
           className="text-left p-4 sm:p-5 rounded-2xl kpi-teal text-white flex items-center justify-between gap-2 hover:-translate-y-0.5 transition-all cursor-pointer"
         >
@@ -200,6 +209,7 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
 
         <button
           type="button"
+          data-gsap-card
           onClick={() => onNavigateTab('pac-officers')}
           className="text-left p-4 sm:p-5 rounded-2xl kpi-sage text-white flex items-center justify-between gap-2 hover:-translate-y-0.5 transition-all cursor-pointer"
         >
@@ -217,6 +227,7 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
 
         <button
           type="button"
+          data-gsap-card
           onClick={() => onNavigateTab('activities')}
           className="text-left p-4 sm:p-5 rounded-2xl kpi-amber text-white flex items-center justify-between gap-2 hover:-translate-y-0.5 transition-all cursor-pointer"
         >
@@ -234,7 +245,8 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
       </div>
 
       {/* Middle Row: Proportional Progress + Elevated Donut Chart */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
+      <FadeUp delay={0.05} distance={18}>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
         <div className="lg:col-span-7 glass-surface rounded-3xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <div>
@@ -315,10 +327,12 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
             </p>
           )}
         </div>
-      </div>
+        </div>
+      </FadeUp>
 
       {/* Bottom Summary Checklist Table */}
-      <div className="glass-surface rounded-3xl p-5 space-y-3">
+      <FadeUp delay={0.08} distance={18}>
+        <div className="glass-surface rounded-3xl p-5 space-y-3">
         <h3 className="text-sm sm:text-base font-bold text-[#12211A]">
           Rincian Penilaian Administrasi
         </h3>
@@ -345,8 +359,9 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
               ))}
             </tbody>
           </table>
+          </div>
         </div>
-      </div>
+      </FadeUp>
     </div>
   );
 };

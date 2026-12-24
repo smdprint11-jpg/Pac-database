@@ -1,4 +1,4 @@
-import { jsPDF } from 'jspdf';
+import type { jsPDF as JsPDFType } from 'jspdf';
 import { Member, Officer, WebsiteSettings } from '../types';
 
 async function loadImageAsDataUrl(url?: string): Promise<string | null> {
@@ -62,7 +62,7 @@ async function loadImageAsDataUrl(url?: string): Promise<string | null> {
 }
 
 function drawDocumentHeader(
-  doc: jsPDF,
+  doc: JsPDFType,
   settings: WebsiteSettings,
   logoDataUrl: string | null,
   reportTitle: string,
@@ -135,6 +135,7 @@ export async function exportMembersToPdf(
   settings: WebsiteSettings,
   scopeTitle: string
 ): Promise<void> {
+  const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -302,6 +303,7 @@ export async function exportOfficersToPdf(
   settings: WebsiteSettings,
   scopeTitle: string
 ): Promise<void> {
+  const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -459,7 +461,7 @@ export async function exportOfficersToPdf(
   doc.save(`Database_Pengurus_PAC_Dukun_${new Date().toISOString().split('T')[0]}.pdf`);
 }
 
-function drawInitialsBox(doc: jsPDF, name: string, x: number, y: number, w: number, h: number) {
+function drawInitialsBox(doc: JsPDFType, name: string, x: number, y: number, w: number, h: number) {
   doc.setFillColor(209, 250, 229);
   doc.setDrawColor(16, 185, 129);
   doc.roundedRect(x, y, w, h, 1.5, 1.5, 'FD');

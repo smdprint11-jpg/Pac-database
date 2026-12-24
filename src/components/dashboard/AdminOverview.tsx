@@ -1,6 +1,7 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { getActiveStatusBadge } from '../../utils/scoring';
+import { FadeUp, useGsapStaggerFadeUp } from '../common/MotionPrimitives';
 import {
   Building2,
   Users,
@@ -29,6 +30,8 @@ interface AdminOverviewProps {
 
 export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) => {
   const { units, members, officers, spDocuments, activities } = useApp();
+  const kpiGridRef = useRef<HTMLDivElement | null>(null);
+  useGsapStaggerFadeUp(kpiGridRef, '[data-gsap-card]', []);
 
   const pkList = units.filter((u) => u.type === 'KOMISARIAT');
   const activeUnits = units.filter((u) => u.activeStatus === 'AKTIF');
@@ -130,9 +133,13 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) =
       )}
 
       {/* Row 1: 4 Soft-Colored KPI Tiles (Calm NU-Emerald Liquid Glass, matching reference) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 sm:gap-4">
+      <div
+        ref={kpiGridRef}
+        className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 sm:gap-4"
+      >
         <button
           type="button"
+          data-gsap-card
           onClick={() => onNavigateTab('branches')}
           className="text-left p-4 sm:p-5 rounded-2xl kpi-emerald text-white flex items-center justify-between gap-3 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer"
         >
@@ -152,6 +159,7 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) =
 
         <button
           type="button"
+          data-gsap-card
           onClick={() => onNavigateTab('members')}
           className="text-left p-4 sm:p-5 rounded-2xl kpi-teal text-white flex items-center justify-between gap-3 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer"
         >
@@ -171,6 +179,7 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) =
 
         <button
           type="button"
+          data-gsap-card
           onClick={() => onNavigateTab('sp')}
           className="text-left p-4 sm:p-5 rounded-2xl kpi-sage text-white flex items-center justify-between gap-3 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer"
         >
@@ -190,6 +199,7 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) =
 
         <button
           type="button"
+          data-gsap-card
           onClick={() => onNavigateTab('activities')}
           className="text-left p-4 sm:p-5 rounded-2xl kpi-amber text-white flex items-center justify-between gap-3 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer"
         >
@@ -209,7 +219,8 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) =
       </div>
 
       {/* Row 2: Stacked BarChart (Left) + Elevated Donut Chart Card with Centered Metric (Right) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
+      <FadeUp delay={0.05} distance={18}>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
         {/* Left Stacked Bar Chart */}
         <div className="lg:col-span-7 glass-surface rounded-3xl p-4 sm:p-6 flex flex-col justify-between">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
@@ -362,10 +373,12 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) =
             ))}
           </div>
         </div>
-      </div>
+        </div>
+      </FadeUp>
 
       {/* Row 3: Clean Summary Overview Table (Responsive Horizontal Scroll) */}
-      <div className="glass-surface rounded-3xl p-4 sm:p-6 space-y-4">
+      <FadeUp delay={0.08} distance={18}>
+        <div className="glass-surface rounded-3xl p-4 sm:p-6 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h3 className="text-sm sm:text-base font-bold text-[#12211A]">
@@ -471,8 +484,9 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) =
               })}
             </tbody>
           </table>
+          </div>
         </div>
-      </div>
+      </FadeUp>
     </div>
   );
 };

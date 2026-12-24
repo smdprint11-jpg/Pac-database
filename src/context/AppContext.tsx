@@ -216,6 +216,8 @@ function getAuthHeaders(extra: Record<string, string> = {}): Record<string, stri
   return headers;
 }
 
+const persistTimers = new Map<string, number>();
+
 function persistToApiBackend<T>(key: string, data: T, shouldSyncRemote = true): void {
   if (!shouldSyncRemote) return;
   if (key === 'currentUser') return;
@@ -227,28 +229,38 @@ function persistToApiBackend<T>(key: string, data: T, shouldSyncRemote = true): 
     // Ignore BroadcastChannel errors
   }
 
-  // Persist to Backend API / Cloudflare Pages Functions (KV & D1) using active session cookie or token
-  (async () => {
-    try {
-      const fbToken = await getValidAuthToken();
-      const token = activeServerSessionToken || fbToken;
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'XMLHttpRequest',
-      };
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
+  // Coalesce rapid back-to-back updates per collection into a single POST
+  const existingTimer = persistTimers.get(key);
+  if (existingTimer !== undefined) {
+    window.clearTimeout(existingTimer);
+  }
+
+  const timerId = window.setTimeout(() => {
+    persistTimers.delete(key);
+    (async () => {
+      try {
+        const fbToken = await getValidAuthToken();
+        const token = activeServerSessionToken || fbToken;
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        };
+        if (token) {
+          headers['Authorization'] = `Bearer ${token}`;
+        }
+        await fetch('/api/protected/state', {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify({ collectionKey: key, data }),
+        });
+      } catch {
+        // Fallback silently if network is temporarily unavailable
       }
-      await fetch('/api/protected/state', {
-        method: 'POST',
-        credentials: 'include',
-        headers,
-        body: JSON.stringify({ collectionKey: key, data }),
-      });
-    } catch {
-      // Fallback silently if network is temporarily unavailable
-    }
-  })();
+    })();
+  }, 200);
+
+  persistTimers.set(key, timerId);
 }
 
 function normalizeOfficer(o: Officer): Officer {
@@ -370,8 +382,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const isHydratingFromRemote = useRef(true);
   const hasInitializedFromApi = useRef(false);
+  const currentUserRef = useRef<UserAccount | null>(null);
+  const hydrationTimerRef = useRef<number | null>(null);
 
-  const applyRemoteCollections = (cols: Record<string, any>) => {
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
+
+  const scheduleEndHydration = (delayMs = 150) => {
+    if (hydrationTimerRef.current !== null) {
+      window.clearTimeout(hydrationTimerRef.current);
+    }
+    hydrationTimerRef.current = window.setTimeout(() => {
+      hydrationTimerRef.current = null;
+      isHydratingFromRemote.current = false;
+      hasInitializedFromApi.current = true;
+    }, delayMs);
+  };
+
+  const applyRemoteCollections = (cols: Record<string, any>, isAuthed = Boolean(currentUserRef.current)) => {
     isHydratingFromRemote.current = true;
     if (cols.settings) setSettings({ ...INITIAL_SETTINGS, ...cols.settings });
     if (Array.isArray(cols.slides) && cols.slides.length > 0) setSlides(cols.slides);
@@ -382,7 +411,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setOfficers(sortByDisplayOrder((cols.officers as Officer[]).map(normalizeOfficer)));
     }
     if (Array.isArray(cols.members)) {
-      if (cols.members.length > 0 || currentUser) {
+      if (cols.members.length > 0 || isAuthed) {
         setMembers((cols.members as Member[]).map(normalizeMember));
       }
     }
@@ -403,10 +432,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (Array.isArray(cols.notifications)) setNotifications(cols.notifications);
     if (cols.weights) setWeights(cols.weights);
 
-    setTimeout(() => {
-      isHydratingFromRemote.current = false;
-      hasInitializedFromApi.current = true;
-    }, 150);
+    scheduleEndHydration(150);
   };
 
   const fetchWithAuth = (url: string, init?: RequestInit) => {
@@ -434,54 +460,53 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
-  // Restore HttpOnly cookie session & hydrate from Backend API (KV & D1) on initial load
+  // Restore HttpOnly cookie session & hydrate from Backend API (KV & D1) in parallel on initial load
   useEffect(() => {
     let mounted = true;
     (async () => {
       let hasRestoredUser = false;
       try {
-        // 1. Check if browser holds a valid HttpOnly session cookie
-        try {
-          const meRes = await fetch('/api/auth/me', {
+        // Fetch auth status and initial database state concurrently to cut boot latency in half
+        const [meResult, stateResult] = await Promise.allSettled([
+          fetch('/api/auth/me', {
             credentials: 'include',
             headers: { 'X-Requested-With': 'XMLHttpRequest' },
-          });
-          if (meRes.ok && mounted) {
-            const mePayload = await meRes.json().catch(() => ({}));
-            if (mePayload?.user) {
-              hasRestoredUser = true;
-              const restoredUser: UserAccount = {
-                ...mePayload.user,
-                scopeId: mePayload.scopeId || mePayload.user.scopeId || mePayload.user.targetUnitId,
-                targetUnitId: mePayload.user.targetUnitId || mePayload.scopeId,
-              };
-              setCurrentUser(restoredUser);
-              setImpersonatedBy(mePayload.impersonatedBy || null);
-            }
+          }),
+          fetch('/api/state', {
+            credentials: 'include',
+            headers: getAuthHeaders(),
+          }),
+        ]);
+
+        if (!mounted) return;
+
+        if (meResult.status === 'fulfilled' && meResult.value.ok) {
+          const mePayload = await meResult.value.json().catch(() => ({}));
+          if (mePayload?.user && mounted) {
+            hasRestoredUser = true;
+            const restoredUser: UserAccount = {
+              ...mePayload.user,
+              scopeId: mePayload.scopeId || mePayload.user.scopeId || mePayload.user.targetUnitId,
+              targetUnitId: mePayload.user.targetUnitId || mePayload.scopeId,
+            };
+            currentUserRef.current = restoredUser;
+            setCurrentUser(restoredUser);
+            setImpersonatedBy(mePayload.impersonatedBy || null);
           }
-        } catch {
-          // Proceed as guest if auth check temporarily unreachable
         }
 
-        // 2. Hydrate database state (authenticated cookie returns full collections)
-        const res = await fetch('/api/state', {
-          credentials: 'include',
-          headers: getAuthHeaders(),
-        });
-        if (!res.ok) {
+        if (stateResult.status !== 'fulfilled' || !stateResult.value.ok) {
           isHydratingFromRemote.current = false;
           hasInitializedFromApi.current = true;
           return;
         }
-        const payload = await res.json();
+
+        const payload = await stateResult.value.json();
         if (!mounted) return;
         const cols = payload?.collections || {};
 
         if (Object.keys(cols).length > 0) {
-          if (hasRestoredUser && Array.isArray(cols.members)) {
-            isHydratingFromRemote.current = true;
-          }
-          applyRemoteCollections(cols);
+          applyRemoteCollections(cols, hasRestoredUser);
         } else {
           // Seed initial collections to KV/D1 backend on first run
           isHydratingFromRemote.current = false;
@@ -518,11 +543,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     })();
     return () => {
       mounted = false;
+      if (hydrationTimerRef.current !== null) {
+        window.clearTimeout(hydrationTimerRef.current);
+      }
     };
   }, []);
 
-  // Sync every collection update to Backend API / Pages Functions (KV & D1)
-  const canPersist = () => hasInitializedFromApi.current && !isHydratingFromRemote.current;
+  // Only persist authenticated mutations to protected backend API (prevents 401 spam from public guests)
+  const canPersist = () =>
+    hasInitializedFromApi.current &&
+    !isHydratingFromRemote.current &&
+    Boolean(currentUserRef.current || activeServerSessionToken);
 
   useEffect(() => persistToApiBackend('settings', settings, canPersist()), [settings]);
   useEffect(() => persistToApiBackend('slides', slides, canPersist()), [slides]);
