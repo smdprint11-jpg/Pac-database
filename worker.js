@@ -551,7 +551,6 @@ async function readCol(env, key) {
 async function writeCol(env, key, value) {
   const serialized = JSON.stringify(value);
   const kv = getKv(env);
-  const kv = getKv(env);
   if (kv) {
     await kv.put(`col:${key}`, serialized);
     if (key === "users" || env?.PAC_KV) {
