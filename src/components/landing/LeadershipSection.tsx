@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
+import { FadeUp } from '../common/MotionPrimitives';
 import {
   Phone,
   Mail,
@@ -42,6 +43,25 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
   const [detailError, setDetailError] = useState<string | null>(null);
   const [fetchedOfficer, setFetchedOfficer] = useState<Officer | null>(null);
   const [pageIndex, setPageIndex] = useState(0);
+  const [isHovered, setIsHovered] = useState(false);
+
+  const [itemsPerSlide, setItemsPerSlide] = useState<number>(() => {
+    if (typeof window === 'undefined') return 3;
+    if (window.innerWidth < 640) return 1;
+    if (window.innerWidth < 1024) return 2;
+    return 3;
+  });
+
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth < 640) setItemsPerSlide(1);
+      else if (window.innerWidth < 1024) setItemsPerSlide(2);
+      else setItemsPerSlide(3);
+    };
+    onResize();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const formattedPeriod = settings.period
     ? settings.period.toLowerCase().includes('masa khidmat')
@@ -49,36 +69,61 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
       : `Masa Khidmat ${settings.period}`
     : 'Masa Khidmat 2024 - 2026';
 
-  const pacOfficers = officers
-    .filter((o) => !o.unitId)
-    .map((o, idx) => ({ o, idx }))
-    .sort((a, b) => {
-      const oa = a.o.displayOrder ?? a.o.orderIndex ?? 9999;
-      const ob = b.o.displayOrder ?? b.o.orderIndex ?? 9999;
-      return oa !== ob ? oa - ob : a.idx - b.idx;
-    })
-    .map((entry) => entry.o);
+  const pacOfficers = useMemo(
+    () =>
+      officers
+        .filter((o) => !o.unitId)
+        .map((o, idx) => ({ o, idx }))
+        .sort((a, b) => {
+          const oa = a.o.displayOrder ?? a.o.orderIndex ?? 9999;
+          const ob = b.o.displayOrder ?? b.o.orderIndex ?? 9999;
+          return oa !== ob ? oa - ob : a.idx - b.idx;
+        })
+        .map((entry) => entry.o),
+    [officers]
+  );
 
-  const filteredOfficers = pacOfficers.filter((o) => {
-    if (filterOrg === 'ALL') return true;
-    return o.organization === filterOrg;
-  });
+  const filteredOfficers = useMemo(
+    () =>
+      pacOfficers.filter((o) => {
+        if (filterOrg === 'ALL') return true;
+        return o.organization === filterOrg;
+      }),
+    [pacOfficers, filterOrg]
+  );
 
-  const ITEMS_PER_PAGE = 4;
-  const totalPages = Math.max(1, Math.ceil(filteredOfficers.length / ITEMS_PER_PAGE));
+  const pages = useMemo(() => {
+    const chunks: Officer[][] = [];
+    for (let i = 0; i < filteredOfficers.length; i += itemsPerSlide) {
+      chunks.push(filteredOfficers.slice(i, i + itemsPerSlide));
+    }
+    return chunks;
+  }, [filteredOfficers, itemsPerSlide]);
+
+  const totalPages = Math.max(1, pages.length);
 
   useEffect(() => {
     setPageIndex(0);
-  }, [filterOrg]);
+  }, [filterOrg, itemsPerSlide]);
 
   useEffect(() => {
     if (pageIndex >= totalPages) setPageIndex(0);
   }, [pageIndex, totalPages]);
 
-  const displayedOfficers = filteredOfficers.slice(
-    pageIndex * ITEMS_PER_PAGE,
-    (pageIndex + 1) * ITEMS_PER_PAGE
-  );
+  // Smooth auto-play slideshow (paused on hover or modal open)
+  const autoPlayMs =
+    typeof settings.landingLayout?.leadershipAutoPlayMs === 'number' &&
+    Number.isFinite(settings.landingLayout.leadershipAutoPlayMs)
+      ? settings.landingLayout.leadershipAutoPlayMs
+      : 4800;
+
+  useEffect(() => {
+    if (autoPlayMs <= 0 || totalPages <= 1 || isHovered || isDetailModalOpen) return;
+    const timer = window.setInterval(() => {
+      setPageIndex((prev) => (prev + 1) % totalPages);
+    }, autoPlayMs);
+    return () => window.clearInterval(timer);
+  }, [autoPlayMs, totalPages, isHovered, isDetailModalOpen]);
 
   const openOfficerDetail = async (officerOrIdentifier: Officer | string) => {
     const key =
@@ -110,7 +155,9 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
       if (res.status === 403) {
         setFetchedOfficer(null);
         setSelectedOfficer(null);
-        setDetailError('Akses ditolak (403): Anda tidak memiliki izin melihat detail pengurus ini.');
+        setDetailError(
+          'Akses ditolak (403): Anda tidak memiliki izin melihat detail pengurus ini.'
+        );
       } else if (res.ok) {
         const data = await res.json();
         if (data?.officer) {
@@ -121,7 +168,9 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
       }
     } catch {
       if (!localMatch) {
-        setDetailError('Gagal memuat detail pengurus dari server. Silakan coba beberapa saat lagi.');
+        setDetailError(
+          'Gagal memuat detail pengurus dari server. Silakan coba beberapa saat lagi.'
+        );
       }
     } finally {
       setIsDetailLoading(false);
@@ -154,22 +203,33 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
       selectedOfficer
     : null;
 
+  const gridColsClass =
+    itemsPerSlide === 1
+      ? 'grid-cols-1'
+      : itemsPerSlide === 2
+      ? 'grid-cols-2'
+      : 'grid-cols-3';
+
   return (
-    <section id="pengurus" className="py-12 sm:py-20 border-b border-white/50">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
-        {/* Header */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+    <section
+      id="pengurus"
+      className="band-soft-emerald perf-section py-12 sm:py-16 scroll-mt-16"
+    >
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
+        {/* Header matching Gambar 3 */}
+        <FadeUp className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div className="max-w-2xl space-y-2">
             <p className="text-xs font-semibold uppercase tracking-wider text-[#0F6B43]">
               Kepengurusan
             </p>
-            <h2 className="text-2xl sm:text-3xl font-bold text-[#12211A] tracking-tight leading-snug">
-              {settings.sectionTitles?.pengurusTitle || 'Pengurus Harian PAC IPNU IPPNU Dukun'}
+            <h2 className="text-2xl sm:text-3xl lg:text-[2rem] font-bold text-[#12211A] tracking-tight leading-snug">
+              {settings.sectionTitles?.pengurusTitle ||
+                'Pimpinan Harian PAC IPNU IPPNU DUKUN'}
             </h2>
-            <p className="text-sm text-[#465950]">
+            <p className="text-sm text-[#465950] leading-relaxed">
               {formattedPeriod}.{' '}
               {settings.sectionTitles?.pengurusSubtitle ||
-                'Jajaran pengurus harian tingkat anak cabang yang bertugas menjalankan program dan pendampingan basis.'}
+                'Berikhtiar mengayomi dan menggerakkan pelajar Nahdliyin dengan kepemimpinan yang amanah, cerdas, dan transformatif.'}
             </p>
           </div>
 
@@ -178,7 +238,7 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
               <button
                 type="button"
                 onClick={() => setFilterOrg('ALL')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                   filterOrg === 'ALL'
                     ? 'glass-btn-secondary text-[#0F6B43]'
                     : 'text-[#465950] hover:text-[#12211A]'
@@ -189,7 +249,7 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
               <button
                 type="button"
                 onClick={() => setFilterOrg('IPNU')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                   filterOrg === 'IPNU'
                     ? 'glass-btn-primary'
                     : 'text-[#465950] hover:text-[#12211A]'
@@ -200,7 +260,7 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
               <button
                 type="button"
                 onClick={() => setFilterOrg('IPPNU')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                   filterOrg === 'IPPNU'
                     ? 'glass-btn-primary'
                     : 'text-[#465950] hover:text-[#12211A]'
@@ -214,7 +274,7 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
               <button
                 type="button"
                 onClick={onViewAll}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl glass-btn-secondary text-xs font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl glass-btn-secondary glass-hover-emerald text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
                 <span>Lihat Semua</span>
                 <span className="glass-icon w-5 h-5 rounded-md">
@@ -223,55 +283,79 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
               </button>
             )}
           </div>
-        </div>
+        </FadeUp>
 
-        {/* Clean 1-col mobile / 2-col tablet / 4-col desktop grid */}
-        {displayedOfficers.length > 0 ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {displayedOfficers.map((officer) => {
-              const officerPhoto = officer.photoUrl || officer.avatar;
-              const fallback = getOfficerFallbackAvatar(officer.organization);
-              return (
-                <button
-                  key={officer.id}
-                  type="button"
-                  onClick={() => openOfficerDetail(officer)}
-                  className="text-left glass-card rounded-2xl p-4 hover:-translate-y-0.5 flex flex-col justify-between gap-4 cursor-pointer group"
+        {/* Smooth Larger Portrait Slideshow */}
+        {pages.length > 0 ? (
+          <div
+            className="overflow-hidden rounded-3xl"
+            onMouseEnter={() => setIsHovered(true)}
+            onMouseLeave={() => setIsHovered(false)}
+            onPointerLeave={() => setIsHovered(false)}
+            onTouchEnd={() => setIsHovered(false)}
+          >
+            <div
+              className="flex transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              style={{ transform: `translateX(-${pageIndex * 100}%)` }}
+            >
+              {pages.map((pageItems, pIdx) => (
+                <div
+                  key={`lead-page-${pIdx}`}
+                  className={`w-full shrink-0 grid ${gridColsClass} gap-4 sm:gap-5 p-0.5`}
                 >
-                  <div className="space-y-3">
-                    <div className="aspect-[4/3] sm:aspect-[4/4] w-full rounded-xl overflow-hidden bg-white/40 border border-white/70">
-                      <img
-                        src={resolveImageUrl(officerPhoto, fallback)}
-                        alt={officer.fullName}
-                        onError={(e) => handleImageError(e, fallback)}
-                        className="w-full h-full object-cover object-top"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <p className="text-[11px] font-semibold text-[#0F6B43] truncate">
-                        {officer.organization} · {officer.department || 'Pengurus Harian'}
-                      </p>
-                      <h3 className="text-sm font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors line-clamp-1">
-                        {officer.fullName}
-                      </h3>
-                      <p className="text-xs text-[#465950] line-clamp-1">{officer.position}</p>
-                    </div>
-                  </div>
+                  {pageItems.map((officer) => {
+                    const officerPhoto = officer.photoUrl || officer.avatar;
+                    const fallback = getOfficerFallbackAvatar(officer.organization);
+                    return (
+                      <button
+                        key={officer.id}
+                        type="button"
+                        onClick={() => openOfficerDetail(officer)}
+                        className="text-left glass-card glass-hover-emerald rounded-3xl p-4 sm:p-5 hover:-translate-y-1 flex flex-col justify-between gap-4 cursor-pointer group transition-all duration-300"
+                      >
+                        <div className="space-y-4">
+                          {/* Slightly larger crisp portrait card */}
+                          <div className="aspect-[3/4] max-h-[340px] w-full rounded-2xl overflow-hidden bg-white/55 border border-white/80 shadow-xs">
+                            <img
+                              src={resolveImageUrl(officerPhoto, fallback)}
+                              alt={officer.fullName}
+                              loading="lazy"
+                              decoding="async"
+                              referrerPolicy="no-referrer"
+                              onError={(e) => handleImageError(e, fallback)}
+                              className="w-full h-full object-cover object-top group-hover:scale-[1.04] transition-transform duration-500"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <p className="text-[11px] font-semibold text-[#0F6B43] truncate">
+                              {officer.organization} · {officer.department || 'Badan Pengurus Harian'}
+                            </p>
+                            <h3 className="text-base sm:text-[17px] font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors line-clamp-1">
+                              {officer.fullName}
+                            </h3>
+                            <p className="text-xs sm:text-sm text-[#465950] line-clamp-1">
+                              {officer.position}
+                            </p>
+                          </div>
+                        </div>
 
-                  <div className="pt-3 border-t border-white/60 flex items-center justify-between text-xs">
-                    <span className="text-[#465950] font-mono text-[11px] truncate">
-                      {officer.nia ? `NIA ${officer.nia}` : formattedPeriod}
-                    </span>
-                    <span className="inline-flex items-center gap-1 font-semibold text-[#0F6B43] shrink-0">
-                      <span>Detail</span>
-                      <span className="glass-icon w-5 h-5 rounded-md">
-                        <ChevronRight className="w-3 h-3" />
-                      </span>
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
+                        <div className="pt-3 border-t border-white/65 flex items-center justify-between text-xs">
+                          <span className="text-[#465950] font-mono text-[11px] truncate tabular-nums">
+                            {officer.nia ? `NIA ${officer.nia}` : formattedPeriod}
+                          </span>
+                          <span className="inline-flex items-center gap-1 font-semibold text-[#0F6B43] shrink-0">
+                            <span>Detail</span>
+                            <span className="glass-icon w-5 h-5 rounded-md">
+                              <ChevronRight className="w-3 h-3" />
+                            </span>
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
           </div>
         ) : (
           <div className="glass-surface rounded-2xl p-10 text-center text-sm text-[#465950]">
@@ -279,26 +363,41 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
           </div>
         )}
 
-        {/* Pagination Controls */}
+        {/* Centered Slideshow Dots + Arrows (echoing reference 5 card carousel dots) */}
         {totalPages > 1 && (
-          <div className="flex items-center justify-between pt-1">
-            <span className="text-xs text-[#465950] tabular-nums">
-              Halaman {pageIndex + 1} dari {totalPages} · {filteredOfficers.length} pengurus
+          <div className="flex items-center justify-between gap-3 pt-1">
+            <span className="text-xs text-[#465950] tabular-nums hidden sm:inline">
+              Slide {pageIndex + 1} dari {totalPages} · {filteredOfficers.length} pengurus
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 mx-auto sm:mx-0">
+              {Array.from({ length: totalPages }).map((_, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => setPageIndex(idx)}
+                  className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${
+                    idx === pageIndex
+                      ? 'w-6 bg-[#0F6B43]'
+                      : 'w-2 bg-[#0F6B43]/25 hover:bg-[#0F6B43]/55'
+                  }`}
+                  aria-label={`Slide pengurus ${idx + 1}`}
+                />
+              ))}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setPageIndex((prev) => (prev - 1 + totalPages) % totalPages)}
-                className="glass-icon w-9 h-9 rounded-xl hover:scale-105 transition-transform cursor-pointer"
-                aria-label="Halaman pengurus sebelumnya"
+                className="glass-icon glass-hover-emerald w-9 h-9 rounded-xl hover:scale-105 transition-transform cursor-pointer"
+                aria-label="Slide pengurus sebelumnya"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 onClick={() => setPageIndex((prev) => (prev + 1) % totalPages)}
-                className="glass-icon w-9 h-9 rounded-xl hover:scale-105 transition-transform cursor-pointer"
-                aria-label="Halaman pengurus berikutnya"
+                className="glass-icon glass-hover-emerald w-9 h-9 rounded-xl hover:scale-105 transition-transform cursor-pointer"
+                aria-label="Slide pengurus berikutnya"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
@@ -356,7 +455,7 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
                   onError={(e) =>
                     handleImageError(e, getOfficerFallbackAvatar(liveSelectedOfficer.organization))
                   }
-                  className="w-16 h-20 rounded-xl object-cover border border-white/80 shrink-0 bg-white/50 shadow-sm"
+                  className="w-16 h-20 rounded-xl object-cover object-top border border-white/80 shrink-0 bg-white/50 shadow-sm"
                 />
 
                 <div className="min-w-0 flex-1 space-y-1">

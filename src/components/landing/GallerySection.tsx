@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
-import { ArrowRight, Camera } from 'lucide-react';
+import { FadeUp } from '../common/MotionPrimitives';
+import { ArrowRight, Camera, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   handleImageError,
   LOCAL_FALLBACK_IMAGES,
@@ -12,134 +13,193 @@ interface GallerySectionProps {
   onViewAll?: () => void;
 }
 
+interface GalleryPhoto {
+  url: string;
+  title: string;
+  date: string;
+  organizer: string;
+  category?: string;
+}
+
 export const GallerySection: React.FC<GallerySectionProps> = ({ onViewAll }) => {
   const { activities, settings } = useApp();
-  const [selectedPhoto, setSelectedPhoto] = useState<{
-    url: string;
-    title: string;
-    date: string;
-    organizer: string;
-    category?: string;
-  } | null>(null);
+  const [selectedPhoto, setSelectedPhoto] = useState<GalleryPhoto | null>(null);
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
 
-  const allPhotos: {
-    url: string;
-    title: string;
-    date: string;
-    organizer: string;
-    category?: string;
-  }[] = [];
+  const allPhotos = useMemo<GalleryPhoto[]>(() => {
+    const list: GalleryPhoto[] = [];
+    const seen = new Set<string>();
 
-  if (settings.activityGallery && settings.activityGallery.length > 0) {
-    settings.activityGallery.forEach((item) => {
-      if (!item.imageUrl) return;
-      allPhotos.push({
-        url: item.imageUrl,
-        title: item.title,
-        date: item.date || '2026',
-        organizer: item.unitName,
-        category: item.category || 'Dokumentasi',
+    const push = (item: GalleryPhoto) => {
+      const clean = (item.url || '').trim();
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      list.push({ ...item, url: clean });
+    };
+
+    if (Array.isArray(settings.activityGallery)) {
+      settings.activityGallery.forEach((item) => {
+        push({
+          url: item.imageUrl,
+          title: item.title,
+          date: item.date || '2026',
+          organizer: item.unitName,
+          category: item.category || 'Dokumentasi',
+        });
       });
-    });
-  }
+    }
 
-  activities.forEach((act) => {
-    const mainImg = act.imageUrl || act.coverImage;
-    if (mainImg && !allPhotos.some((ap) => ap.url === mainImg)) {
-      allPhotos.push({
-        url: mainImg,
+    activities.forEach((act) => {
+      push({
+        url: act.imageUrl || act.coverImage || '',
         title: act.title,
         date: act.date,
         organizer: act.organizer,
         category: act.category,
       });
-    }
-    if (act.photos && act.photos.length > 0) {
-      act.photos.forEach((p) => {
-        if (p && !allPhotos.some((ap) => ap.url === p)) {
-          allPhotos.push({
+      if (Array.isArray(act.photos)) {
+        act.photos.forEach((p) => {
+          push({
             url: p,
             title: act.title,
             date: act.date,
             organizer: act.organizer,
             category: act.category,
           });
-        }
-      });
-    }
-  });
+        });
+      }
+    });
 
-  const previewPhotos = allPhotos.slice(0, 4);
+    return list;
+  }, [activities, settings.activityGallery]);
+
+  // Split photos into 2 balanced stacked horizontal rows (matching Gambar 4)
+  const { rowOne, rowTwo } = useMemo(() => {
+    if (allPhotos.length === 0) return { rowOne: [], rowTwo: [] };
+    if (allPhotos.length === 1) return { rowOne: allPhotos, rowTwo: [] };
+    const top: GalleryPhoto[] = [];
+    const bottom: GalleryPhoto[] = [];
+    allPhotos.forEach((photo, idx) => {
+      if (idx % 2 === 0) top.push(photo);
+      else bottom.push(photo);
+    });
+    return { rowOne: top, rowTwo: bottom };
+  }, [allPhotos]);
+
+  const scrollGallery = (direction: 'left' | 'right') => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const distance = Math.max(280, Math.round(el.clientWidth * 0.65));
+    el.scrollBy({
+      left: direction === 'left' ? -distance : distance,
+      behavior: 'smooth',
+    });
+  };
+
+  const renderTile = (item: GalleryPhoto, idx: number, rowKey: string) => (
+    <button
+      key={`${rowKey}-${item.url}-${idx}`}
+      type="button"
+      onClick={() => setSelectedPhoto(item)}
+      className="group relative w-[200px] sm:w-[240px] md:w-[265px] aspect-[4/3] shrink-0 rounded-2xl overflow-hidden glass-card cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6B43]"
+      title={`${item.title} — ${item.organizer}`}
+    >
+      <img
+        src={resolveImageUrl(item.url, LOCAL_FALLBACK_IMAGES.activity)}
+        alt={item.title}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
+        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+      />
+      <div className="absolute inset-0 bg-gradient-to-t from-[#082618]/80 via-[#082618]/15 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex flex-col justify-end p-3 text-left">
+        <p className="text-xs font-semibold text-white line-clamp-1">{item.title}</p>
+        <p className="text-[10px] text-emerald-100/90 truncate">
+          {item.organizer} · {item.date}
+        </p>
+      </div>
+    </button>
+  );
 
   return (
-    <section id="galeri" className="py-12 sm:py-20 border-b border-white/50">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
-        {/* Header */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div className="max-w-2xl space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#0F6B43]">
-              Galeri Foto
-            </p>
-            <h2 className="text-2xl sm:text-3xl font-bold text-[#12211A] tracking-tight leading-snug">
-              {settings.sectionTitles?.galeriTitle || 'Dokumentasi Kegiatan Pelajar NU'}
+    <section id="galeri" className="band-clean-frost perf-section py-10 sm:py-14">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-4 sm:space-y-5">
+        {/* Minimalist Compact Header */}
+        <FadeUp className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <h2 className="text-lg sm:text-2xl font-bold text-[#12211A] tracking-tight truncate">
+              {settings.sectionTitles?.galeriTitle || 'Galeri Kegiatan'}
             </h2>
-            <p className="text-sm text-[#465950]">
-              {settings.sectionTitles?.galeriSubtitle ||
-                'Arsip visual kegiatan PAC, ranting desa, dan komisariat se-Kecamatan Dukun.'}
-            </p>
+            <span className="text-xs text-[#465950] tabular-nums shrink-0">
+              · {allPhotos.length} foto
+            </span>
           </div>
 
-          {onViewAll && (
-            <button
-              type="button"
-              onClick={onViewAll}
-              className="self-start md:self-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl glass-btn-secondary text-xs font-semibold cursor-pointer shrink-0"
-            >
-              <span>Lihat Semua</span>
-              <span className="glass-icon w-5 h-5 rounded-md">
-                <ArrowRight className="w-3 h-3" />
-              </span>
-            </button>
-          )}
-        </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {allPhotos.length > 2 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => scrollGallery('left')}
+                  className="glass-icon glass-hover-emerald w-8 h-8 sm:w-9 sm:h-9 rounded-xl cursor-pointer"
+                  aria-label="Geser galeri ke kiri"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollGallery('right')}
+                  className="glass-icon glass-hover-emerald w-8 h-8 sm:w-9 sm:h-9 rounded-xl cursor-pointer"
+                  aria-label="Geser galeri ke kanan"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </>
+            )}
 
-        {/* Clean 1-col mobile / 2-col tablet / 4-col desktop grid with caption below image */}
-        {previewPhotos.length > 0 ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {previewPhotos.map((item, idx) => (
+            {onViewAll && (
               <button
-                key={`${item.url}-${idx}`}
                 type="button"
-                onClick={() => setSelectedPhoto(item)}
-                className="text-left glass-card rounded-2xl overflow-hidden hover:-translate-y-0.5 cursor-pointer group flex flex-col"
+                onClick={onViewAll}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl glass-btn-secondary glass-hover-emerald text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
-                <div className="aspect-[16/10] w-full overflow-hidden bg-white/40 border-b border-white/60">
-                  <img
-                    src={resolveImageUrl(item.url, LOCAL_FALLBACK_IMAGES.activity)}
-                    alt={item.title}
-                    onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-                <div className="p-3.5 space-y-1">
-                  <p className="text-[11px] font-medium text-[#465950] truncate">
-                    {item.category ? `${item.category} · ` : ''}
-                    {item.date}
-                  </p>
-                  <h3 className="text-sm font-semibold text-[#12211A] group-hover:text-[#0F6B43] transition-colors line-clamp-1">
-                    {item.title}
-                  </h3>
-                  <p className="text-xs text-[#465950] truncate">{item.organizer}</p>
-                </div>
+                <span className="hidden sm:inline">Lihat Semua</span>
+                <span className="sm:hidden">Semua</span>
+                <ArrowRight className="w-3.5 h-3.5 text-[#0F6B43]" />
               </button>
-            ))}
+            )}
+          </div>
+        </FadeUp>
+
+        {/* 2-Row Stacked Horizontal Scrollable Strip matching Gambar 4 */}
+        {allPhotos.length > 0 ? (
+          <div className="gallery-edge-fade">
+            <div
+              ref={scrollerRef}
+              data-lenis-prevent
+              className="overflow-x-auto no-scrollbar scroll-smooth py-1 cursor-grab active:cursor-grabbing"
+            >
+              <div className="inline-flex flex-col gap-3 sm:gap-3.5 px-1 sm:px-2">
+                <div className="flex items-center gap-3 sm:gap-3.5">
+                  {rowOne.map((item, idx) => renderTile(item, idx, 'r1'))}
+                </div>
+                {rowTwo.length > 0 && (
+                  <div className="flex items-center gap-3 sm:gap-3.5 pl-6 sm:pl-10">
+                    {rowTwo.map((item, idx) => renderTile(item, idx, 'r2'))}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         ) : (
-          <div className="text-center py-10 glass-surface rounded-2xl">
-            <span className="glass-icon w-11 h-11 rounded-2xl mx-auto mb-2.5">
+          <div className="text-center py-8 glass-surface rounded-2xl">
+            <span className="glass-icon w-10 h-10 rounded-xl mx-auto mb-2">
               <Camera className="w-5 h-5" />
             </span>
-            <p className="text-sm text-[#465950]">Belum ada foto kegiatan di galeri.</p>
+            <p className="text-xs sm:text-sm text-[#465950]">
+              Belum ada foto kegiatan di galeri.
+            </p>
           </div>
         )}
       </div>

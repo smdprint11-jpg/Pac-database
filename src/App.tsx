@@ -25,6 +25,7 @@ import type { PublicPageKey } from './components/landing/Navbar';
 import { DashboardLayout } from './components/dashboard/DashboardLayout';
 import { CheckCircle2 } from 'lucide-react';
 import { normalizeSectionOrder } from './utils/rbac';
+import { useLenisSmoothScroll } from './components/common/MotionPrimitives';
 
 const VIEW_MODE_KEY = 'pac_nu_view_mode';
 
@@ -45,6 +46,9 @@ const MainApp: React.FC = () => {
   const [initialOfficerDetailId, setInitialOfficerDetailId] = useState<string | null>(null);
   const [initialUnitDetailId, setInitialUnitDetailId] = useState<string | null>(null);
   const [initialNewsDetailId, setInitialNewsDetailId] = useState<string | null>(null);
+
+  // Smooth scrolling (Lenis + GSAP ScrollTrigger) active on public landing pages
+  useLenisSmoothScroll(viewMode === 'landing');
 
   const handleSmoothPageChange = (
     targetPage: PublicPageKey,
@@ -328,6 +332,13 @@ const MainApp: React.FC = () => {
                       {vis.quickStats !== false && (
                         <QuickStats onSelectUnit={(unitId) => setInitialUnitDetailId(unitId)} />
                       )}
+                      {vis.pengurus !== false && (
+                        <LeadershipSection
+                          initialDetailId={initialOfficerDetailId}
+                          onClearDetailId={() => setInitialOfficerDetailId(null)}
+                          onViewAll={() => handleSmoothPageChange('pengurus')}
+                        />
+                      )}
                       {showProfilBlock && (
                         <AboutSection
                           onOpenDedicatedPage={(page) => handleSmoothPageChange(page)}
@@ -336,15 +347,8 @@ const MainApp: React.FC = () => {
                       {normalizeSectionOrder(settings.sectionOrder).map((sectionKey) => {
                         switch (sectionKey) {
                           case 'pengurus':
-                            if (vis.pengurus === false) return null;
-                            return (
-                              <LeadershipSection
-                                key="pengurus"
-                                initialDetailId={initialOfficerDetailId}
-                                onClearDetailId={() => setInitialOfficerDetailId(null)}
-                                onViewAll={() => handleSmoothPageChange('pengurus')}
-                              />
-                            );
+                            // Already rendered in the primary showcase band right below QuickStats
+                            return null;
                           case 'rantingPk':
                             if (vis.rantingPk === false) return null;
                             return (

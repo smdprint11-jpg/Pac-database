@@ -6,8 +6,10 @@ import {
   Building2,
   Calendar,
   Camera,
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   IdCard,
   Loader2,
   Mail,
@@ -15,6 +17,7 @@ import {
   MessageCircle,
   Phone,
   Search,
+  Share2,
   Sparkles,
   Tag,
   Users,
@@ -35,6 +38,10 @@ import {
   sortByDisplayOrder,
 } from '../../utils/rbac';
 import { renderTextWithLinks } from '../../utils/linkify';
+import {
+  buildWhatsAppShareUrl,
+  copyNewsShareLink,
+} from '../../utils/shareNews';
 
 interface DedicatedPageBaseProps {
   onBackHome: () => void;
@@ -53,13 +60,26 @@ export const BeritaDedicatedPage: React.FC<BeritaDedicatedPageProps> = ({
   initialDetailId,
   onClearDetailId,
 }) => {
-  const { activities, settings, fetchWithAuth } = useApp();
+  const { activities, settings, fetchWithAuth, showToast } = useApp();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [activeArticle, setActiveArticle] = useState<Activity | null>(null);
   const [isReaderLoading, setIsReaderLoading] = useState(false);
   const [readerError, setReaderError] = useState<string | null>(null);
   const [zoomedPhoto, setZoomedPhoto] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const handleCopyArticle = async (e: React.MouseEvent, article: Activity) => {
+    e.stopPropagation();
+    const ok = await copyNewsShareLink(article, '#berita');
+    if (ok) {
+      setCopiedId(article.id);
+      showToast('Link berita berhasil disalin', 'success');
+      window.setTimeout(() => setCopiedId((prev) => (prev === article.id ? null : prev)), 2200);
+    } else {
+      showToast('Gagal menyalin link berita', 'error');
+    }
+  };
 
   const published = useMemo(
     () => activities.filter((a) => a.publicationStatus !== 'DRAFT'),
@@ -263,6 +283,39 @@ export const BeritaDedicatedPage: React.FC<BeritaDedicatedPageProps> = ({
                         </span>
                       )}
                     </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 mr-1">
+                        <Share2 className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>Bagikan:</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => handleCopyArticle(e, activeArticle)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-200 text-xs font-semibold text-slate-700 hover:text-emerald-800 transition cursor-pointer"
+                      >
+                        {copiedId === activeArticle.id ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-700" />
+                            <span>Link Disalin</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Salin Link</span>
+                          </>
+                        )}
+                      </button>
+                      <a
+                        href={buildWhatsAppShareUrl(activeArticle, '#berita')}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>Share ke WA</span>
+                      </a>
+                    </div>
                   </div>
 
                   {activeArticle.summary &&
@@ -396,16 +449,42 @@ export const BeritaDedicatedPage: React.FC<BeritaDedicatedPageProps> = ({
                         </p>
                       </div>
                     </div>
-                    <div className="px-4 py-3 border-t border-white/60 flex items-center justify-between text-xs">
-                      <span className="font-medium text-[#465950] truncate max-w-[190px]">
+                    <div className="px-4 py-3 border-t border-white/60 flex items-center justify-between gap-2 text-xs">
+                      <span className="font-medium text-[#465950] truncate min-w-0">
                         {item.organizer}
                       </span>
-                      <span className="text-[#0F6B43] font-semibold inline-flex items-center gap-1 shrink-0">
-                        <span>Baca Detail</span>
-                        <span className="glass-icon w-5 h-5 rounded-md">
-                          <ChevronRight className="w-3 h-3" />
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => handleCopyArticle(e, item)}
+                          className="glass-icon glass-hover-emerald w-7 h-7 rounded-lg cursor-pointer"
+                          title="Salin link berita"
+                          aria-label="Salin link berita"
+                        >
+                          {copiedId === item.id ? (
+                            <Check className="w-3.5 h-3.5 text-[#0F6B43]" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        <a
+                          href={buildWhatsAppShareUrl(item, '#berita')}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="glass-icon glass-hover-emerald w-7 h-7 rounded-lg text-[#0F6B43]"
+                          title="Bagikan ke WhatsApp"
+                          aria-label="Bagikan ke WhatsApp"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                        </a>
+                        <span className="text-[#0F6B43] font-semibold inline-flex items-center gap-1 pl-1">
+                          <span>Baca</span>
+                          <span className="glass-icon w-5 h-5 rounded-md">
+                            <ChevronRight className="w-3 h-3" />
+                          </span>
                         </span>
-                      </span>
+                      </div>
                     </div>
                   </article>
                 ))}

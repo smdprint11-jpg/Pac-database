@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { useApp } from '../../context/AppContext';
 import {
   ArrowRight,
@@ -23,32 +24,21 @@ interface HeroCarouselProps {
 interface SyncedHeroSlide {
   id: string;
   imageUrl: string;
-  kicker: string;
   title: string;
   description: string;
   ctaText: string;
   ctaLink: string;
-  caption?: string;
 }
 
 export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
   const { slides, activities, settings, units, officers } = useApp();
   const [currentIdx, setCurrentIdx] = useState(0);
   const [isHeroHovered, setIsHeroHovered] = useState(false);
+  const prefersReduced = useReducedMotion();
 
   const layout = settings.landingLayout || {};
 
-  const formattedPeriod = settings.period
-    ? settings.period.toLowerCase().includes('masa khidmat')
-      ? settings.period
-      : `Masa Khidmat ${settings.period}`
-    : 'Masa Khidmat 2024 – 2026';
-
-  const defaultKicker =
-    settings.heroCtaConfig?.badgeText ||
-    `${settings.navbarBrandSubtitle || settings.organization || 'PAC IPNU IPPNU Dukun'} · ${formattedPeriod}`;
-
-  // Quick summary numbers so initial hero view always looks rich & filled
+  // Live summary numbers in the right-side hero cluster
   const heroStats = useMemo(() => {
     const rantingCount = units.filter((u) => u.type === 'RANTING').length;
     const komisariatCount = units.filter((u) => u.type === 'KOMISARIAT').length;
@@ -65,7 +55,7 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
     ];
   }, [activities, officers, units]);
 
-  // Synced Hero Slideshow: Hero text block (kicker, headline, description, CTA) + background photo
+  // Synced Hero Slideshow: background photo + headline, description, CTA
   const heroSlides = useMemo<SyncedHeroSlide[]>(() => {
     const list: SyncedHeroSlide[] = [];
     const seenIds = new Set<string>();
@@ -103,14 +93,12 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
       list.push({
         id,
         imageUrl: resolveImageUrl(rawImg, LOCAL_FALLBACK_IMAGES.activity),
-        kicker: s.tagline || s.subtitle || defaultKicker,
         title: s.title || 'Pangkalan Data Pelajar NU Dukun',
         description:
           s.description ||
           'Data anggota, pengurus, arsip SP, dan dokumentasi kegiatan dalam satu portal terpadu.',
         ctaText: isLoginCta ? 'Jelajahi Direktori' : rawCtaText || 'Jelajahi Direktori',
         ctaLink: isLoginCta ? '#ranting-pk' : s.buttonLink || '#ranting-pk',
-        caption: s.tagline || s.subtitle || s.title,
       });
     });
 
@@ -127,14 +115,12 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
         list.push({
           id: `gal-${item.id || idx}`,
           imageUrl: resolveImageUrl(item.imageUrl, LOCAL_FALLBACK_IMAGES.activity),
-          kicker: `${item.category || 'Dokumentasi Kegiatan'} · ${item.unitName || 'PAC Dukun'}`,
           title: item.title,
           description: `Dokumentasi resmi kegiatan ${item.unitName || 'PAC IPNU IPPNU Dukun'}${
             item.date ? ` pada ${item.date}` : ''
           }.`,
           ctaText: 'Lihat Galeri',
           ctaLink: '#galeri',
-          caption: item.unitName || item.category || 'Galeri Kegiatan',
         });
       });
     }
@@ -143,24 +129,22 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
       list.push({
         id: 'fallback-hero',
         imageUrl: LOCAL_FALLBACK_IMAGES.activity,
-        kicker: defaultKicker,
         title: 'Pangkalan Data Pelajar NU Dukun',
         description:
           'Data anggota, pengurus, arsip SP, dan dokumentasi kegiatan dalam satu portal terpadu.',
         ctaText: 'Jelajahi Direktori',
         ctaLink: '#ranting-pk',
-        caption: settings.navbarBrandTitle || 'PAC IPNU IPPNU Dukun',
       });
     }
 
     return list.slice(0, 7);
-  }, [activities, defaultKicker, settings.activityGallery, settings.navbarBrandTitle, slides]);
+  }, [activities, settings.activityGallery, slides]);
 
-  // Ensure reliable auto-advance (default 5200ms unless explicitly set to 0)
+  // Reliable auto-play slideshow (default 5000ms)
   const heroAutoPlayMs =
     typeof layout.heroAutoPlayMs === 'number' && Number.isFinite(layout.heroAutoPlayMs)
       ? layout.heroAutoPlayMs
-      : 5200;
+      : 5000;
 
   useEffect(() => {
     if (heroAutoPlayMs <= 0 || heroSlides.length <= 1 || isHeroHovered) return;
@@ -196,13 +180,12 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
 
   const heroHeightClass =
     layout.heroHeight === 'compact'
-      ? 'min-h-[420px] sm:min-h-[470px] lg:min-h-[520px]'
+      ? 'min-h-[430px] sm:min-h-[480px] lg:min-h-[540px]'
       : layout.heroHeight === 'tall'
-      ? 'min-h-[580px] sm:min-h-[650px] lg:min-h-[720px]'
-      : 'min-h-[500px] sm:min-h-[560px] lg:min-h-[610px]';
+      ? 'min-h-[560px] sm:min-h-[640px] lg:min-h-[700px]'
+      : 'min-h-[490px] sm:min-h-[550px] lg:min-h-[620px]';
 
   const isCenteredHero = layout.heroTextAlign === 'center';
-  const effectiveKicker = layout.heroBadgeOverride?.trim() || currentSlide.kicker;
   const effectiveTitle = layout.heroTitleOverride?.trim() || currentSlide.title;
   const effectiveDescription = layout.heroDescriptionOverride?.trim() || currentSlide.description;
 
@@ -220,8 +203,8 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
       onPointerLeave={() => setIsHeroHovered(false)}
       onTouchEnd={() => setIsHeroHovered(false)}
     >
-      <div className={`relative w-full ${heroHeightClass} flex items-center bg-[#0C2A1D]`}>
-        {/* Full-bleed Auto-sliding Background */}
+      <div className={`relative w-full ${heroHeightClass} flex items-center bg-[#0B2B1E]`}>
+        {/* Smooth Automatic Full-bleed Background Slideshow */}
         {heroSlides.map((slide, idx) => (
           <div
             key={slide.id}
@@ -232,93 +215,100 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
             <img
               src={slide.imageUrl}
               alt={slide.title}
+              loading={idx === 0 ? 'eager' : 'lazy'}
+              decoding="async"
               referrerPolicy="no-referrer"
               onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
-              className={`w-full h-full object-cover object-center transition-transform duration-[5400ms] ease-out ${
-                idx === currentIdx ? 'scale-105' : 'scale-100'
+              className={`w-full h-full object-cover object-center transition-transform duration-[5600ms] ease-out ${
+                idx === currentIdx && !prefersReduced ? 'scale-105' : 'scale-100'
               }`}
             />
           </div>
         ))}
 
-        {/* Calm Emerald Liquid-Aurora Scrim */}
+        {/* Calm NU-Emerald Liquid Aurora Scrim */}
         <div
           className="absolute inset-0 pointer-events-none"
           style={{
             background:
-              'radial-gradient(circle at 18% 22%, rgba(45, 198, 133, 0.34), transparent 46%), radial-gradient(circle at 82% 18%, rgba(16, 185, 129, 0.22), transparent 42%), radial-gradient(circle at 70% 88%, rgba(15, 107, 67, 0.38), transparent 48%), linear-gradient(180deg, rgba(10, 38, 26, 0.62) 0%, rgba(10, 38, 26, 0.56) 50%, rgba(7, 26, 18, 0.88) 100%)',
+              'radial-gradient(circle at 18% 22%, rgba(45, 198, 133, 0.34), transparent 46%), radial-gradient(circle at 84% 16%, rgba(16, 185, 129, 0.24), transparent 44%), radial-gradient(circle at 72% 88%, rgba(15, 107, 67, 0.38), transparent 48%), linear-gradient(180deg, rgba(10, 38, 26, 0.62) 0%, rgba(10, 38, 26, 0.56) 52%, rgba(7, 26, 18, 0.88) 100%)',
           }}
         />
 
-        {/* Foreground Content */}
-        <div className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-9 sm:py-12 flex flex-col justify-between gap-6">
+        {/* Foreground Content (extra bottom padding leaves breathing room for overlapping QuickStats bar) */}
+        <div className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-20 sm:pt-14 sm:pb-24 flex flex-col justify-between gap-7">
           <div
             className={`grid grid-cols-1 ${
-              isCenteredHero ? 'max-w-3xl mx-auto text-center' : 'lg:grid-cols-12 items-end gap-5 lg:gap-6'
+              isCenteredHero
+                ? 'max-w-3xl mx-auto text-center'
+                : 'lg:grid-cols-12 items-center gap-6 lg:gap-8'
             }`}
           >
-            {/* Primary Hero Glass Card */}
+            {/* Primary Hero Glass Card — cleaned (no small dot pill inside) */}
             <div
               className={`${
                 isCenteredHero ? 'w-full' : 'lg:col-span-7'
-              } glass-dark rounded-3xl p-5 sm:p-8 space-y-3.5 sm:space-y-4`}
+              } glass-dark rounded-3xl p-6 sm:p-8 lg:p-9`}
             >
-              <div key={currentSlide.id} className="space-y-3 slide-smooth">
-                <p className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/12 border border-white/25 text-[11px] sm:text-xs font-semibold tracking-wide text-[#B7ECD0] max-w-full truncate">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 shrink-0" />
-                  <span className="truncate">{effectiveKicker}</span>
-                </p>
-
-                <h1 className="text-[clamp(1.6rem,3.6vw,2.75rem)] font-bold tracking-[-0.025em] leading-[1.14] text-white">
-                  {effectiveTitle}
-                </h1>
-
-                <p
-                  className={`text-xs sm:text-[15px] text-[#E4F2EA] leading-relaxed line-clamp-2 sm:line-clamp-3 ${
-                    isCenteredHero ? 'max-w-2xl mx-auto' : 'max-w-xl'
-                  }`}
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={currentSlide.id}
+                  initial={prefersReduced ? false : { opacity: 0, y: 14 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={prefersReduced ? undefined : { opacity: 0, y: -10 }}
+                  transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
+                  className="space-y-4"
                 >
-                  {effectiveDescription}
-                </p>
+                  <h1 className="text-[clamp(1.75rem,3.8vw,3rem)] font-bold tracking-[-0.025em] leading-[1.12] text-white">
+                    {effectiveTitle}
+                  </h1>
 
-                <div
-                  className={`flex flex-wrap items-center gap-2.5 pt-1 ${
-                    isCenteredHero ? 'justify-center' : ''
-                  }`}
-                >
-                  {/* Single Login Button labeled exactly "Login" */}
-                  <button
-                    type="button"
-                    onClick={onOpenLogin}
-                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl glass-btn-primary text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap"
+                  <p
+                    className={`text-sm sm:text-[15.5px] text-[#E4F2EA] leading-relaxed line-clamp-3 ${
+                      isCenteredHero ? 'max-w-2xl mx-auto' : 'max-w-xl'
+                    }`}
                   >
-                    <LogIn className="w-4 h-4" />
-                    <span>Login</span>
-                  </button>
+                    {effectiveDescription}
+                  </p>
 
-                  {secondaryLinkValid && (
-                    <a
-                      href={currentSlide.ctaLink}
-                      onClick={(e) => handleSlideCtaClick(e, currentSlide.ctaLink)}
-                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:px-5 rounded-xl bg-white/15 hover:bg-gradient-to-r hover:from-emerald-400/25 hover:to-teal-300/20 backdrop-blur-md border border-white/30 hover:border-emerald-200/60 text-white text-xs sm:text-sm font-semibold transition-all duration-300 whitespace-nowrap"
+                  <div
+                    className={`flex flex-wrap items-center gap-2.5 pt-1.5 ${
+                      isCenteredHero ? 'justify-center' : ''
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={onOpenLogin}
+                      className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl glass-btn-primary text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap"
                     >
-                      <span>{currentSlide.ctaText}</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </a>
-                  )}
-                </div>
-              </div>
+                      <LogIn className="w-4 h-4" />
+                      <span>Login</span>
+                    </button>
+
+                    {secondaryLinkValid && (
+                      <a
+                        href={currentSlide.ctaLink}
+                        onClick={(e) => handleSlideCtaClick(e, currentSlide.ctaLink)}
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:px-5 rounded-xl bg-white/15 hover:bg-gradient-to-r hover:from-emerald-400/25 hover:to-teal-300/20 backdrop-blur-md border border-white/30 hover:border-emerald-200/60 text-white text-xs sm:text-sm font-semibold transition-all duration-300 whitespace-nowrap"
+                      >
+                        <span>{currentSlide.ctaText}</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </a>
+                    )}
+                  </div>
+                </motion.div>
+              </AnimatePresence>
             </div>
 
-            {/* Compact Live Overview Glass Panel on desktop/tablet so hero feels filled & balanced */}
+            {/* Right-side Balanced Live Stat Glass Grid */}
             {!isCenteredHero && (
-              <div className="lg:col-span-5 grid grid-cols-2 gap-2.5 sm:gap-3">
+              <div className="lg:col-span-5 grid grid-cols-2 gap-3">
                 {heroStats.map((stat) => {
                   const Icon = stat.icon;
                   return (
                     <div
                       key={stat.label}
-                      className="glass-dark rounded-2xl p-3.5 sm:p-4 flex items-center gap-3 hover:bg-white/15 transition-all duration-300"
+                      className="glass-dark rounded-2xl p-4 flex items-center gap-3 hover:bg-white/15 transition-all duration-300"
                     >
                       <span className="glass-icon-dark w-10 h-10 rounded-xl shrink-0">
                         <Icon className="w-4 h-4 text-emerald-200" />
@@ -360,56 +350,56 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
             </div>
           )}
 
-          {/* Bottom Caption & Synced Hero Prev/Next/Dots Controls */}
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0 glass-dark rounded-2xl px-3.5 py-2 max-w-sm">
-              <p className="text-[11px] sm:text-xs font-semibold text-white truncate">
-                {currentSlide.title}
-              </p>
-              {currentSlide.caption && (
-                <p className="text-[10px] sm:text-[11px] text-[#CFE7DA] truncate hidden sm:block">
-                  {currentSlide.caption}
-                </p>
-              )}
-            </div>
-
-            {heroSlides.length > 1 && (
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCurrentIdx((prev) => (prev - 1 + heroSlides.length) % heroSlides.length)
-                  }
-                  className="w-9 h-9 rounded-xl glass-icon-dark hover:scale-105 transition cursor-pointer"
-                  aria-label="Slide hero sebelumnya"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-white/15 backdrop-blur-md border border-white/25">
-                  {heroSlides.map((s, i) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={() => setCurrentIdx(i)}
-                      className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
-                        i === currentIdx ? 'w-5 bg-white' : 'w-1.5 bg-white/45 hover:bg-white/75'
-                      }`}
-                      aria-label={`Slide hero ${i + 1}`}
-                    />
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setCurrentIdx((prev) => (prev + 1) % heroSlides.length)}
-                  className="w-9 h-9 rounded-xl glass-icon-dark hover:scale-105 transition cursor-pointer"
-                  aria-label="Slide hero berikutnya"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
+          {/* Clean Right-Aligned Slideshow Controls (bottom-left small caption box removed as requested) */}
+          {heroSlides.length > 1 && (
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setCurrentIdx((prev) => (prev - 1 + heroSlides.length) % heroSlides.length)
+                }
+                className="w-9 h-9 rounded-xl glass-icon-dark hover:scale-105 transition cursor-pointer"
+                aria-label="Slide hero sebelumnya"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <div className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/15 backdrop-blur-md border border-white/25">
+                {heroSlides.map((s, i) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setCurrentIdx(i)}
+                    className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
+                      i === currentIdx ? 'w-6 bg-white' : 'w-1.5 bg-white/45 hover:bg-white/75'
+                    }`}
+                    aria-label={`Slide hero ${i + 1}`}
+                  />
+                ))}
               </div>
-            )}
-          </div>
+              <button
+                type="button"
+                onClick={() => setCurrentIdx((prev) => (prev + 1) % heroSlides.length)}
+                className="w-9 h-9 rounded-xl glass-icon-dark hover:scale-105 transition cursor-pointer"
+                aria-label="Slide hero berikutnya"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
         </div>
+
+        {/* Subtle Curved Bottom Wave matching reference 5 layout transition */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 1440 56"
+          preserveAspectRatio="none"
+          className="absolute bottom-0 left-0 w-full h-9 sm:h-12 pointer-events-none z-10"
+        >
+          <path
+            d="M0,24 C320,64 1120,0 1440,32 L1440,56 L0,56 Z"
+            fill="rgba(229, 241, 235, 0.96)"
+          />
+        </svg>
       </div>
     </section>
   );

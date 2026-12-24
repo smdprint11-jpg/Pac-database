@@ -14,6 +14,10 @@ import {
   AlertCircle,
   Camera,
   Newspaper,
+  Copy,
+  Check,
+  MessageCircle,
+  Share2,
 } from 'lucide-react';
 import {
   findActivityByIdentifier,
@@ -23,6 +27,11 @@ import {
   slugifyIdentifier,
 } from '../../utils/rbac';
 import { renderTextWithLinks } from '../../utils/linkify';
+import {
+  buildWhatsAppShareUrl,
+  copyNewsShareLink,
+} from '../../utils/shareNews';
+import { FadeUp } from '../common/MotionPrimitives';
 
 interface NewsSectionProps {
   initialDetailId?: string | null;
@@ -35,7 +44,7 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
   onClearDetailId,
   onViewAll,
 }) => {
-  const { activities, settings, fetchWithAuth } = useApp();
+  const { activities, settings, fetchWithAuth, showToast } = useApp();
   const [contentMode, setContentMode] = useState<'berita' | 'foto'>('berita');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [showAllNews, setShowAllNews] = useState(false);
@@ -43,6 +52,7 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
   const [isReaderOpen, setIsReaderOpen] = useState(false);
   const [isReaderLoading, setIsReaderLoading] = useState(false);
   const [readerError, setReaderError] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [activePhoto, setActivePhoto] = useState<{
     url: string;
     title: string;
@@ -50,6 +60,18 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
     date: string;
     category: string;
   } | null>(null);
+
+  const handleCopyNews = async (e: React.MouseEvent, article: Activity) => {
+    e.stopPropagation();
+    const ok = await copyNewsShareLink(article, '#kegiatan');
+    if (ok) {
+      setCopiedId(article.id);
+      showToast('Link berita berhasil disalin', 'success');
+      window.setTimeout(() => setCopiedId((prev) => (prev === article.id ? null : prev)), 2200);
+    } else {
+      showToast('Gagal menyalin link berita', 'error');
+    }
+  };
 
   const openArticleDetail = async (articleOrId: Activity | string) => {
     const key =
@@ -216,10 +238,10 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
   );
 
   return (
-    <section id="kegiatan" className="py-12 sm:py-20 border-b border-white/50">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
+    <section id="kegiatan" className="band-clean-frost perf-section py-12 sm:py-16">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
         {/* Header */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <FadeUp className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div className="max-w-2xl space-y-2">
             <p className="text-xs font-semibold uppercase tracking-wider text-[#0F6B43]">
               Berita &amp; Kegiatan
@@ -275,7 +297,7 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
               </button>
             )}
           </div>
-        </div>
+        </FadeUp>
 
         {/* Dynamic Filter Bar */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
@@ -339,14 +361,40 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
                       </div>
                     </div>
 
-                    <div className="px-4 sm:px-5 py-3 border-t border-white/60 flex items-center justify-between text-xs">
-                      <span className="text-[#465950] truncate">{item.organizer}</span>
-                      <span className="inline-flex items-center gap-1 font-semibold text-[#0F6B43] shrink-0">
-                        <span>Baca</span>
-                        <span className="glass-icon w-5 h-5 rounded-md">
-                          <ChevronRight className="w-3 h-3" />
+                    <div className="px-4 sm:px-5 py-3 border-t border-white/60 flex items-center justify-between gap-2 text-xs">
+                      <span className="text-[#465950] truncate min-w-0">{item.organizer}</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => handleCopyNews(e, item)}
+                          className="glass-icon glass-hover-emerald w-7 h-7 rounded-lg cursor-pointer"
+                          title="Salin link berita"
+                          aria-label="Salin link berita"
+                        >
+                          {copiedId === item.id ? (
+                            <Check className="w-3.5 h-3.5 text-[#0F6B43]" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        <a
+                          href={buildWhatsAppShareUrl(item, '#kegiatan')}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="glass-icon glass-hover-emerald w-7 h-7 rounded-lg text-[#0F6B43]"
+                          title="Bagikan ke WhatsApp"
+                          aria-label="Bagikan ke WhatsApp"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                        </a>
+                        <span className="inline-flex items-center gap-1 font-semibold text-[#0F6B43] pl-1">
+                          <span>Baca</span>
+                          <span className="glass-icon w-5 h-5 rounded-md">
+                            <ChevronRight className="w-3 h-3" />
+                          </span>
                         </span>
-                      </span>
+                      </div>
                     </div>
                   </article>
                 ))}
@@ -538,6 +586,42 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
                   </div>
                 </div>
               )}
+
+              {/* Bagikan Berita Bar (Salin Link & Share ke WhatsApp) */}
+              <div className="glass-tint rounded-2xl p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+                <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#12211A]">
+                  <Share2 className="w-4 h-4 text-[#0F6B43]" />
+                  <span>Bagikan Berita</span>
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={(e) => handleCopyNews(e, activeArticle)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl glass-btn-secondary glass-hover-emerald text-xs font-semibold cursor-pointer"
+                  >
+                    {copiedId === activeArticle.id ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[#0F6B43]" />
+                        <span>Link Disalin</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-[#0F6B43]" />
+                        <span>Salin Link</span>
+                      </>
+                    )}
+                  </button>
+                  <a
+                    href={buildWhatsAppShareUrl(activeArticle, '#kegiatan')}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl glass-btn-primary text-xs font-semibold"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>Share ke WA</span>
+                  </a>
+                </div>
+              </div>
 
               <button
                 type="button"

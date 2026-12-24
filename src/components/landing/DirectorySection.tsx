@@ -283,8 +283,8 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
       : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4';
 
   return (
-    <section id="ranting-pk" className="py-12 sm:py-20 border-b border-white/50">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
+    <section id="ranting-pk" className="band-soft-emerald perf-section py-12 sm:py-16">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
         {/* Header */}
         <div className="text-center max-w-2xl mx-auto space-y-2">
           <p className="text-xs font-semibold uppercase tracking-wider text-[#0F6B43]">

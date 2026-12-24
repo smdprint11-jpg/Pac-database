@@ -77,10 +77,10 @@ export const QuickStats: React.FC<QuickStatsProps> = ({ onSelectUnit }) => {
   };
 
   return (
-    <section className="py-8 sm:py-12 border-b border-white/60">
+    <section className="relative z-20 -mt-10 sm:-mt-14 pb-10 sm:pb-14">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
-        {/* Frosted Glass Summary Panel */}
-        <div className="glass-surface rounded-3xl overflow-hidden">
+        {/* Frosted Glass Summary Panel overlapping Hero bottom curve */}
+        <div className="glass-surface-strong rounded-3xl overflow-hidden">
           <div className="px-4 sm:px-6 py-3 border-b border-white/70 bg-white/35 flex items-center justify-between gap-2">
             <span className="text-xs sm:text-[13px] font-semibold text-[#12211A] truncate">
               Ringkasan Database {settings.navbarBrandTitle || 'PAC IPNU IPPNU Dukun'}
