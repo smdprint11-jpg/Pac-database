@@ -551,13 +551,13 @@ async function readCol(env, key) {
 async function writeCol(env, key, value) {
   const serialized = JSON.stringify(value);
   const kv = getKv(env);
+  const kv = getKv(env);
   if (kv) {
     await kv.put(`col:${key}`, serialized);
     if (key === "users" || env?.PAC_KV) {
       await kv.put(`pac_state:${key}`, serialized);
     }
     await kv.put("state_version", String(Date.now()));
-  }
   }
   const d1 = getD1(env);
   if (d1) {
