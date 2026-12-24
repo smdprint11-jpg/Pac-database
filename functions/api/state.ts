@@ -17,6 +17,21 @@ import {
   writeCollection,
 } from './_auth';
 
+const PUBLIC_CACHE_HEADERS = 'public, max-age=60, s-maxage=300, stale-while-revalidate=86400';
+
+async function getCacheVersion(env: PagesContext['env']): Promise<string> {
+  const kv = getKv(env);
+  if (!kv) return '1';
+  return (await kv.get('state_version')) || '1';
+}
+
+async function bumpCacheVersion(env: PagesContext['env']) {
+  const kv = getKv(env);
+  if (kv) {
+    await kv.put('state_version', String(Date.now()));
+  }
+}
+
 async function syncOfficersToD1(env: PagesContext['env'], officersData: unknown) {
   const d1 = getD1(env);
   if (!d1 || !Array.isArray(officersData)) return;
@@ -83,8 +98,25 @@ export async function onRequestGet(context: PagesContext) {
   let sqlOfficers: unknown[] = [];
 
   try {
-    await ensureD1Tables(env);
     const session = await getSession(request, env);
+
+    // ⚡ FAST PATH: Cache edge untuk pengunjung publik (belum login)
+    const cache = (caches as any)?.default;
+    const url = new URL(request.url);
+    let cacheKey: Request | null = null;
+
+    if (!session && cache) {
+      const ver = await getCacheVersion(env);
+      cacheKey = new Request(`${url.origin}/__edge_cache/public_state?v=${ver}`, { method: 'GET' });
+      const cached = await cache.match(cacheKey);
+      if (cached) {
+        const hitHeaders = new Headers(cached.headers);
+        hitHeaders.set('X-Cache', 'HIT');
+        return new Response(cached.body, { status: cached.status, headers: hitHeaders });
+      }
+    }
+
+    await ensureD1Tables(env);
     const d1 = getD1(env);
     const kv = getKv(env);
 
@@ -96,6 +128,10 @@ export async function onRequestGet(context: PagesContext) {
 
       for (const row of results || []) {
         if (row.collection_key === 'currentUser') continue;
+        // Untuk tamu publik, lewati koleksi berat/privat sejak awal
+        if (!session && (row.collection_key === 'users' || row.collection_key === 'logs' || row.collection_key === 'notifications' || row.collection_key === 'members' || row.collection_key === 'spDocs')) {
+          continue;
+        }
         try {
           collections[row.collection_key] = JSON.parse(row.data_json);
         } catch {
@@ -124,6 +160,9 @@ export async function onRequestGet(context: PagesContext) {
     // 2. Read/merge from Cloudflare KV if bound
     if (kv) {
       for (const key of STATE_KEYS) {
+        if (!session && (key === 'users' || key === 'logs' || key === 'notifications' || key === 'members' || key === 'spDocs')) {
+          continue;
+        }
         if (collections[key] === undefined) {
           const kvVal = await readCollection(env, key);
           if (kvVal !== null && kvVal !== undefined) {
@@ -133,7 +172,7 @@ export async function onRequestGet(context: PagesContext) {
       }
     }
 
-    // 3. Apply strict RBAC filtering & strip sensitive fields (passwords, users, logs)
+    // 3. Apply strict RBAC filtering & strip sensitive fields
     const filteredCollections: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(collections)) {
       if (key === 'currentUser') continue;
@@ -143,18 +182,27 @@ export async function onRequestGet(context: PagesContext) {
       }
     }
 
-    return jsonResponse(
-      request,
-      {
-        collections: filteredCollections,
-        sqlOfficers,
-        role: session ? session.canonicalRole : 'public',
-        scopeId: session ? session.scopeId : null,
-        engine: 'cloudflare-pages-kv-d1',
-      },
-      200,
-      env
-    );
+    const payload = {
+      collections: filteredCollections,
+      sqlOfficers,
+      role: session ? session.canonicalRole : 'public',
+      scopeId: session ? session.scopeId : null,
+      engine: 'cloudflare-pages-kv-d1',
+    };
+
+    if (!session) {
+      const headers = buildCorsHeaders(request, env);
+      headers['Cache-Control'] = PUBLIC_CACHE_HEADERS;
+      headers['X-Cache'] = 'MISS';
+      const res = new Response(JSON.stringify(payload), { status: 200, headers });
+
+      if (cache && cacheKey) {
+        context.waitUntil(cache.put(cacheKey, res.clone()));
+      }
+      return res;
+    }
+
+    return jsonResponse(request, payload, 200, env);
   } catch (error: any) {
     return jsonResponse(
       request,
@@ -177,7 +225,6 @@ export async function onRequestPost(context: PagesContext) {
 
     const session = await getSession(request, env);
 
-    // One-time initial bootstrap only when database is completely empty
     const existingUsers = await readCollection(env, 'users');
     const isInitialBootstrap =
       !existingUsers &&
@@ -268,6 +315,7 @@ export async function onRequestPost(context: PagesContext) {
           return jsonResponse(request, { error: res.error }, res.status || 403, env);
         }
       }
+      await bumpCacheVersion(env);
       return jsonResponse(request, { ok: true, updatedAt: new Date().toISOString() }, 200, env);
     }
 
@@ -280,6 +328,7 @@ export async function onRequestPost(context: PagesContext) {
       return jsonResponse(request, { error: res.error }, res.status || 403, env);
     }
 
+    await bumpCacheVersion(env);
     return jsonResponse(
       request,
       {
