@@ -928,7 +928,105 @@ export default {
         await destroySession(token, env);
         return withClearSessionCookie(request, json(request, env, { ok: true }));
       }
+      // Media: Upload ke Google Drive via Google Apps Script
+      if (pathname === "/api/media/upload" && request.method === "POST") {
+        const session = await getSession(request, env);
+        if (!session) {
+          return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
+        }
 
+        const gasUrl = String(env?.GAS_UPLOAD_URL || "").trim();
+        const gasSecret = String(env?.GAS_UPLOAD_SECRET || "").trim();
+        if (!gasUrl || !gasSecret) {
+          return json(
+            request,
+            env,
+            { ok: false, error: "GAS_UPLOAD_URL atau GAS_UPLOAD_SECRET belum diatur." },
+            503
+          );
+        }
+
+        const form = await request.formData();
+        const file = form.get("file");
+        const folder = String(form.get("folder") || "gallery").trim().toLowerCase();
+        const entityId = slugifyId(form.get("entityId") || "item") || "item";
+
+        const allowedFolders = new Set(["avatars", "news", "gallery", "sp-docs"]);
+        if (!allowedFolders.has(folder)) {
+          return json(request, env, { ok: false, error: "Folder media tidak valid." }, 400);
+        }
+        if ((folder === "avatars" || folder === "news") && !isAdmin(session)) {
+          return json(request, env, { ok: false, error: "Akses upload ditolak (403)." }, 403);
+        }
+        if (!file || typeof file.arrayBuffer !== "function") {
+          return json(request, env, { ok: false, error: "File wajib dikirim (field: file)." }, 400);
+        }
+
+        const mime = String(file.type || "").toLowerCase();
+        const extMap = {
+          "image/webp": "webp",
+          "image/jpeg": "jpg",
+          "image/png": "png",
+          "application/pdf": "pdf",
+        };
+        const ext = extMap[mime];
+        const allowedExt =
+          folder === "sp-docs"
+            ? new Set(["pdf", "jpg", "png", "webp"])
+            : new Set(["webp", "jpg", "png"]);
+        if (!ext || !allowedExt.has(ext)) {
+          return json(request, env, { ok: false, error: "Tipe file tidak diizinkan." }, 400);
+        }
+
+        const maxBytes = folder === "sp-docs" ? 5 * 1024 * 1024 : 2 * 1024 * 1024;
+        if (file.size > maxBytes) {
+          return json(request, env, { ok: false, error: "Ukuran file melebihi batas." }, 413);
+        }
+
+        const buf = new Uint8Array(await file.arrayBuffer());
+        let binary = "";
+        const chunkSize = 0x8000;
+        for (let i = 0; i < buf.length; i += chunkSize) {
+          binary += String.fromCharCode.apply(null, buf.subarray(i, i + chunkSize));
+        }
+        const base64 = btoa(binary);
+
+        const scopePart = isAdmin(session)
+          ? "shared"
+          : slugifyId(session.scopeId || "unit") || "unit";
+
+        const gasRes = await fetch(gasUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            secret: gasSecret,
+            folder,
+            scopePart,
+            entityId,
+            filename: `${scopePart}-${entityId}-${Date.now()}.${ext}`,
+            mimeType: mime,
+            base64,
+          }),
+        });
+
+        const gasData = await gasRes.json().catch(() => null);
+        if (!gasRes.ok || !gasData?.ok) {
+          return json(
+            request,
+            env,
+            { ok: false, error: gasData?.error || "Gagal menyimpan file ke Google Drive." },
+            502
+          );
+        }
+
+        return json(request, env, {
+          ok: true,
+          fileId: gasData.fileId,
+          url: gasData.url,
+          downloadUrl: gasData.downloadUrl,
+          folder,
+        });
+      }
       // 4. State: Edge-cached GET /api/state (invalidated via KV state_version)
       if (pathname === "/api/state" && request.method === "GET") {
         const session = await getSession(request, env);
