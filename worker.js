@@ -772,65 +772,6 @@ function filterCollection(key, data, session) {
   }
 }
 
-function mergeBranchScoped(key, existing, incoming, session) {
-  const scopeId = session.scopeId;
-  if (!scopeId) return { ok: false, error: "Akun tidak memiliki scopeId ranting yang valid." };
-  if (!Array.isArray(incoming)) return { ok: false, error: "Payload tidak valid." };
-  for (const item of incoming) {
-    const itemScope = key === "units" ? String(item?.id || "").trim() : getRecordScopeId(item);
-    if (itemScope && itemScope !== scopeId) {
-      return { ok: false, error: `Akses ditolak (403): Dilarang mengubah data unit lain (${itemScope}).` };
-    }
-  }
-  const prevList = Array.isArray(existing) ? existing : [];
-  const otherUnits = prevList.filter((item) => {
-    const itemScope = key === "units" ? String(item?.id || "").trim() : getRecordScopeId(item);
-    return itemScope !== scopeId;
-  });
-  const ownUnits = incoming.map((item) =>
-    key === "units"
-      ? { ...item, id: scopeId }
-      : { ...item, unitId: scopeId, ranting_id: scopeId, unitName: session.unitName || item?.unitName }
-  );
-  return { ok: true, merged: [...otherUnits, ...ownUnits] };
-}
-
-async function hashIncomingUsers(incoming, existing) {
-  if (!Array.isArray(incoming)) return [];
-  const prevList = Array.isArray(existing) ? existing : [];
-  const out = [];
-  for (const u of incoming) {
-    if (!u || typeof u !== "object") continue;
-    const uId = String(u.id || "").trim();
-    const uName = normalizeLoginIdentifier(u.username);
-    const uEmail = normalizeLoginIdentifier(u.email);
-    const prev = prevList.find((x) => {
-      if (!x || typeof x !== "object") return false;
-      if (uId && String(x.id || "").trim() === uId) return true;
-      if (uName && normalizeLoginIdentifier(x.username) === uName) return true;
-      if (uEmail && normalizeLoginIdentifier(x.email) === uEmail) return true;
-      return false;
-    });
-    const next = { ...u };
-    if (u.username !== undefined) next.username = normalizeLoginIdentifier(u.username);
-    if (u.email !== undefined) next.email = normalizeLoginIdentifier(u.email);
-    const prevHash = prev ? getStoredPassword(prev) : "";
-    if (u.password && typeof u.password === "string" && u.password.trim()) {
-      next.passwordHash = await hashPassword(u.password);
-    } else if (!next.passwordHash && prevHash) {
-      if (prevHash.startsWith("pbkdf2$") || prevHash.startsWith("scrypt$") || prevHash.startsWith("sha256$")) {
-        next.passwordHash = prevHash;
-      } else {
-        next.passwordHash = await hashPassword(prevHash);
-      }
-    }
-    delete next.password;
-    delete next.password_hash;
-    out.push(next);
-  }
-  return out;
-}
-
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -953,7 +894,113 @@ export default {
         return json(request, env, { ok: true, message: "Password super_admin berhasil direset." });
       }
 
-      // TODO: tempelkan handler rute lainnya (logout, /api/state, dll.) di sini sebelum catch
+      // 2. Auth: Current Session
+      if ((pathname === "/api/auth/me" || pathname === "/api/me") && request.method === "GET") {
+        const session = await getSession(request, env);
+        if (!session) {
+          return json(request, env, { ok: false, authenticated: false, error: "Sesi tidak valid." }, 401);
+        }
+        return json(request, env, {
+          ok: true,
+          authenticated: true,
+          user: {
+            id: session.userId,
+            username: session.username,
+            fullName: session.fullName,
+            role: session.role,
+            canonicalRole: session.canonicalRole,
+            scopeId: session.scopeId || undefined,
+            unitName: session.unitName,
+            unitType: session.unitType,
+            email: session.email,
+            allowedTabs: session.allowedTabs,
+            restrictedTabs: session.restrictedTabs,
+            permissions: session.permissions,
+          },
+          role: session.canonicalRole,
+          scopeId: session.scopeId,
+        });
+      }
+
+      // 3. Auth: Logout
+      if (pathname === "/api/auth/logout" && request.method === "POST") {
+        const token = extractBearer(request);
+        await destroySession(token, env);
+        return withClearSessionCookie(request, json(request, env, { ok: true }));
+      }
+
+      // 4. State: Edge-cached GET /api/state (invalidated via KV state_version)
+      if (pathname === "/api/state" && request.method === "GET") {
+        const session = await getSession(request, env);
+        const kv = getKv(env);
+        const version = kv ? (await kv.get("state_version")) || "0" : "0";
+        const authScope = !session
+          ? "guest"
+          : isAdmin(session)
+          ? "admin"
+          : `scope:${session.scopeId || "none"}`;
+
+        const cache = caches.default;
+        const cacheKey = new Request(
+          `${url.origin}/__cache/state?v=${encodeURIComponent(version)}&scope=${encodeURIComponent(authScope)}`,
+          { method: "GET" }
+        );
+
+        const cached = await cache.match(cacheKey);
+        if (cached) {
+          const headers = new Headers(cached.headers);
+          const cors = buildCorsHeaders(request, env);
+          for (const [k, v] of Object.entries(cors)) {
+            if (k !== "Cache-Control") headers.set(k, v);
+          }
+          headers.set("Cache-Control", session ? "private, max-age=15" : "public, max-age=60, s-maxage=300");
+          headers.set("X-Cache", "HIT");
+          headers.set("X-State-Version", version);
+          return new Response(cached.body, { status: cached.status, headers });
+        }
+
+        const state = {};
+        for (const key of STATE_KEYS) {
+          if (!session && (key === "users" || key === "logs" || key === "members" || key === "spDocs" || key === "notifications")) {
+            continue;
+          }
+          if (session && !isAdmin(session) && (key === "users" || key === "logs")) {
+            continue;
+          }
+          const raw = await readCol(env, key);
+          const filtered = filterCollection(key, raw, session);
+          if (filtered !== undefined) {
+            state[key] = filtered;
+          }
+        }
+
+        const baseHeaders = buildCorsHeaders(request, env);
+        baseHeaders["Cache-Control"] = session
+          ? "private, max-age=15"
+          : "public, max-age=60, s-maxage=300";
+        baseHeaders["X-Cache"] = "MISS";
+        baseHeaders["X-State-Version"] = version;
+
+        const response = new Response(JSON.stringify({ ok: true, version, state }), {
+          status: 200,
+          headers: baseHeaders,
+        });
+
+        if (!session) {
+          const cacheable = new Response(response.clone().body, {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Cache-Control": "public, max-age=60, s-maxage=300",
+              "X-State-Version": version,
+            },
+          });
+          await cache.put(cacheKey, cacheable);
+        }
+
+        return response;
+      }
+
       return json(request, env, { ok: false, error: "Endpoint tidak ditemukan." }, 404);
     } catch (err) {
       return json(request, env, { ok: false, error: err?.message || "Terjadi kesalahan server." }, 500);
