@@ -558,7 +558,6 @@ async function writeCol(env, key, value) {
     }
     await kv.put("state_version", String(Date.now()));
   }
-}
   }
   const d1 = getD1(env);
   if (d1) {
