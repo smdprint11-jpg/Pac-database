@@ -1,113 +1,90 @@
-import express from 'express';
-import path from 'path';
-import crypto from 'crypto';
-import { fileURLToPath } from 'url';
-import * as dotenv from 'dotenv';
-import { requireAuth, AuthRequest } from './src/middleware/auth.ts';
-import {
-  getOrCreateUser,
-  getAllCollections,
-  getCollectionByKey,
-  upsertCollection,
-  deleteCollectionByKey,
-  deleteAllCollections,
-  getAllOfficersFromSql,
-  upsertOfficerInSql,
-  deleteOfficerFromSql,
-  deleteAllOfficersFromSql,
-} from './src/db/repository.ts';
+const SESSION_TTL_SECONDS = 60 * 60 * 12; // 12 hours
 
-dotenv.config();
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-type CanonicalRole = 'super_admin' | 'admin_pac' | 'operator_ranting';
-
-interface SessionPermissions {
-  readOnly?: boolean;
-  canCreate?: boolean;
-  canEdit?: boolean;
-  canDelete?: boolean;
-}
-
-interface ServerSession {
-  token: string;
-  userId: string;
-  username: string;
-  fullName: string;
-  role: string;
-  canonicalRole: CanonicalRole;
-  scopeId: string;
-  unitName?: string;
-  unitType?: string;
-  email?: string;
-  allowedTabs?: string[];
-  restrictedTabs?: string[];
-  permissions?: SessionPermissions;
-  impersonatedBy?: string;
-  expiresAt: string;
-}
-
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-const sessionsMap = new Map<string, ServerSession>();
+const STATE_KEYS = [
+  "settings",
+  "slides",
+  "units",
+  "officers",
+  "members",
+  "supervisors",
+  "alumni",
+  "spDocs",
+  "activities",
+  "users",
+  "logs",
+  "notifications",
+  "weights",
+];
 
 const ADMIN_ONLY_KEYS = new Set([
-  'settings',
-  'slides',
-  'supervisors',
-  'alumni',
-  'users',
-  'logs',
-  'weights',
-  'notifications',
+  "settings",
+  "slides",
+  "supervisors",
+  "alumni",
+  "users",
+  "logs",
+  "weights",
+  "notifications",
 ]);
 
 const BRANCH_SCOPED_KEYS = new Set([
-  'units',
-  'officers',
-  'members',
-  'spDocs',
-  'activities',
+  "units",
+  "officers",
+  "members",
+  "spDocs",
+  "activities",
 ]);
 
-function normalizeCanonicalRole(role?: string | null): CanonicalRole {
-  const clean = String(role || '').trim().toLowerCase();
-  if (clean === 'super_admin') return 'super_admin';
-  if (clean === 'admin_pac') return 'admin_pac';
-  return 'operator_ranting';
+function getKv(env) {
+  return env?.SETTINGS_KV || env?.PAC_KV;
 }
 
-function isAdminSession(session: ServerSession | null): boolean {
-  return (
-    !!session &&
-    (session.canonicalRole === 'super_admin' || session.canonicalRole === 'admin_pac')
-  );
+function getD1(env) {
+  return env?.DB || env?.PAC_D1;
 }
 
-function isSuperAdminSession(session: ServerSession | null): boolean {
-  return !!session && session.canonicalRole === 'super_admin';
+function safeDecodeParam(raw) {
+  try {
+    return decodeURIComponent(String(raw || "")).trim();
+  } catch {
+    return String(raw || "").trim();
+  }
 }
 
-function isSessionReadOnly(session: ServerSession | null): boolean {
-  if (!session || isSuperAdminSession(session)) return false;
+function normalizeCanonicalRole(role) {
+  const clean = String(role || "").trim().toLowerCase();
+  if (clean === "super_admin") return "super_admin";
+  if (clean === "admin_pac") return "admin_pac";
+  return "operator_ranting";
+}
+
+function isSuperAdmin(session) {
+  return !!session && session.canonicalRole === "super_admin";
+}
+
+function isAdmin(session) {
+  return !!session && (session.canonicalRole === "super_admin" || session.canonicalRole === "admin_pac");
+}
+
+function isSessionReadOnly(session) {
+  if (!session || isSuperAdmin(session)) return false;
   return !!session.permissions?.readOnly;
 }
 
-function canSessionAccessTab(session: ServerSession | null, tabId: string): boolean {
+function canSessionAccessTab(session, tabId) {
   if (!session) return false;
-  if (isSuperAdminSession(session)) return true;
-  const cleanTab = String(tabId || '').trim();
-  const normalizedTab = cleanTab === 'pk-units' ? 'branches' : cleanTab;
+  if (isSuperAdmin(session)) return true;
+  const cleanTab = String(tabId || "").trim();
+  const normalizedTab = cleanTab === "pk-units" ? "branches" : cleanTab;
   const adminOnlyTabs = new Set([
-    'supervisors',
-    'user-management',
-    'settings',
-    'display-order',
-    'logs',
+    "supervisors",
+    "user-management",
+    "settings",
+    "display-order",
+    "logs",
   ]);
-  if (!isAdminSession(session) && adminOnlyTabs.has(normalizedTab)) return false;
-  if (normalizedTab === 'dashboard') return true;
+  if (!isAdmin(session) && adminOnlyTabs.has(normalizedTab)) return false;
+  if (normalizedTab === "dashboard") return true;
 
   const restricted = Array.isArray(session.restrictedTabs) ? session.restrictedTabs : [];
   if (restricted.includes(normalizedTab) || restricted.includes(cleanTab)) return false;
@@ -121,106 +98,81 @@ function canSessionAccessTab(session: ServerSession | null, tabId: string): bool
   return true;
 }
 
-function canSessionWriteCollection(
-  session: ServerSession | null,
-  collectionKey: string
-): { ok: boolean; error?: string } {
-  if (!session) return { ok: false, error: 'Autentikasi diperlukan (401).' };
-  if (isSuperAdminSession(session)) return { ok: true };
-  if (collectionKey === 'logs' || collectionKey === 'notifications') return { ok: true };
+function canSessionWriteCollection(session, collectionKey) {
+  if (!session) return { ok: false, error: "Autentikasi diperlukan (401)." };
+  if (isSuperAdmin(session)) return { ok: true };
+  if (collectionKey === "logs" || collectionKey === "notifications") return { ok: true };
   if (isSessionReadOnly(session)) {
-    return {
-      ok: false,
-      error: 'Akses ditolak (403): Akun Anda dalam mode Baca Saja oleh Super Admin.',
-    };
+    return { ok: false, error: "Akses ditolak (403): Akun Anda dalam mode Baca Saja oleh Super Admin." };
   }
   const p = session.permissions;
   if (p && p.canCreate === false && p.canEdit === false) {
-    return {
-      ok: false,
-      error: 'Akses ditolak (403): Izin perubahan data dinonaktifkan oleh Super Admin.',
-    };
+    return { ok: false, error: "Akses ditolak (403): Izin perubahan data dinonaktifkan oleh Super Admin." };
   }
-  const keyToTabMap: Record<string, string> = {
-    settings: 'settings',
-    slides: 'settings',
-    supervisors: 'supervisors',
-    alumni: 'supervisors',
-    users: 'user-management',
-    weights: 'scoring-config',
-    officers: 'pac-officers',
-    members: 'members',
-    spDocs: 'sp',
-    activities: 'activities',
+  const keyToTabMap = {
+    settings: "settings",
+    slides: "settings",
+    supervisors: "supervisors",
+    alumni: "supervisors",
+    users: "user-management",
+    weights: "scoring-config",
+    officers: "pac-officers",
+    members: "members",
+    spDocs: "sp",
+    activities: "activities",
   };
-  if (collectionKey === 'units') {
+  if (collectionKey === "units") {
     const hasUnitRelatedTab =
-      canSessionAccessTab(session, 'branches') ||
-      canSessionAccessTab(session, 'sp') ||
-      canSessionAccessTab(session, 'members') ||
-      canSessionAccessTab(session, 'pac-officers') ||
-      canSessionAccessTab(session, 'activities');
+      canSessionAccessTab(session, "branches") ||
+      canSessionAccessTab(session, "sp") ||
+      canSessionAccessTab(session, "members") ||
+      canSessionAccessTab(session, "pac-officers") ||
+      canSessionAccessTab(session, "activities");
     if (!hasUnitRelatedTab) {
-      return {
-        ok: false,
-        error: 'Akses ditolak (403): Menu Ranting & PK dibatasi untuk akun Anda.',
-      };
+      return { ok: false, error: "Akses ditolak (403): Menu Ranting & PK dibatasi untuk akun Anda." };
     }
     return { ok: true };
   }
   const mappedTab = keyToTabMap[collectionKey];
   if (mappedTab && !canSessionAccessTab(session, mappedTab)) {
-    return {
-      ok: false,
-      error: `Akses ditolak (403): Akses ke menu ${mappedTab} dibatasi oleh Super Admin.`,
-    };
+    return { ok: false, error: `Akses ditolak (403): Akses ke menu ${mappedTab} dibatasi oleh Super Admin.` };
   }
   return { ok: true };
 }
 
-function validateUsersMutationBySession(
-  incomingUsers: unknown,
-  existingUsers: unknown,
-  session: ServerSession
-): { ok: boolean; error?: string } {
-  if (isSuperAdminSession(session)) return { ok: true };
-  if (!isAdminSession(session) || !canSessionAccessTab(session, 'user-management')) {
-    return { ok: false, error: 'Akses ditolak (403): Anda tidak memiliki izin mengelola akun pengguna.' };
+function validateUsersMutationBySession(incomingUsers, existingUsers, session) {
+  if (isSuperAdmin(session)) return { ok: true };
+  if (!isAdmin(session) || !canSessionAccessTab(session, "user-management")) {
+    return { ok: false, error: "Akses ditolak (403): Anda tidak memiliki izin mengelola akun pengguna." };
   }
   if (!Array.isArray(incomingUsers)) {
-    return { ok: false, error: 'Format data pengguna tidak valid.' };
+    return { ok: false, error: "Format data pengguna tidak valid." };
   }
   const prevList = Array.isArray(existingUsers) ? existingUsers : [];
-  const prevById = new Map<string, any>();
+  const prevById = new Map();
   for (const prev of prevList) {
     if (prev && prev.id) prevById.set(String(prev.id), prev);
   }
-  const incomingById = new Map<string, any>();
+  const incomingById = new Map();
   for (const u of incomingUsers) {
-    if (!u || typeof u !== 'object') continue;
-    const uid = String(u.id || '').trim();
+    if (!u || typeof u !== "object") continue;
+    const uid = String(u.id || "").trim();
     if (uid) incomingById.set(uid, u);
     const prev = uid ? prevById.get(uid) : null;
     const prevRole = prev ? normalizeCanonicalRole(prev.role) : null;
     const nextRole = normalizeCanonicalRole(u.role);
-    if (nextRole === 'super_admin' && prevRole !== 'super_admin') {
-      return {
-        ok: false,
-        error: 'Akses ditolak (403): Hanya Super Admin yang dapat membuat atau menetapkan peran Super Admin.',
-      };
+    if (nextRole === "super_admin" && prevRole !== "super_admin") {
+      return { ok: false, error: "Akses ditolak (403): Hanya Super Admin yang dapat menetapkan peran Super Admin." };
     }
-    if (prev && prevRole === 'super_admin') {
+    if (prev && prevRole === "super_admin") {
       const sameUser =
         normalizeLoginIdentifier(prev.username) === normalizeLoginIdentifier(u.username) &&
-        String(prev.fullName || '') === String(u.fullName || '') &&
-        nextRole === 'super_admin' &&
+        String(prev.fullName || "") === String(u.fullName || "") &&
+        nextRole === "super_admin" &&
         Boolean(prev.isActive) === Boolean(u.isActive) &&
-        !(typeof u.password === 'string' && u.password.trim());
+        !(typeof u.password === "string" && u.password.trim());
       if (!sameUser) {
-        return {
-          ok: false,
-          error: 'Akses ditolak (403): Hanya Super Admin yang dapat mengubah akun Super Admin.',
-        };
+        return { ok: false, error: "Akses ditolak (403): Hanya Super Admin yang dapat mengubah akun Super Admin." };
       }
     }
     const prevRestricted = JSON.stringify(prev?.restrictedTabs || []);
@@ -235,110 +187,148 @@ function validateUsersMutationBySession(
         (Array.isArray(u.allowedTabs) && u.allowedTabs.length > 0) ||
         (u.permissions && Object.keys(u.permissions).length > 0);
     if (hasAccessFieldChange) {
-      return {
-        ok: false,
-        error: 'Akses ditolak (403): Hanya Super Admin yang dapat mengatur pembatasan akses per akun.',
-      };
+      return { ok: false, error: "Akses ditolak (403): Hanya Super Admin yang dapat mengatur pembatasan akses per akun." };
     }
   }
   for (const prev of prevList) {
-    if (normalizeCanonicalRole(prev?.role) === 'super_admin' && !incomingById.has(String(prev.id))) {
-      return {
-        ok: false,
-        error: 'Akses ditolak (403): Akun Super Admin tidak dapat dihapus oleh Admin PAC.',
-      };
+    if (normalizeCanonicalRole(prev?.role) === "super_admin" && !incomingById.has(String(prev.id))) {
+      return { ok: false, error: "Akses ditolak (403): Akun Super Admin tidak dapat dihapus oleh Admin PAC." };
     }
   }
   return { ok: true };
 }
 
-function normalizeLoginIdentifier(value: unknown): string {
-  return String(value ?? '').trim().toLowerCase();
+function buildCorsHeaders(request, env) {
+  const reqUrl = new URL(request.url);
+  const origin = request.headers.get("Origin") || "";
+  const allowedOrigin = env?.ALLOWED_ORIGIN || reqUrl.origin;
+  return {
+    "Content-Type": "application/json; charset=utf-8",
+    "Access-Control-Allow-Origin": origin && (origin === allowedOrigin || origin === reqUrl.origin) ? origin : reqUrl.origin,
+    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With",
+    "Access-Control-Allow-Credentials": "true",
+    "Vary": "Origin",
+    "Cache-Control": "no-store",
+  };
 }
 
-function getStoredPassword(user: any): string {
-  if (!user || typeof user !== 'object') return '';
-  return String(user.passwordHash || user.password_hash || user.password || '');
+function json(request, env, data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: buildCorsHeaders(request, env),
+  });
 }
 
-function isUserAccountDisabled(user: any): boolean {
-  if (!user || typeof user !== 'object') return true;
+function bytesToHex(bytes) {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function hexToBytes(hex) {
+  const out = new Uint8Array(Math.floor(hex.length / 2));
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.substr(i * 2, 2), 16);
+  }
+  return out;
+}
+
+function normalizeLoginIdentifier(value) {
+  return String(value ?? "").trim().toLowerCase();
+}
+
+function getStoredPassword(user) {
+  if (!user || typeof user !== "object") return "";
+  return String(user.passwordHash || user.password_hash || user.password || "");
+}
+
+function isUserAccountDisabled(user) {
+  if (!user || typeof user !== "object") return true;
   if (user.isActive === false || user.isActive === 0) return true;
-  if (typeof user.isActive === 'string' && user.isActive.trim().toLowerCase() === 'false') {
+  if (typeof user.isActive === "string" && user.isActive.trim().toLowerCase() === "false") {
     return true;
   }
   return false;
 }
 
-function matchesUserRecord(u: any, identifier: string): boolean {
+function matchesUserRecord(u, identifier) {
   const clean = normalizeLoginIdentifier(identifier);
-  if (!clean || !u || typeof u !== 'object') return false;
+  if (!clean || !u || typeof u !== "object") return false;
   return (
     normalizeLoginIdentifier(u.username) === clean ||
     normalizeLoginIdentifier(u.email) === clean
   );
 }
 
-function timingSafeEqualStr(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, 'utf8');
-  const bufB = Buffer.from(b, 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
+function timingSafeEqualStr(a, b) {
+  const len = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  }
+  return diff === 0;
 }
 
-function hashPasswordPbkdf2Node(password: string, existingSaltHex?: string, iterations = 100000): string {
-  const saltHex = existingSaltHex || crypto.randomBytes(16).toString('hex');
-  const saltBuf = Buffer.from(saltHex, 'hex');
-  const derived = crypto.pbkdf2Sync(password, saltBuf, iterations, 32, 'sha256').toString('hex');
-  return `pbkdf2$${saltHex}$${derived}`;
+async function sha256Hex(value) {
+  const enc = new TextEncoder();
+  const digest = await crypto.subtle.digest("SHA-256", enc.encode(value));
+  return bytesToHex(new Uint8Array(digest));
 }
 
-function needsPasswordRehash(stored?: string | null): boolean {
+async function hashPassword(password, saltHex, iterations = 100000) {
+  const enc = new TextEncoder();
+  const salt = saltHex ? hexToBytes(saltHex) : crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
+    key,
+    256
+  );
+  return `pbkdf2$${bytesToHex(salt)}$${bytesToHex(new Uint8Array(bits))}`;
+}
+
+function needsPasswordRehash(stored) {
   if (!stored) return false;
   const s = String(stored);
-  if (s.startsWith('pbkdf2$')) {
-    return s.split('$').length !== 3;
+  if (s.startsWith("pbkdf2$")) {
+    return s.split("$").length !== 3;
   }
   return true;
 }
 
-function verifyPassword(password: string, stored?: string | null): boolean {
+async function verifyPassword(password, stored) {
   if (!password || !stored) return false;
   const s = String(stored);
-  if (s.startsWith('pbkdf2$')) {
-    const parts = s.split('$');
+  if (s.startsWith("pbkdf2$")) {
+    const parts = s.split("$");
     if (parts.length === 3) {
-      const computed = hashPasswordPbkdf2Node(password, parts[1], 100000);
+      const computed = await hashPassword(password, parts[1], 100000);
       return timingSafeEqualStr(computed, s);
     }
     if (parts.length === 4) {
       const iter = Number(parts[1]);
       if (!Number.isInteger(iter) || iter < 1 || iter > 500000) return false;
-      const computed = hashPasswordPbkdf2Node(password, parts[2], iter);
+      const computed = await hashPassword(password, parts[2], iter);
       return timingSafeEqualStr(computed, `pbkdf2$${parts[2]}$${parts[3]}`);
     }
     return false;
   }
-  if (s.startsWith('scrypt$')) {
-    const parts = s.split('$');
-    if (parts.length !== 3) return false;
-    const computed = crypto.scryptSync(password, parts[1], 64);
-    const expected = Buffer.from(parts[2], 'hex');
-    if (computed.length !== expected.length) return false;
-    return crypto.timingSafeEqual(computed, expected);
-  }
-  if (s.startsWith('sha256$')) {
+  if (s.startsWith("sha256$")) {
     const expectedHex = s.slice(7).trim().toLowerCase();
     if (!/^[a-f0-9]{64}$/.test(expectedHex)) return false;
-    const computedHex = crypto.createHash('sha256').update(password, 'utf8').digest('hex');
+    const computedHex = await sha256Hex(password);
     return timingSafeEqualStr(computedHex, expectedHex);
   }
-  return timingSafeEqualStr(password, s);
+  if (s.startsWith("scrypt$")) {
+    return false;
+  }
+  return timingSafeEqualStr(String(password), s);
 }
 
-function toSafePublicUser(user: any) {
-  if (!user || typeof user !== 'object') return null;
-  const scopeId = String(user.scopeId || user.targetUnitId || '').trim();
+function toSafeUser(user) {
+  if (!user || typeof user !== "object") return null;
+  const scopeId = String(user.scopeId || user.targetUnitId || "").trim();
   const { password: _pw, passwordHash: _pwh, password_hash: _pwh2, ...rest } = user;
   return {
     ...rest,
@@ -347,61 +337,13 @@ function toSafePublicUser(user: any) {
   };
 }
 
-function slugifyId(value?: string | null): string {
-  return String(value || '')
-    .trim()
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
+const SESSION_COOKIE_NAME = "pac_nu_session";
 
-function getRecordScopeId(record: any): string {
-  if (!record || typeof record !== 'object') return '';
-  return String(
-    record.unitId || record.ranting_id || record.unit_id || record.targetUnitId || ''
-  ).trim();
-}
-
-function normalizeSpDocServer(doc: any): any {
-  if (!doc || typeof doc !== 'object') return doc;
-  const uid = getRecordScopeId(doc);
-  return {
-    ...doc,
-    unitId: uid,
-    ranting_id: uid,
-    unit_id: uid,
-    unitName: doc.unitName || doc.unit_name || '',
-    spNumber: doc.spNumber || doc.nomor_sp || '',
-    validFrom: doc.validFrom || doc.issueDate || doc.tanggal_terbit || doc.legalizationDate || '',
-    validUntil: doc.validUntil || doc.expiryDate || doc.berlaku_hingga || '',
-    legalizationDate: doc.legalizationDate || doc.issueDate || doc.tanggal_terbit || '',
-    fileUrl: doc.fileUrl || doc.file_url || '',
-    fileName: doc.fileName || doc.file_name || '',
-    verificationNotes: doc.verificationNotes || doc.verification_notes || '',
-  };
-}
-
-function matchesUnitServer(record: any, unit: any): boolean {
-  if (!record || !unit) return false;
-  const rId = getRecordScopeId(record);
-  const uId = String(unit.id || '').trim();
-  if (rId && uId && (rId.toLowerCase() === uId.toLowerCase() || slugifyId(rId) === slugifyId(uId))) {
-    return true;
-  }
-  const rName = String(record.unitName || record.unit_name || record.organizer || '').trim().toLowerCase();
-  const uName = String(unit.name || '').trim().toLowerCase();
-  return !!rName && !!uName && (rName === uName || slugifyId(rName) === slugifyId(uName));
-}
-
-const SESSION_COOKIE_NAME = 'pac_nu_session';
-
-function parseCookieToken(cookieHeader: string | undefined, name: string): string | null {
+function parseCookieValue(cookieHeader, name) {
   if (!cookieHeader) return null;
-  const parts = cookieHeader.split(';');
+  const parts = cookieHeader.split(";");
   for (const part of parts) {
-    const eqIdx = part.indexOf('=');
+    const eqIdx = part.indexOf("=");
     if (eqIdx === -1) continue;
     if (part.slice(0, eqIdx).trim() === name) {
       const val = part.slice(eqIdx + 1).trim();
@@ -415,75 +357,276 @@ function parseCookieToken(cookieHeader: string | undefined, name: string): strin
   return null;
 }
 
-function isHttpsExpressReq(req: express.Request): boolean {
-  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
-  if (proto === 'https') return true;
-  if (proto === 'http') return false;
-  return Boolean(req.secure);
-}
-
-function setSessionCookie(req: express.Request, res: express.Response, token: string): void {
-  const maxAge = Math.floor(SESSION_TTL_MS / 1000);
-  if (isHttpsExpressReq(req)) {
-    res.setHeader(
-      'Set-Cookie',
-      `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=None; Partitioned`
-    );
-  } else {
-    res.setHeader(
-      'Set-Cookie',
-      `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax`
-    );
+function isHttpsRequest(request) {
+  const proto = String(request.headers.get("X-Forwarded-Proto") || "").split(",")[0].trim().toLowerCase();
+  if (proto === "https") return true;
+  if (proto === "http") return false;
+  try {
+    return new URL(request.url).protocol === "https:";
+  } catch {
+    return true;
   }
 }
 
-function clearSessionCookie(req: express.Request, res: express.Response): void {
-  if (isHttpsExpressReq(req)) {
-    res.setHeader(
-      'Set-Cookie',
-      `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`
-    );
-  } else {
-    res.setHeader(
-      'Set-Cookie',
-      `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`
-    );
-  }
+function withSessionCookie(request, response, token) {
+  const headers = new Headers(response.headers);
+  const cookie = isHttpsRequest(request)
+    ? `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; HttpOnly; Secure; SameSite=None; Partitioned`
+    : `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; HttpOnly; SameSite=Lax`;
+  headers.append("Set-Cookie", cookie);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
-function extractBearer(req: express.Request): string | null {
-  const header = req.headers.authorization || '';
-  if (header.startsWith('Bearer ')) {
-    const token = header.slice(7).trim();
+function withClearSessionCookie(request, response) {
+  const headers = new Headers(response.headers);
+  const cookie = isHttpsRequest(request)
+    ? `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`
+    : `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`;
+  headers.append("Set-Cookie", cookie);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+function extractBearer(request) {
+  const h = request.headers.get("Authorization") || "";
+  if (h.startsWith("Bearer ")) {
+    const token = h.slice(7).trim();
     if (token) return token;
   }
-  const cookieToken = parseCookieToken(req.headers.cookie, SESSION_COOKIE_NAME);
+  const cookieToken = parseCookieValue(request.headers.get("Cookie"), SESSION_COOKIE_NAME);
   if (cookieToken && /^[a-f0-9]{32,128}$/i.test(cookieToken)) {
     return cookieToken;
   }
   return null;
 }
 
-function getSessionFromReq(req: express.Request): ServerSession | null {
-  const token = extractBearer(req);
-  if (!token) return null;
-  const session = sessionsMap.get(token);
-  if (!session) return null;
-  if (new Date(session.expiresAt).getTime() <= Date.now()) {
-    sessionsMap.delete(token);
-    return null;
-  }
-  return session;
+function slugifyId(value) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
 }
 
-function createSessionForUser(user: any, impersonatedBy?: string): ServerSession {
-  const token = crypto.randomBytes(32).toString('hex');
-  const scopeId = String(user.scopeId || user.targetUnitId || '').trim();
+function getRecordScopeId(record) {
+  if (!record || typeof record !== "object") return "";
+  return String(record.unitId || record.ranting_id || record.unit_id || record.targetUnitId || "").trim();
+}
+
+function normalizeSpDoc(doc) {
+  if (!doc || typeof doc !== "object") return doc;
+  const uid = getRecordScopeId(doc);
+  return {
+    ...doc,
+    unitId: uid,
+    ranting_id: uid,
+    unit_id: uid,
+    unitName: doc.unitName || doc.unit_name || "",
+    spNumber: doc.spNumber || doc.nomor_sp || "",
+    validFrom: doc.validFrom || doc.issueDate || doc.tanggal_terbit || doc.legalizationDate || "",
+    validUntil: doc.validUntil || doc.expiryDate || doc.berlaku_hingga || "",
+    legalizationDate: doc.legalizationDate || doc.issueDate || doc.tanggal_terbit || "",
+    fileUrl: doc.fileUrl || doc.file_url || "",
+    fileName: doc.fileName || doc.file_name || "",
+    verificationNotes: doc.verificationNotes || doc.verification_notes || "",
+  };
+}
+
+function mapD1OfficerRow(row) {
+  if (!row || typeof row !== "object") return row;
+  const uid = String(row.unitId || row.unit_id || row.ranting_id || "").trim();
+  const photo = row.photoUrl || row.photo_url || row.avatar || "";
+  const bio = row.bio || row.description || "";
+  const order = row.orderIndex ?? row.order_index ?? row.displayOrder ?? 1;
+  return {
+    ...row,
+    id: String(row.id || ""),
+    fullName: row.fullName || row.full_name || "",
+    nia: row.nia || "",
+    position: row.position || "Pengurus",
+    department: row.department || "Pengurus Harian",
+    organization: row.organization || "IPNU",
+    phone: row.phone || "",
+    email: row.email || "",
+    photoUrl: photo,
+    avatar: photo,
+    period: row.period || "",
+    status: row.status || "Aktif",
+    unitId: uid || undefined,
+    unitName: row.unitName || row.unit_name || undefined,
+    orderIndex: Number(order) || 1,
+    displayOrder: Number(order) || 1,
+    bio,
+    description: bio,
+  };
+}
+
+function matchesUnit(record, unit) {
+  if (!record || !unit) return false;
+  const rId = getRecordScopeId(record);
+  const uId = String(unit.id || "").trim();
+  if (rId && uId && (rId.toLowerCase() === uId.toLowerCase() || slugifyId(rId) === slugifyId(uId))) {
+    return true;
+  }
+  const rName = String(record.unitName || record.unit_name || record.organizer || "").trim().toLowerCase();
+  const uName = String(unit.name || "").trim().toLowerCase();
+  return !!rName && !!uName && (rName === uName || slugifyId(rName) === slugifyId(uName));
+}
+
+async function ensureD1Tables(env) {
+  const d1 = getD1(env);
+  if (!d1) return;
+  await d1
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS app_state_collections (
+        collection_key TEXT PRIMARY KEY,
+        data_json TEXT NOT NULL,
+        updated_at TEXT DEFAULT (datetime('now'))
+      )`
+    )
+    .run();
+  await d1
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS pac_officers (
+        id TEXT PRIMARY KEY,
+        full_name TEXT NOT NULL,
+        nia TEXT,
+        position TEXT NOT NULL,
+        department TEXT,
+        organization TEXT NOT NULL,
+        phone TEXT,
+        email TEXT,
+        photo_url TEXT,
+        period TEXT,
+        status TEXT DEFAULT 'Aktif',
+        unit_id TEXT,
+        unit_name TEXT,
+        order_index INTEGER DEFAULT 1,
+        bio TEXT,
+        updated_at TEXT DEFAULT (datetime('now'))
+      )`
+    )
+    .run();
+  await d1
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS app_sessions (
+        token TEXT PRIMARY KEY,
+        session_json TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      )`
+    )
+    .run();
+}
+
+async function readCol(env, key) {
+  const d1 = getD1(env);
+  if (d1) {
+    try {
+      const row = await d1
+        .prepare("SELECT data_json FROM app_state_collections WHERE collection_key = ?")
+        .bind(key)
+        .first();
+      if (row?.data_json) return JSON.parse(row.data_json);
+    } catch {
+      // ignore if table absent
+    }
+  }
+  const kv = getKv(env);
+  if (kv) {
+    for (const prefix of ["col:", "pac_state:"]) {
+      try {
+        const raw = await kv.get(`${prefix}${key}`);
+        if (raw) return JSON.parse(raw);
+      } catch {
+        // continue
+      }
+    }
+  }
+  return null;
+}
+
+async function writeCol(env, key, value) {
+  const serialized = JSON.stringify(value);
+  const kv = getKv(env);
+  if (kv) {
+    await kv.put(`col:${key}`, serialized);
+    if (key === "users" || env?.PAC_KV) {
+      await kv.put(`pac_state:${key}`, serialized);
+    }
+    await kv.put("state_version", String(Date.now()));
+  }
+  const d1 = getD1(env);
+  if (d1) {
+    try {
+      await d1
+        .prepare("INSERT OR REPLACE INTO records (id, payload) VALUES (?, ?)")
+        .bind(key, serialized)
+        .run();
+    } catch {
+      // optional backup table
+    }
+    try {
+      await d1
+        .prepare(
+          `CREATE TABLE IF NOT EXISTS app_state_collections (
+            collection_key TEXT PRIMARY KEY,
+            data_json TEXT NOT NULL,
+            updated_at TEXT DEFAULT (datetime('now'))
+          )`
+        )
+        .run();
+      await d1
+        .prepare(
+          `INSERT INTO app_state_collections (collection_key, data_json, updated_at)
+           VALUES (?, ?, datetime('now'))
+           ON CONFLICT(collection_key) DO UPDATE SET
+             data_json = excluded.data_json,
+             updated_at = datetime('now')`
+        )
+        .bind(key, serialized)
+        .run();
+    } catch {
+      // KV already saved
+    }
+  }
+}
+
+async function revokeUserSessions(env, userId) {
+  const targetId = String(userId || "").trim();
+  if (!targetId) return;
+  const d1 = getD1(env);
+  const kv = getKv(env);
+  if (d1) {
+    try {
+      await ensureD1Tables(env);
+      const { results } = await d1.prepare("SELECT token, session_json FROM app_sessions").all();
+      for (const row of results || []) {
+        try {
+          const parsed = JSON.parse(row.session_json);
+          if (String(parsed?.userId || "") === targetId) {
+            await d1.prepare("DELETE FROM app_sessions WHERE token = ?").bind(row.token).run();
+            if (kv) await kv.delete(`session:${row.token}`);
+          }
+        } catch {
+          // ignore malformed row
+        }
+      }
+    } catch {
+      // ignore if sessions table unavailable
+    }
+  }
+}
+
+async function createSession(env, user, impersonatedBy) {
+  const token = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
+  const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000).toISOString();
+  const scopeId = String(user.scopeId || user.targetUnitId || "").trim();
   const canonicalRole = normalizeCanonicalRole(user.role);
   const cleanPerms =
-    canonicalRole === 'super_admin'
+    canonicalRole === "super_admin"
       ? undefined
-      : user.permissions && typeof user.permissions === 'object'
+      : user.permissions && typeof user.permissions === "object"
       ? {
           readOnly: Boolean(user.permissions.readOnly),
           canCreate: user.permissions.canCreate !== false,
@@ -491,1433 +634,389 @@ function createSessionForUser(user: any, impersonatedBy?: string): ServerSession
           canDelete: user.permissions.canDelete !== false,
         }
       : undefined;
-  const session: ServerSession = {
+  const session = {
     token,
     userId: String(user.id),
     username: String(user.username),
     fullName: String(user.fullName || user.username),
-    role: String(user.role || 'operator_ranting'),
+    role: String(user.role || "operator_ranting"),
     canonicalRole,
     scopeId,
     unitName: user.targetUnitName ? String(user.targetUnitName) : undefined,
     unitType: user.targetUnitType ? String(user.targetUnitType) : undefined,
     email: user.email ? String(user.email) : undefined,
     allowedTabs:
-      canonicalRole !== 'super_admin' && Array.isArray(user.allowedTabs)
-        ? user.allowedTabs.map((t: unknown) => String(t).trim()).filter(Boolean)
+      canonicalRole !== "super_admin" && Array.isArray(user.allowedTabs)
+        ? user.allowedTabs.map((t) => String(t).trim()).filter(Boolean)
         : undefined,
     restrictedTabs:
-      canonicalRole !== 'super_admin' && Array.isArray(user.restrictedTabs)
-        ? user.restrictedTabs.map((t: unknown) => String(t).trim()).filter(Boolean)
+      canonicalRole !== "super_admin" && Array.isArray(user.restrictedTabs)
+        ? user.restrictedTabs.map((t) => String(t).trim()).filter(Boolean)
         : undefined,
     permissions: cleanPerms,
-    impersonatedBy,
-    expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString(),
+    impersonatedBy: impersonatedBy || undefined,
+    expiresAt,
   };
-  sessionsMap.set(token, session);
+  const kv = getKv(env);
+  if (kv) {
+    await kv.put(`session:${token}`, JSON.stringify(session), {
+      expirationTtl: SESSION_TTL_SECONDS,
+    });
+  }
+  const d1 = getD1(env);
+  if (d1) {
+    try {
+      await ensureD1Tables(env);
+      await d1
+        .prepare("INSERT OR REPLACE INTO app_sessions (token, session_json, expires_at) VALUES (?, ?, ?)")
+        .bind(token, JSON.stringify(session), expiresAt)
+        .run();
+    } catch {
+      // KV session remains active
+    }
+  }
   return session;
 }
 
-function filterCollectionBySession(key: string, data: any, session: ServerSession | null): any {
-  if (key === 'users') {
-    if (!isAdminSession(session)) return undefined;
-    return Array.isArray(data) ? data.map(toSafePublicUser).filter(Boolean) : [];
+async function destroySession(token, env) {
+  if (!token) return;
+  const kv = getKv(env);
+  if (kv) {
+    try {
+      await kv.delete(`session:${token}`);
+    } catch {
+      // ignore
+    }
   }
-  if (key === 'logs') {
-    if (!isAdminSession(session)) return undefined;
+  const d1 = getD1(env);
+  if (d1) {
+    try {
+      await d1.prepare("DELETE FROM app_sessions WHERE token = ?").bind(token).run();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+async function getSession(request, env) {
+  const token = extractBearer(request);
+  if (!token) return null;
+  let session = null;
+  const kv = getKv(env);
+  if (kv) {
+    try {
+      const raw = await kv.get(`session:${token}`);
+      if (raw) session = JSON.parse(raw);
+    } catch {
+      session = null;
+    }
+  }
+  if (!session) {
+    const d1 = getD1(env);
+    if (d1) {
+      try {
+        await ensureD1Tables(env);
+        const row = await d1
+          .prepare("SELECT session_json FROM app_sessions WHERE token = ?")
+          .bind(token)
+          .first();
+        if (row?.session_json) session = JSON.parse(row.session_json);
+      } catch {
+        session = null;
+      }
+    }
+  }
+  if (!session) return null;
+  if (!session?.expiresAt || new Date(session.expiresAt).getTime() <= Date.now()) {
+    await destroySession(token, env);
+    return null;
+  }
+  return session;
+}
+
+function filterCollection(key, data, session) {
+  if (key === "users") {
+    if (!isAdmin(session)) return undefined;
+    return Array.isArray(data) ? data.map(toSafeUser).filter(Boolean) : [];
+  }
+  if (key === "logs") {
+    if (!isAdmin(session)) return undefined;
     return Array.isArray(data) ? data : [];
   }
   if (!Array.isArray(data)) return data;
   if (!session) {
-    if (key === 'activities') {
-      return data.filter((a: any) => !a?.publicationStatus || a.publicationStatus === 'PUBLISHED');
+    if (key === "activities") {
+      return data.filter((a) => !a?.publicationStatus || a.publicationStatus === "PUBLISHED");
     }
-    if (key === 'members' || key === 'spDocs' || key === 'notifications') return [];
+    if (key === "members" || key === "spDocs" || key === "notifications") return [];
     return data;
   }
-  if (isAdminSession(session)) return data;
+  if (isAdmin(session)) return data;
 
   const scopeId = session.scopeId;
   if (!scopeId) return [];
   switch (key) {
-    case 'units':
-      return data.filter((u: any) => String(u?.id || '') === scopeId);
-    case 'officers':
-    case 'members':
-    case 'spDocs':
-    case 'activities':
-      return data.filter((r: any) => getRecordScopeId(r) === scopeId);
-    case 'notifications':
+    case "units":
+      return data.filter((u) => String(u?.id || "") === scopeId);
+    case "officers":
+    case "members":
+    case "spDocs":
+    case "activities":
+      return data.filter((r) => getRecordScopeId(r) === scopeId);
+    case "notifications":
       return data.filter(
-        (n: any) =>
-          n?.targetRole === 'all' ||
-          n?.targetUnitId === scopeId ||
-          n?.targetRole === session.role
+        (n) => n?.targetRole === "all" || n?.targetUnitId === scopeId || n?.targetRole === session.role
       );
     default:
       return data;
   }
 }
 
-function mergeBranchScopedCollection(
-  key: string,
-  existing: any,
-  incoming: any,
-  session: ServerSession
-): { ok: boolean; merged?: any[]; error?: string } {
-  const scopeId = session.scopeId;
-  if (!scopeId) return { ok: false, error: 'Akun operator tidak memiliki scopeId ranting.' };
-  if (!Array.isArray(incoming)) return { ok: false, error: 'Payload tidak valid.' };
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const pathname = url.pathname;
 
-  for (const item of incoming) {
-    const itemScope = key === 'units' ? String(item?.id || '').trim() : getRecordScopeId(item);
-    if (itemScope && itemScope !== scopeId) {
-      return {
-        ok: false,
-        error: `Akses ditolak (403): Tidak dapat mengubah data unit lain (${itemScope}).`,
-      };
+    if (pathname.startsWith("/api/") && request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: buildCorsHeaders(request, env) });
     }
-  }
 
-  const prevList = Array.isArray(existing) ? existing : [];
-  const otherUnits = prevList.filter((item: any) => {
-    const itemScope = key === 'units' ? String(item?.id || '').trim() : getRecordScopeId(item);
-    return itemScope !== scopeId;
-  });
-  const ownUnits = incoming.map((item: any) =>
-    key === 'units'
-      ? { ...item, id: scopeId }
-      : {
-          ...item,
-          unitId: scopeId,
-          ranting_id: scopeId,
-          unitName: session.unitName || item?.unitName,
-        }
-  );
-  return { ok: true, merged: [...otherUnits, ...ownUnits] };
-}
-
-function hashIncomingUsers(incoming: unknown, existing: unknown): any[] {
-  if (!Array.isArray(incoming)) return [];
-  const prevList = Array.isArray(existing) ? existing : [];
-  return incoming
-    .filter((u) => u && typeof u === 'object')
-    .map((u: any) => {
-      const uId = String(u.id || '').trim();
-      const uName = normalizeLoginIdentifier(u.username);
-      const uEmail = normalizeLoginIdentifier(u.email);
-      const prev = prevList.find((x: any) => {
-        if (!x || typeof x !== 'object') return false;
-        if (uId && String(x.id || '').trim() === uId) return true;
-        if (uName && normalizeLoginIdentifier(x.username) === uName) return true;
-        if (uEmail && normalizeLoginIdentifier(x.email) === uEmail) return true;
-        return false;
-      });
-      const next: any = { ...u };
-      if (u.username !== undefined) next.username = normalizeLoginIdentifier(u.username);
-      if (u.email !== undefined) next.email = normalizeLoginIdentifier(u.email);
-      const prevHash = prev ? getStoredPassword(prev) : '';
-      if (u.password && typeof u.password === 'string' && u.password.trim()) {
-        next.passwordHash = hashPasswordPbkdf2Node(u.password);
-      } else if (!next.passwordHash && prevHash) {
-        if (
-          prevHash.startsWith('pbkdf2$') ||
-          prevHash.startsWith('scrypt$') ||
-          prevHash.startsWith('sha256$')
-        ) {
-          next.passwordHash = prevHash;
-        } else {
-          next.passwordHash = hashPasswordPbkdf2Node(prevHash);
-        }
-      }
-      delete next.password;
-      delete next.password_hash;
-      return next;
-    });
-}
-
-async function readUsersFromSql(): Promise<any[]> {
-  const row = await getCollectionByKey('users');
-  if (!row?.dataJson) return [];
-  try {
-    const parsed = JSON.parse(row.dataJson);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-async function syncOfficersArrayToRelational(data: unknown) {
-  if (!Array.isArray(data)) return;
-  for (const off of data) {
-    if (off && off.id && off.fullName) {
-      await upsertOfficerInSql({
-        id: String(off.id),
-        fullName: String(off.fullName),
-        nia: off.nia ? String(off.nia) : undefined,
-        position: String(off.position || 'Pengurus'),
-        department: off.department ? String(off.department) : undefined,
-        organization: String(off.organization || 'IPNU'),
-        phone: off.phone ? String(off.phone) : undefined,
-        email: off.email ? String(off.email) : undefined,
-        photoUrl: off.photoUrl || off.avatar ? String(off.photoUrl || off.avatar) : undefined,
-        period: off.period ? String(off.period) : undefined,
-        status: off.status ? String(off.status) : 'Aktif',
-        unitId: off.unitId || off.ranting_id ? String(off.unitId || off.ranting_id) : undefined,
-        unitName: off.unitName ? String(off.unitName) : undefined,
-        orderIndex: typeof off.orderIndex === 'number' ? off.orderIndex : 1,
-        bio: off.bio || off.description ? String(off.bio || off.description) : undefined,
-      });
-    }
-  }
-}
-
-async function startServer() {
-  const app = express();
-  const PORT = 3000;
-
-  app.use(express.json({ limit: '15mb' }));
-  app.use((req, res, next) => {
-    if (req.path.startsWith('/api/')) {
-      res.setHeader('Cache-Control', 'no-store');
-      // Lightweight CSRF guard for cookie-authenticated state-changing requests
-      const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
-      const isAuthEntry = req.path === '/api/auth/login' || req.path === '/api/auth/admin-reset-password';
-      const hasBearer = Boolean((req.headers.authorization || '').startsWith('Bearer '));
-      const hasCookie = Boolean(parseCookieToken(req.headers.cookie, SESSION_COOKIE_NAME));
-      if (isMutation && !isAuthEntry && !hasBearer && hasCookie) {
-        const origin = String(req.headers.origin || '');
-        const host = String(req.headers.host || '');
-        const hasXhr = req.headers['x-requested-with'] === 'XMLHttpRequest';
-        let originMatches = true;
-        if (origin && host) {
-          try {
-            originMatches = new URL(origin).host === host;
-          } catch {
-            originMatches = false;
-          }
-        }
-        if (!hasXhr && !originMatches) {
-          return res.status(403).json({ error: 'Permintaan lintas situs tidak diizinkan (CSRF).' });
-        }
-      }
-    }
-    next();
-  });
-
-  // Server-side login endpoint (universal PBKDF2 + legacy scrypt/sha256/plaintext migration)
-  app.post('/api/auth/login', async (req, res) => {
     try {
-      const cleanUser = normalizeLoginIdentifier(req.body?.username || req.body?.email);
-      const password = String(req.body?.password ?? '');
-      if (!cleanUser || !password) {
-        return res.status(400).json({ ok: false, error: 'Username dan password wajib diisi.' });
-      }
-      const users = await readUsersFromSql();
-      if (users.length === 0) {
-        return res.status(401).json({ ok: false, error: 'Data akun belum tersedia di server.' });
-      }
-      const idx = users.findIndex((u: any) => matchesUserRecord(u, cleanUser));
-      if (idx === -1) {
-        return res.status(401).json({ ok: false, error: 'Username atau password salah.' });
-      }
-      const user = users[idx];
-      if (isUserAccountDisabled(user)) {
-        return res.status(403).json({ ok: false, error: 'Akun sedang dinonaktifkan.' });
-      }
-      const storedPw = getStoredPassword(user);
-      if (!verifyPassword(password, storedPw)) {
-        return res.status(401).json({ ok: false, error: 'Username atau password salah.' });
-      }
-      const updatedUser: any = {
-        ...user,
-        lastLogin: new Date().toISOString().replace('T', ' ').substring(0, 16),
-      };
-      if (needsPasswordRehash(storedPw) || user.password || user.password_hash) {
-        updatedUser.passwordHash = hashPasswordPbkdf2Node(password);
-        delete updatedUser.password;
-        delete updatedUser.password_hash;
-      }
-      const nextUsers = [...users];
-      nextUsers[idx] = updatedUser;
-      await upsertCollection('users', nextUsers);
-
-      const session = createSessionForUser(updatedUser);
-      setSessionCookie(req, res, session.token);
-      res.json({
-        ok: true,
-        token: session.token,
-        expiresAt: session.expiresAt,
-        user: toSafePublicUser(updatedUser),
-        role: session.canonicalRole,
-        scopeId: session.scopeId,
-      });
-    } catch (error: any) {
-      res.status(500).json({ ok: false, error: error?.message || 'Gagal autentikasi.' });
-    }
-  });
-
-  // Secret-protected server-side super_admin password reset endpoint
-  app.post('/api/auth/admin-reset-password', async (req, res) => {
-    const configuredToken = String(process.env.ADMIN_RESET_TOKEN || '').trim();
-    if (!configuredToken) {
-      return res.status(503).json({
-        ok: false,
-        error: 'Endpoint reset password dinonaktifkan (ADMIN_RESET_TOKEN belum diatur).',
-      });
-    }
-    const customHeader = String(req.headers['x-admin-reset-token'] || '').trim();
-    const providedToken = customHeader || extractBearer(req) || '';
-    if (!providedToken || !timingSafeEqualStr(providedToken, configuredToken)) {
-      return res.status(401).json({ ok: false, error: 'Token otorisasi tidak valid.' });
-    }
-    const newPassword = String(req.body?.newPassword ?? '');
-    if (newPassword.length < 6) {
-      return res.status(400).json({ ok: false, error: 'Password baru minimal 6 karakter.' });
-    }
-    const targetIdentifier = normalizeLoginIdentifier(req.body?.username);
-    const users = await readUsersFromSql();
-    if (users.length === 0) {
-      return res.status(404).json({ ok: false, error: 'Data akun belum tersedia di server.' });
-    }
-    const idx = users.findIndex((u: any) =>
-      targetIdentifier
-        ? u?.role === 'super_admin' && matchesUserRecord(u, targetIdentifier)
-        : u?.role === 'super_admin'
-    );
-    if (idx === -1) {
-      return res.status(404).json({ ok: false, error: 'Akun super_admin tidak ditemukan.' });
-    }
-    const target = users[idx];
-    const updatedUser: any = {
-      ...target,
-      username: normalizeLoginIdentifier(target.username),
-      passwordHash: hashPasswordPbkdf2Node(newPassword),
-      isActive: true,
-      passwordUpdatedAt: new Date().toISOString(),
-    };
-    delete updatedUser.password;
-    delete updatedUser.password_hash;
-    const nextUsers = [...users];
-    nextUsers[idx] = updatedUser;
-    await upsertCollection('users', nextUsers);
-    for (const [tok, sess] of sessionsMap.entries()) {
-      if (sess.userId === String(target.id)) sessionsMap.delete(tok);
-    }
-    res.json({
-      ok: true,
-      username: updatedUser.username,
-      role: 'super_admin',
-      updatedAt: updatedUser.passwordUpdatedAt,
-    });
-  });
-
-  // Authenticated self-service account settings update (super_admin & admin_pac)
-  app.post('/api/auth/account', async (req, res) => {
-    const session = getSessionFromReq(req);
-    if (!session) {
-      return res.status(401).json({ ok: false, error: 'Autentikasi diperlukan (401).' });
-    }
-    if (!isAdminSession(session)) {
-      return res.status(403).json({
-        ok: false,
-        error: 'Akses ditolak (403): Hanya super_admin atau admin_pac yang dapat mengubah pengaturan akun.',
-      });
-    }
-    try {
-      const currentPassword = String(req.body?.currentPassword ?? '');
-      if (!currentPassword) {
-        return res.status(400).json({ ok: false, error: 'Kata sandi saat ini wajib diisi untuk verifikasi.' });
-      }
-      const users = await readUsersFromSql();
-      if (users.length === 0) {
-        return res.status(404).json({ ok: false, error: 'Data akun belum tersedia di server.' });
-      }
-      const idx = users.findIndex((u: any) => String(u?.id || '').trim() === session.userId);
-      if (idx === -1) {
-        return res.status(404).json({ ok: false, error: 'Akun pengguna tidak ditemukan.' });
-      }
-      const target = users[idx];
-      if (isUserAccountDisabled(target)) {
-        return res.status(403).json({ ok: false, error: 'Akun sedang dinonaktifkan.' });
-      }
-      const storedPw = getStoredPassword(target);
-      if (!verifyPassword(currentPassword, storedPw)) {
-        return res.status(401).json({ ok: false, error: 'Kata sandi saat ini tidak sesuai.' });
-      }
-
-      const updatedUser: any = { ...target };
-      let hasChanges = false;
-
-      if (req.body?.newUsername !== undefined) {
-        const cleanUsername = normalizeLoginIdentifier(req.body.newUsername);
-        if (!/^[a-z0-9._-]{3,40}$/.test(cleanUsername)) {
-          return res.status(400).json({
-            ok: false,
-            error: 'Username baru harus 3–40 karakter (huruf kecil, angka, titik, garis bawah, atau tanda hubung).',
-          });
-        }
-        const dupUser = users.some(
-          (u: any, i: number) => i !== idx && normalizeLoginIdentifier(u?.username) === cleanUsername
-        );
-        if (dupUser) {
-          return res.status(409).json({ ok: false, error: 'Username tersebut sudah digunakan akun lain.' });
-        }
-        if (cleanUsername !== normalizeLoginIdentifier(target.username)) {
-          hasChanges = true;
-        }
-        updatedUser.username = cleanUsername;
-      }
-
-      if (req.body?.newFullName !== undefined) {
-        const cleanName = String(req.body.newFullName || '').trim().slice(0, 120);
-        if (cleanName.length < 2) {
-          return res.status(400).json({ ok: false, error: 'Nama lengkap minimal 2 karakter.' });
-        }
-        if (cleanName !== String(target.fullName || '').trim()) {
-          updatedUser.fullName = cleanName;
-          hasChanges = true;
-        }
-      }
-
-      if (req.body?.newEmail !== undefined) {
-        const cleanEmail = normalizeLoginIdentifier(req.body.newEmail);
-        if (cleanEmail) {
-          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-            return res.status(400).json({ ok: false, error: 'Format alamat email tidak valid.' });
-          }
-          const dupEmail = users.some(
-            (u: any, i: number) => i !== idx && normalizeLoginIdentifier(u?.email) === cleanEmail
-          );
-          if (dupEmail) {
-            return res.status(409).json({ ok: false, error: 'Email tersebut sudah digunakan akun lain.' });
-          }
-        }
-        if (cleanEmail !== normalizeLoginIdentifier(target.email)) {
-          updatedUser.email = cleanEmail;
-          hasChanges = true;
-        }
-      }
-
-      const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
-      let passwordChanged = false;
-      if (newPassword.length > 0) {
-        if (newPassword.length < 6) {
-          return res.status(400).json({ ok: false, error: 'Kata sandi baru minimal 6 karakter.' });
-        }
-        updatedUser.passwordHash = hashPasswordPbkdf2Node(newPassword);
-        updatedUser.passwordUpdatedAt = new Date().toISOString();
-        delete updatedUser.password;
-        delete updatedUser.password_hash;
-        passwordChanged = true;
-        hasChanges = true;
-      }
-
-      if (!hasChanges) {
-        return res.status(400).json({ ok: false, error: 'Tidak ada perubahan data akun yang disimpan.' });
-      }
-
-      const nextUsers = [...users];
-      nextUsers[idx] = updatedUser;
-      await upsertCollection('users', nextUsers);
-
-      const oldToken = extractBearer(req);
-      if (passwordChanged) {
-        for (const [tok, sess] of sessionsMap.entries()) {
-          if (sess.userId === String(target.id)) sessionsMap.delete(tok);
-        }
-      } else if (oldToken) {
-        sessionsMap.delete(oldToken);
-      }
-
-      const nextSession = createSessionForUser(updatedUser, session.impersonatedBy);
-      setSessionCookie(req, res, nextSession.token);
-
-      res.json({
-        ok: true,
-        token: nextSession.token,
-        expiresAt: nextSession.expiresAt,
-        user: toSafePublicUser(updatedUser),
-      });
-    } catch (error: any) {
-      res.status(500).json({ ok: false, error: error?.message || 'Gagal memperbarui pengaturan akun.' });
-    }
-  });
-
-  app.post('/api/auth/logout', (req, res) => {
-    const token = extractBearer(req);
-    if (token) sessionsMap.delete(token);
-    clearSessionCookie(req, res);
-    res.json({ ok: true });
-  });
-
-  app.get('/api/auth/me', async (req, res) => {
-    const session = getSessionFromReq(req);
-    if (!session) {
-      return res.status(401).json({ error: 'Sesi tidak valid atau telah berakhir' });
-    }
-    const users = await readUsersFromSql();
-    const matched = users.find((u: any) => String(u?.id) === session.userId);
-    res.json({
-      ok: true,
-      user: matched
-        ? toSafePublicUser(matched)
-        : toSafePublicUser({ ...session, id: session.userId, isActive: true }),
-      role: session.canonicalRole,
-      scopeId: session.scopeId,
-      impersonatedBy: session.impersonatedBy || null,
-    });
-  });
-
-  // Switch role strictly restricted to super_admin
-  app.post('/api/auth/switch-role', async (req, res) => {
-    const session = getSessionFromReq(req);
-    if (!session) {
-      return res.status(401).json({ error: 'Autentikasi diperlukan (401)' });
-    }
-    if (!isSuperAdminSession(session) && !session.impersonatedBy) {
-      return res.status(403).json({
-        error: 'Akses ditolak (403): Hanya super_admin yang diizinkan berganti perspektif akun.',
-      });
-    }
-    try {
-      const targetUserId = String(req.body?.targetUserId || '').trim();
-      const users = await readUsersFromSql();
-      const target = users.find((u: any) => String(u?.id) === targetUserId);
-      if (!target) {
-        return res.status(404).json({ error: 'Akun tujuan tidak ditemukan' });
-      }
-      const rootAdminId = session.impersonatedBy || session.userId;
-      const nextSession = createSessionForUser(
-        target,
-        String(target.id) === rootAdminId ? undefined : rootAdminId
-      );
-      setSessionCookie(req, res, nextSession.token);
-      res.json({
-        ok: true,
-        token: nextSession.token,
-        expiresAt: nextSession.expiresAt,
-        user: toSafePublicUser(target),
-        role: nextSession.canonicalRole,
-        scopeId: nextSession.scopeId,
-        impersonatedBy: nextSession.impersonatedBy || null,
-      });
-    } catch (error: any) {
-      res.status(500).json({ error: error?.message || 'Gagal beralih akun' });
-    }
-  });
-
-  // Authenticated Firebase user profile sync to SQL
-  app.post('/api/auth/sync', requireAuth, async (req: AuthRequest, res) => {
-    try {
-      const uid = req.user?.uid;
-      const email = req.user?.email || 'user@pelajarnu.id';
-      const name = req.user?.name || req.body?.fullName;
-      if (!uid) {
-        return res.status(400).json({ error: 'Missing user UID' });
-      }
-      const dbUser = await getOrCreateUser(uid, email, name);
-      res.json({ user: dbUser });
-    } catch (error: any) {
-      console.error('Failed to sync user:', error);
-      res.status(500).json({ error: error.message || 'Failed to sync user' });
-    }
-  });
-
-  const handleStateWrite = async (
-    req: express.Request,
-    res: express.Response,
-    forceAuth: boolean
-  ) => {
-    try {
-      const { collectionKey, data, collections } = req.body;
-      const session = getSessionFromReq(req);
-      const existingUsers = await readUsersFromSql();
-      const isInitialBootstrap =
-        !forceAuth &&
-        existingUsers.length === 0 &&
-        collections &&
-        typeof collections === 'object' &&
-        !session;
-
-      if (!session && !isInitialBootstrap) {
-        return res.status(401).json({ error: 'Autentikasi diperlukan (401)' });
-      }
-
-      const savePair = async (key: string, val: unknown): Promise<{ ok: boolean; status?: number; error?: string }> => {
-        if (key === 'currentUser') return { ok: true };
-        if (isInitialBootstrap) {
-          const finalVal = key === 'users' ? hashIncomingUsers(val, []) : val;
-          await upsertCollection(key, finalVal);
-          if (key === 'officers') await syncOfficersArrayToRelational(finalVal);
-          return { ok: true };
-        }
-        if (!session) return { ok: false, status: 401, error: 'Sesi tidak valid' };
-        if (ADMIN_ONLY_KEYS.has(key) && !isAdminSession(session)) {
-          return {
-            ok: false,
-            status: 403,
-            error: `Akses ditolak (403): Hanya admin yang dapat mengubah ${key}.`,
-          };
-        }
-        const writeCheck = canSessionWriteCollection(session, key);
-        if (!writeCheck.ok) {
-          return {
-            ok: false,
-            status: 403,
-            error: writeCheck.error || 'Akses ditolak (403)',
-          };
-        }
-        if (key === 'users') {
-          const userCheck = validateUsersMutationBySession(val, existingUsers, session);
-          if (!userCheck.ok) {
-            return {
-              ok: false,
-              status: 403,
-              error: userCheck.error || 'Akses ditolak (403)',
-            };
-          }
-          await upsertCollection('users', hashIncomingUsers(val, existingUsers));
-          return { ok: true };
-        }
-        if (!isAdminSession(session) && BRANCH_SCOPED_KEYS.has(key)) {
-          const existingRow = await getCollectionByKey(key);
-          const existingVal = existingRow?.dataJson ? JSON.parse(existingRow.dataJson) : [];
-          const scoped = mergeBranchScopedCollection(key, existingVal, val, session);
-          if (!scoped.ok) return { ok: false, status: 403, error: scoped.error };
-          await upsertCollection(key, scoped.merged);
-          if (key === 'officers') await syncOfficersArrayToRelational(scoped.merged);
-          return { ok: true };
-        }
-        if (!isAdminSession(session)) {
-          return { ok: false, status: 403, error: 'Akses ditolak (403)' };
-        }
-        await upsertCollection(key, val);
-        if (key === 'officers') await syncOfficersArrayToRelational(val);
-        return { ok: true };
-      };
-
-      if (collections && typeof collections === 'object') {
-        for (const [k, v] of Object.entries(collections)) {
-          const result = await savePair(k, v);
-          if (!result.ok) {
-            return res.status(result.status || 403).json({ error: result.error });
-          }
-        }
-        return res.json({ ok: true, updatedAt: new Date().toISOString() });
-      }
-      if (!collectionKey || data === undefined) {
-        return res.status(400).json({ error: 'collectionKey and data are required' });
-      }
-      const result = await savePair(collectionKey, data);
-      if (!result.ok) {
-        return res.status(result.status || 403).json({ error: result.error });
-      }
-      res.json({ ok: true, collectionKey, updatedAt: new Date().toISOString() });
-    } catch (error: any) {
-      console.error('Failed to save state:', error);
-      res.status(500).json({ error: error.message || 'Failed to save state' });
-    }
-  };
-
-  app.post('/api/protected/state', (req, res) => handleStateWrite(req, res, true));
-  app.post('/api/state', (req, res) => handleStateWrite(req, res, false));
-
-  // Public/Session-filtered state fetch (never exposes passwords or non-admin users/logs)
-  app.get('/api/state', async (req, res) => {
-    try {
-      const session = getSessionFromReq(req);
-      const rows = await getAllCollections();
-      const allSqlOfficers = await getAllOfficersFromSql();
-      const collections: Record<string, unknown> = {};
-      for (const row of rows) {
-        if (row.collectionKey === 'currentUser') continue;
+      // 1. Auth: Login
+      if (pathname === "/api/auth/login" && request.method === "POST") {
+        let body;
         try {
-          const parsed = JSON.parse(row.dataJson);
-          const filtered = filterCollectionBySession(row.collectionKey, parsed, session);
-          if (filtered !== undefined) {
-            collections[row.collectionKey] = filtered;
-          }
+          body = await request.json();
         } catch {
-          // ignore malformed JSON
+          return json(request, env, { ok: false, error: "Format permintaan tidak valid." }, 400);
+        }
+        try {
+          const cleanUser = normalizeLoginIdentifier(body?.username || body?.email);
+          const password = String(body?.password ?? "");
+          if (!cleanUser || !password) {
+            return json(request, env, { ok: false, error: "Username dan password wajib diisi." }, 400);
+          }
+          const users = await readCol(env, "users");
+          if (!Array.isArray(users) || users.length === 0) {
+            return json(request, env, { ok: false, error: "Data akun belum tersedia di server." }, 401);
+          }
+          const idx = users.findIndex((u) => matchesUserRecord(u, cleanUser));
+          if (idx === -1) {
+            return json(request, env, { ok: false, error: "Username atau password salah." }, 401);
+          }
+          const user = users[idx];
+          if (isUserAccountDisabled(user)) {
+            return json(request, env, { ok: false, error: "Akun sedang dinonaktifkan." }, 403);
+          }
+          const storedPw = getStoredPassword(user);
+          if (!(await verifyPassword(password, storedPw))) {
+            return json(request, env, { ok: false, error: "Username atau password salah." }, 401);
+          }
+          const updatedUser = {
+            ...user,
+            lastLogin: new Date().toISOString().replace("T", " ").substring(0, 16),
+          };
+          if (needsPasswordRehash(storedPw) || user.password || user.password_hash) {
+            updatedUser.passwordHash = await hashPassword(password);
+            delete updatedUser.password;
+            delete updatedUser.password_hash;
+          }
+          const nextUsers = [...users];
+          nextUsers[idx] = updatedUser;
+          await writeCol(env, "users", nextUsers);
+
+          const session = await createSession(env, updatedUser);
+          return withSessionCookie(
+            request,
+            json(request, env, {
+              ok: true,
+              token: session.token,
+              expiresAt: session.expiresAt,
+              user: toSafeUser(updatedUser),
+              role: session.canonicalRole,
+              scopeId: session.scopeId,
+            }),
+            session.token
+          );
+        } catch (err) {
+          return json(request, env, { ok: false, error: err?.message || "Gagal login." }, 500);
         }
       }
-      const sqlOfficers =
-        session && !isAdminSession(session)
-          ? allSqlOfficers.filter((o: any) => String(o?.unitId || '') === session.scopeId)
-          : allSqlOfficers;
-      res.json({
-        collections,
-        sqlOfficers,
-        role: session ? session.canonicalRole : 'public',
-        scopeId: session ? session.scopeId : null,
-        engine: 'kv-d1-sql',
-      });
-    } catch (error: any) {
-      console.error('Failed to fetch state:', error);
-      res.status(500).json({ error: error.message || 'Failed to fetch state' });
-    }
-  });
 
-  // Reset strictly restricted to super_admin
-  app.post('/api/state/reset', async (req, res) => {
-    const session = getSessionFromReq(req);
-    if (!session) return res.status(401).json({ error: 'Autentikasi diperlukan (401)' });
-    if (!isSuperAdminSession(session)) {
-      return res.status(403).json({ error: 'Akses ditolak (403): Hanya super_admin yang dapat mereset database.' });
-    }
-    try {
-      await deleteAllCollections();
-      await deleteAllOfficersFromSql();
-      sessionsMap.clear();
-      res.json({ ok: true, resetAt: new Date().toISOString() });
-    } catch (error: any) {
-      res.status(500).json({ error: error.message || 'Failed to reset state' });
-    }
-  });
-
-  // KV-compatible REST API endpoints with session + RBAC checks
-  app.get('/api/kv/:key', async (req, res) => {
-    const key = req.params.key;
-    if (key === 'currentUser') return res.status(400).json({ error: 'Key tidak valid' });
-    const session = getSessionFromReq(req);
-    if ((key === 'users' || key === 'logs') && !isAdminSession(session)) {
-      return res.status(session ? 403 : 401).json({ error: 'Akses ditolak (403)' });
-    }
-    try {
-      const row = await getCollectionByKey(key);
-      if (!row) return res.status(404).json({ key, value: null });
-      const parsed = JSON.parse(row.dataJson);
-      res.json({
-        key: row.collectionKey,
-        value: filterCollectionBySession(key, parsed, session),
-        updatedAt: row.updatedAt,
-      });
-    } catch (error: any) {
-      res.status(500).json({ error: error.message || 'Failed to read KV key' });
-    }
-  });
-
-  app.put('/api/kv/:key', async (req, res) => {
-    const key = req.params.key;
-    const session = getSessionFromReq(req);
-    if (!session) return res.status(401).json({ error: 'Autentikasi diperlukan (401)' });
-    if (ADMIN_ONLY_KEYS.has(key) && !isAdminSession(session)) {
-      return res.status(403).json({ error: `Akses ditolak (403): Hanya admin yang dapat mengubah ${key}.` });
-    }
-    const writeCheck = canSessionWriteCollection(session, key);
-    if (!writeCheck.ok) {
-      return res.status(403).json({ error: writeCheck.error || 'Akses ditolak (403)' });
-    }
-    try {
-      const value = req.body?.value !== undefined ? req.body.value : req.body;
-      if (!isAdminSession(session) && BRANCH_SCOPED_KEYS.has(key)) {
-        const existingRow = await getCollectionByKey(key);
-        const existingVal = existingRow?.dataJson ? JSON.parse(existingRow.dataJson) : [];
-        const scoped = mergeBranchScopedCollection(key, existingVal, value, session);
-        if (!scoped.ok) return res.status(403).json({ error: scoped.error });
-        const saved = await upsertCollection(key, scoped.merged);
-        if (key === 'officers') await syncOfficersArrayToRelational(scoped.merged);
-        return res.json({ ok: true, key: saved.collectionKey, updatedAt: saved.updatedAt });
-      }
-      if (!isAdminSession(session)) return res.status(403).json({ error: 'Akses ditolak (403)' });
-      if (key === 'users') {
-        const existingUsers = await readUsersFromSql();
-        const userCheck = validateUsersMutationBySession(value, existingUsers, session);
-        if (!userCheck.ok) {
-          return res.status(403).json({ error: userCheck.error || 'Akses ditolak (403)' });
+      // 1b. Auth: Secret-protected server-side super_admin password reset
+      if (pathname === "/api/auth/admin-reset-password" && request.method === "POST") {
+        const configuredToken = String(env?.ADMIN_RESET_TOKEN || "").trim();
+        if (!configuredToken) {
+          return json(
+            request,
+            env,
+            { ok: false, error: "Endpoint reset password dinonaktifkan (ADMIN_RESET_TOKEN belum diatur)." },
+            503
+          );
         }
-        const saved = await upsertCollection('users', hashIncomingUsers(value, existingUsers));
-        return res.json({ ok: true, key: saved.collectionKey, updatedAt: saved.updatedAt });
-      }
-      const saved = await upsertCollection(key, value);
-      if (key === 'officers') await syncOfficersArrayToRelational(value);
-      res.json({ ok: true, key: saved.collectionKey, updatedAt: saved.updatedAt });
-    } catch (error: any) {
-      res.status(500).json({ error: error.message || 'Failed to write KV key' });
-    }
-  });
-
-  app.delete('/api/kv/:key', async (req, res) => {
-    const session = getSessionFromReq(req);
-    if (!session) return res.status(401).json({ error: 'Autentikasi diperlukan (401)' });
-    if (!isAdminSession(session)) return res.status(403).json({ error: 'Akses ditolak (403)' });
-    if (isSessionReadOnly(session) || session.permissions?.canDelete === false) {
-      return res.status(403).json({ error: 'Akses ditolak (403): Izin hapus dibatasi oleh Super Admin.' });
-    }
-    if (req.params.key === 'users' && !canSessionAccessTab(session, 'user-management')) {
-      return res.status(403).json({ error: 'Akses ditolak (403)' });
-    }
-    try {
-      await deleteCollectionByKey(req.params.key);
-      res.json({ ok: true, key: req.params.key });
-    } catch (error: any) {
-      res.status(500).json({ error: error.message || 'Failed to delete KV key' });
-    }
-  });
-
-  // D1-compatible Relational API endpoints with session + scopeId filtering
-  app.get('/api/d1/officers', async (req, res) => {
-    try {
-      const session = getSessionFromReq(req);
-      const officers = await getAllOfficersFromSql();
-      if (session && !isAdminSession(session)) {
-        return res.json({
-          results: officers.filter((o: any) => String(o?.unitId || '') === session.scopeId),
-        });
-      }
-      const filterRanting = String(req.query.ranting_id || req.query.unitId || '').trim();
-      if (filterRanting) {
-        return res.json({
-          results: officers.filter((o: any) => String(o?.unitId || '') === filterRanting),
-        });
-      }
-      const results = session && isAdminSession(session)
-        ? officers
-        : officers.filter((o: any) => !o?.unitId);
-      res.json({ results });
-    } catch (error: any) {
-      res.status(500).json({ error: error.message || 'Failed to query D1 officers' });
-    }
-  });
-
-  app.get('/api/officers/:id', async (req, res) => {
-    try {
-      const rawId = decodeURIComponent(req.params.id || '').trim();
-      const lowerId = rawId.toLowerCase();
-      const normNia = lowerId.replace(/[^a-z0-9]/g, '');
-      const slug = slugifyId(rawId);
-      const session = getSessionFromReq(req);
-
-      const offColRow = await getCollectionByKey('officers');
-      const colOfficers = offColRow?.dataJson ? JSON.parse(offColRow.dataJson) : [];
-      const sqlOfficers = await getAllOfficersFromSql();
-      const pool = Array.isArray(colOfficers) && colOfficers.length > 0 ? colOfficers : sqlOfficers;
-
-      const matched = pool.find((o: any) => {
-        const oId = String(o?.id || '').trim();
-        const oName = String(o?.fullName || o?.full_name || '').trim();
-        return (
-          oId.toLowerCase() === lowerId ||
-          (slug && slugifyId(oId) === slug) ||
-          (normNia && String(o?.nia || '').toLowerCase().replace(/[^a-z0-9]/g, '') === normNia) ||
-          oName.toLowerCase() === lowerId ||
-          (slug && oName && slugifyId(oName) === slug)
+        const customHeader = request.headers.get("X-Admin-Reset-Token") || "";
+        const providedToken = customHeader.trim() || extractBearer(request) || "";
+        if (!providedToken || !timingSafeEqualStr(providedToken, configuredToken)) {
+          return json(request, env, { ok: false, error: "Token otorisasi tidak valid." }, 401);
+        }
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return json(request, env, { ok: false, error: "Format permintaan tidak valid." }, 400);
+        }
+        const newPassword = String(body?.newPassword ?? "");
+        if (newPassword.length < 6) {
+          return json(request, env, { ok: false, error: "Password baru minimal 6 karakter." }, 400);
+        }
+        const targetIdentifier = normalizeLoginIdentifier(body?.username);
+        const users = await readCol(env, "users");
+        if (!Array.isArray(users) || users.length === 0) {
+          return json(request, env, { ok: false, error: "Data akun belum tersedia di server." }, 404);
+        }
+        const idx = users.findIndex((u) =>
+          targetIdentifier
+            ? u?.role === "super_admin" && matchesUserRecord(u, targetIdentifier)
+            : u?.role === "super_admin"
         );
-      });
-      if (!matched) return res.status(404).json({ error: 'Pengurus tidak ditemukan' });
-      const unitScope = getRecordScopeId(matched);
-      if (unitScope && session && !isAdminSession(session) && unitScope !== session.scopeId) {
-        return res.status(403).json({ error: 'Akses ditolak (403)' });
-      }
-      res.json({ officer: matched });
-    } catch (error: any) {
-      res.status(500).json({ error: error.message || 'Gagal memuat detail pengurus' });
-    }
-  });
-
-  app.get('/api/units/:id', async (req, res) => {
-    try {
-      const rawId = decodeURIComponent(req.params.id || '').trim();
-      const lowerId = rawId.toLowerCase();
-      const slug = slugifyId(rawId);
-      const session = getSessionFromReq(req);
-
-      const unitsRow = await getCollectionByKey('units');
-      const units = unitsRow?.dataJson ? JSON.parse(unitsRow.dataJson) : [];
-      const unit = Array.isArray(units)
-        ? units.find((u: any) => {
-            const uId = String(u?.id || '').trim();
-            const uName = String(u?.name || '').trim();
-            const uVillage = String(u?.villageOrSchool || '').trim();
-            return (
-              uId.toLowerCase() === lowerId ||
-              (slug && slugifyId(uId) === slug) ||
-              uName.toLowerCase() === lowerId ||
-              (slug && slugifyId(uName) === slug) ||
-              uVillage.toLowerCase() === lowerId
-            );
-          })
-        : null;
-
-      if (!unit) return res.status(404).json({ error: 'Ranting/PK tidak ditemukan' });
-      if (session && !isAdminSession(session)) {
-        if (!session.scopeId || (String(unit.id) !== session.scopeId && slugifyId(unit.id) !== slugifyId(session.scopeId))) {
-          return res.status(403).json({
-            error: 'Akses ditolak (403): Operator ranting hanya dapat mengakses detail dan SP milik rantingnya sendiri.',
-          });
+        if (idx === -1) {
+          return json(request, env, { ok: false, error: "Akun super_admin tidak ditemukan." }, 404);
         }
+        const nextUsers = [...users];
+        nextUsers[idx] = {
+          ...nextUsers[idx],
+          passwordHash: await hashPassword(newPassword),
+        };
+        delete nextUsers[idx].password;
+        delete nextUsers[idx].password_hash;
+        await writeCol(env, "users", nextUsers);
+        await revokeUserSessions(env, nextUsers[idx].id);
+        return json(request, env, { ok: true, message: "Password super_admin berhasil direset." });
       }
 
-      const offRow = await getCollectionByKey('officers');
-      const spRow = await getCollectionByKey('spDocs');
-      const actRow = await getCollectionByKey('activities');
-      const officersRaw = offRow?.dataJson ? JSON.parse(offRow.dataJson) : [];
-      const spRaw = spRow?.dataJson ? JSON.parse(spRow.dataJson) : [];
-      const actRaw = actRow?.dataJson ? JSON.parse(actRow.dataJson) : [];
-
-      const officers = Array.isArray(officersRaw) ? officersRaw.filter((o: any) => matchesUnitServer(o, unit)) : [];
-      const spDocs = Array.isArray(spRaw) ? spRaw.filter((s: any) => matchesUnitServer(s, unit)).map(normalizeSpDocServer) : [];
-      const activities = Array.isArray(actRaw)
-        ? actRaw.filter((a: any) => matchesUnitServer(a, unit) && (session ? true : !a?.publicationStatus || a.publicationStatus === 'PUBLISHED'))
-        : [];
-
-      res.json({ unit, officers, spDocs, activities });
-    } catch (error: any) {
-      res.status(500).json({ error: error.message || 'Gagal memuat detail unit' });
-    }
-  });
-
-  app.get('/api/sp', async (req, res) => {
-    try {
-      const session = getSessionFromReq(req);
-      const requestedScope = String(
-        req.query.ranting_id || req.query.unit_id || req.query.unitId || ''
-      ).trim();
-
-      if (session && !isAdminSession(session)) {
-        if (!session.scopeId) return res.status(403).json({ error: 'Akses ditolak (403)' });
-        if (
-          requestedScope &&
-          requestedScope.toLowerCase() !== session.scopeId.toLowerCase() &&
-          slugifyId(requestedScope) !== slugifyId(session.scopeId)
-        ) {
-          return res.status(403).json({
-            error: 'Akses ditolak (403): Tidak diizinkan mengakses dokumen SP milik ranting lain.',
-          });
+      // 2. Auth: Current Session
+      if ((pathname === "/api/auth/me" || pathname === "/api/me") && request.method === "GET") {
+        const session = await getSession(request, env);
+        if (!session) {
+          return json(request, env, { ok: false, authenticated: false, error: "Sesi tidak valid." }, 401);
         }
+        return json(request, env, {
+          ok: true,
+          authenticated: true,
+          user: {
+            id: session.userId,
+            username: session.username,
+            fullName: session.fullName,
+            role: session.role,
+            canonicalRole: session.canonicalRole,
+            scopeId: session.scopeId || undefined,
+            unitName: session.unitName,
+            unitType: session.unitType,
+            email: session.email,
+            allowedTabs: session.allowedTabs,
+            restrictedTabs: session.restrictedTabs,
+            permissions: session.permissions,
+          },
+          role: session.canonicalRole,
+          scopeId: session.scopeId,
+        });
       }
 
-      const spRow = await getCollectionByKey('spDocs');
-      const docsRaw = spRow?.dataJson ? JSON.parse(spRow.dataJson) : [];
-      const docs = Array.isArray(docsRaw) ? docsRaw.map(normalizeSpDocServer) : [];
-      const targetScope = session && !isAdminSession(session) ? session.scopeId : requestedScope;
-      const results = targetScope
-        ? docs.filter(
-            (d: any) =>
-              getRecordScopeId(d).toLowerCase() === targetScope.toLowerCase() ||
-              slugifyId(getRecordScopeId(d)) === slugifyId(targetScope)
-          )
-        : docs;
-      res.json({ results });
-    } catch (error: any) {
-      res.status(500).json({ error: error.message || 'Gagal memuat dokumen SP' });
-    }
-  });
-
-  app.get('/api/activities/:id', async (req, res) => {
-    try {
-      const rawId = decodeURIComponent(req.params.id || '').trim();
-      const lowerId = rawId.toLowerCase();
-      const slug = slugifyId(rawId);
-      const session = getSessionFromReq(req);
-
-      const actRow = await getCollectionByKey('activities');
-      const acts = actRow?.dataJson ? JSON.parse(actRow.dataJson) : [];
-      const matched = Array.isArray(acts)
-        ? acts.find((a: any) => {
-            const aId = String(a?.id || '').trim();
-            const aTitle = String(a?.title || '').trim();
-            return (
-              aId.toLowerCase() === lowerId ||
-              (slug && slugifyId(aId) === slug) ||
-              aTitle.toLowerCase() === lowerId ||
-              (slug && slugifyId(aTitle) === slug)
-            );
-          })
-        : null;
-      if (!matched) return res.status(404).json({ error: 'Berita/kegiatan tidak ditemukan' });
-      if (matched.publicationStatus === 'DRAFT') {
-        const scopeId = getRecordScopeId(matched);
-        if (!session || (!isAdminSession(session) && scopeId !== session.scopeId)) {
-          return res.status(403).json({ error: 'Akses ditolak (403)' });
-        }
+      // 3. Auth: Logout
+      if (pathname === "/api/auth/logout" && request.method === "POST") {
+        const token = extractBearer(request);
+        await destroySession(token, env);
+        return withClearSessionCookie(request, json(request, env, { ok: true }));
       }
-      res.json({ activity: matched });
-    } catch (error: any) {
-      res.status(500).json({ error: error.message || 'Gagal memuat detail kegiatan' });
-    }
-  });
 
-  // Display order & editable names/labels (GET public, POST/PUT admin only -> 403 for operator_ranting)
-  const DEFAULT_DISPLAY_ORDER = ['pengurus', 'rantingPk', 'kegiatan', 'galeri'];
-  const ALLOWED_DISPLAY_ORDER_SET = new Set(DEFAULT_DISPLAY_ORDER);
-  const ALLOWED_NAV_LABEL_KEYS = ['beranda', 'profil', 'pengurus', 'rantingPk', 'kegiatan', 'galeri', 'kontak'];
-  const ALLOWED_SECTION_TITLE_KEYS = [
-    'profilTitle',
-    'profilSubtitle',
-    'ketuaTitle',
-    'ketuaSubtitle',
-    'pelindungTitle',
-    'pelindungSubtitle',
-    'pembinaTitle',
-    'pembinaSubtitle',
-    'pengurusTitle',
-    'pengurusSubtitle',
-    'rantingPkTitle',
-    'rantingPkSubtitle',
-    'kegiatanTitle',
-    'kegiatanSubtitle',
-    'galeriTitle',
-    'galeriSubtitle',
-    'kontakTitle',
-    'kontakSubtitle',
-  ];
-  const ALLOWED_UNIT_STATUSES = new Set(['AKTIF', 'TIDAK_AKTIF', 'PERLU_PERHATIAN']);
-  const ALLOWED_CARD_SIZES = new Set(['sm', 'md', 'lg']);
-  const ALLOWED_CARD_ASPECTS = new Set(['3/4', '1/1', '4/3']);
-  const ALLOWED_HERO_HEIGHTS = new Set(['compact', 'normal', 'tall']);
-  const ALLOWED_VISIBILITY_KEYS = [
-    'hero',
-    'quickStats',
-    'profil',
-    'ketuaEstafet',
-    'pelindungPembina',
-    'pengurus',
-    'rantingPk',
-    'kegiatan',
-    'galeri',
-    'kontak',
-  ];
+      // 4. State: Edge-cached GET /api/state (invalidated via KV state_version)
+      if (pathname === "/api/state" && request.method === "GET") {
+        const session = await getSession(request, env);
+        const kv = getKv(env);
+        const rawVersion = kv ? await kv.get("state_version") : null;
+        const version = rawVersion || "0";
+        const authScope = !session
+          ? "guest"
+          : isAdmin(session)
+          ? "admin"
+          : `scope:${session.scopeId || "none"}`;
 
-  const normalizeDisplayOrderList = (order: unknown): string[] => {
-    const out: string[] = [];
-    if (Array.isArray(order)) {
-      for (const raw of order) {
-        const key = String(raw || '').trim();
-        if (ALLOWED_DISPLAY_ORDER_SET.has(key) && !out.includes(key)) out.push(key);
-      }
-    }
-    for (const key of DEFAULT_DISPLAY_ORDER) {
-      if (!out.includes(key)) out.push(key);
-    }
-    return out;
-  };
+        const bypassCache =
+          url.searchParams.has("_t") ||
+          url.searchParams.get("nocache") === "1" ||
+          /no-cache|no-store/i.test(request.headers.get("Cache-Control") || "");
 
-  const sortListByDisplayOrder = (items: any[]): any[] =>
-    [...items]
-      .map((item, idx) => ({ item, idx }))
-      .sort((a, b) => {
-        const oa = Number.isFinite(Number(a.item?.displayOrder ?? a.item?.orderIndex))
-          ? Number(a.item?.displayOrder ?? a.item?.orderIndex)
-          : 9999;
-        const ob = Number.isFinite(Number(b.item?.displayOrder ?? b.item?.orderIndex))
-          ? Number(b.item?.displayOrder ?? b.item?.orderIndex)
-          : 9999;
-        return oa !== ob ? oa - ob : a.idx - b.idx;
-      })
-      .map((entry) => entry.item);
+        const cache = caches.default;
+        const cacheKey = new Request(
+          `${url.origin}/__cache/state?v=${encodeURIComponent(version)}&scope=${encodeURIComponent(authScope)}`,
+          { method: "GET" }
+        );
 
-  const cleanDisplayText = (val: unknown, maxLen = 180): string =>
-    String(val ?? '').trim().slice(0, maxLen);
-
-  const sanitizeLandingLayoutServer = (input: unknown, existing: Record<string, any> = {}): Record<string, any> => {
-    const prev = existing && typeof existing === 'object' ? existing : {};
-    if (!input || typeof input !== 'object') return prev;
-    const raw = input as Record<string, any>;
-    const out: Record<string, any> = { ...prev };
-
-    if (raw.heroBadgeOverride !== undefined) out.heroBadgeOverride = cleanDisplayText(raw.heroBadgeOverride, 80);
-    if (raw.heroTitleOverride !== undefined) out.heroTitleOverride = cleanDisplayText(raw.heroTitleOverride, 180);
-    if (raw.heroDescriptionOverride !== undefined) out.heroDescriptionOverride = cleanDisplayText(raw.heroDescriptionOverride, 400);
-    if (raw.heroOfficerSectionTitle !== undefined) out.heroOfficerSectionTitle = cleanDisplayText(raw.heroOfficerSectionTitle, 120);
-
-    if (raw.heroHeight !== undefined && ALLOWED_HERO_HEIGHTS.has(String(raw.heroHeight))) {
-      out.heroHeight = String(raw.heroHeight);
-    }
-    if (raw.heroTextAlign === 'left' || raw.heroTextAlign === 'center') {
-      out.heroTextAlign = raw.heroTextAlign;
-    }
-    if (raw.heroOfficerSliderPosition === 'bottom' || raw.heroOfficerSliderPosition === 'right' || raw.heroOfficerSliderPosition === 'hidden') {
-      out.heroOfficerSliderPosition = raw.heroOfficerSliderPosition;
-    }
-    if (raw.heroOfficerCardSize !== undefined && ALLOWED_CARD_SIZES.has(String(raw.heroOfficerCardSize))) {
-      out.heroOfficerCardSize = String(raw.heroOfficerCardSize);
-    }
-    if (raw.heroOfficerPerSlide !== undefined) {
-      const n = Number(raw.heroOfficerPerSlide);
-      if (n === 1 || n === 2 || n === 3) out.heroOfficerPerSlide = n;
-    }
-    for (const msKey of ['heroAutoPlayMs', 'heroOfficerAutoPlayMs', 'leadershipAutoPlayMs']) {
-      if (raw[msKey] !== undefined) {
-        const ms = Number(raw[msKey]);
-        if (Number.isFinite(ms)) {
-          out[msKey] = ms <= 0 ? 0 : Math.max(2000, Math.min(15000, Math.round(ms)));
-        }
-      }
-    }
-    if (raw.aboutColumnsOrder === 'history_first' || raw.aboutColumnsOrder === 'vision_first') {
-      out.aboutColumnsOrder = raw.aboutColumnsOrder;
-    }
-    if (raw.leadershipColumnsOrder === 'ketua_first' || raw.leadershipColumnsOrder === 'patron_first') {
-      out.leadershipColumnsOrder = raw.leadershipColumnsOrder;
-    }
-    if (raw.ketuaCardSize !== undefined && ALLOWED_CARD_SIZES.has(String(raw.ketuaCardSize))) {
-      out.ketuaCardSize = String(raw.ketuaCardSize);
-    }
-    if (raw.ketuaCardAspect !== undefined && ALLOWED_CARD_ASPECTS.has(String(raw.ketuaCardAspect))) {
-      out.ketuaCardAspect = String(raw.ketuaCardAspect);
-    }
-    if (raw.ketuaPerSlide !== undefined) {
-      const n = Number(raw.ketuaPerSlide);
-      if (n === 1 || n === 2) out.ketuaPerSlide = n;
-    }
-    if (raw.patronCardSize !== undefined && ALLOWED_CARD_SIZES.has(String(raw.patronCardSize))) {
-      out.patronCardSize = String(raw.patronCardSize);
-    }
-    if (raw.patronCardAspect !== undefined && ALLOWED_CARD_ASPECTS.has(String(raw.patronCardAspect))) {
-      out.patronCardAspect = String(raw.patronCardAspect);
-    }
-    if (raw.patronPerSlide !== undefined) {
-      const n = Number(raw.patronPerSlide);
-      if (n === 1 || n === 2) out.patronPerSlide = n;
-    }
-    if (raw.rantingPerRow !== undefined) {
-      const n = Number(raw.rantingPerRow);
-      if (n === 2 || n === 3 || n === 4) out.rantingPerRow = n;
-    }
-    if (raw.rantingAutoPlayMs !== undefined) {
-      const ms = Number(raw.rantingAutoPlayMs);
-      if (Number.isFinite(ms)) {
-        out.rantingAutoPlayMs = ms <= 0 ? 0 : Math.max(2000, Math.min(15000, Math.round(ms)));
-      }
-    }
-    if (raw.rantingShowArrows !== undefined) {
-      out.rantingShowArrows = Boolean(raw.rantingShowArrows);
-    }
-    if (raw.sectionVisibility && typeof raw.sectionVisibility === 'object') {
-      const nextVis: Record<string, boolean> = { ...(prev.sectionVisibility || {}) };
-      for (const vKey of ALLOWED_VISIBILITY_KEYS) {
-        if (raw.sectionVisibility[vKey] !== undefined) {
-          nextVis[vKey] = Boolean(raw.sectionVisibility[vKey]);
-        }
-      }
-      out.sectionVisibility = nextVis;
-    }
-
-    return out;
-  };
-
-  app.get('/api/display-order', async (_req, res) => {
-    try {
-      res.setHeader('Cache-Control', 'no-store');
-      const settingsRow = await getCollectionByKey('settings');
-      const offRow = await getCollectionByKey('officers');
-      const unitsRow = await getCollectionByKey('units');
-      const settings = settingsRow?.dataJson ? JSON.parse(settingsRow.dataJson) : {};
-      const officersRaw = offRow?.dataJson ? JSON.parse(offRow.dataJson) : [];
-      const unitsRaw = unitsRow?.dataJson ? JSON.parse(unitsRow.dataJson) : [];
-
-      const pacOfficers = Array.isArray(officersRaw)
-        ? sortListByDisplayOrder(officersRaw.filter((o: any) => !getRecordScopeId(o)))
-        : [];
-      const units = Array.isArray(unitsRaw) ? sortListByDisplayOrder(unitsRaw) : [];
-
-      res.json({
-        ok: true,
-        sectionOrder: normalizeDisplayOrderList(settings.sectionOrder),
-        navMenuLabels: settings.navMenuLabels || {},
-        sectionTitles: settings.sectionTitles || {},
-        landingLayout: settings.landingLayout || {},
-        officers: pacOfficers,
-        units,
-        updatedAt: settings.displayConfigUpdatedAt || null,
-        updatedBy: settings.displayConfigUpdatedBy || null,
-      });
-    } catch (error: any) {
-      res.status(500).json({ error: error?.message || 'Gagal memuat konfigurasi urutan tampil' });
-    }
-  });
-
-  const handleSaveDisplayOrderServer = async (req: express.Request, res: express.Response) => {
-    res.setHeader('Cache-Control', 'no-store');
-    const session = getSessionFromReq(req);
-    if (!session) {
-      return res.status(401).json({ error: 'Autentikasi diperlukan (401)' });
-    }
-    if (!isAdminSession(session)) {
-      return res.status(403).json({
-        error:
-          'Akses ditolak (403): Hanya super_admin atau admin_pac yang diizinkan mengubah urutan dan tata letak tampil.',
-      });
-    }
-    if (
-      !canSessionAccessTab(session, 'display-order') ||
-      isSessionReadOnly(session) ||
-      session.permissions?.canEdit === false
-    ) {
-      return res.status(403).json({
-        error: 'Akses ditolak (403): Akun Anda dibatasi oleh Super Admin untuk mengubah tata letak.',
-      });
-    }
-    try {
-      const body = req.body;
-      if (!body || typeof body !== 'object') {
-        return res.status(400).json({ error: 'Payload JSON tidak valid' });
-      }
-      const updatedAt = new Date().toISOString();
-      const updatedBy = session.fullName || session.username || 'Admin';
-
-      const settingsRow = await getCollectionByKey('settings');
-      const offRow = await getCollectionByKey('officers');
-      const unitsRow = await getCollectionByKey('units');
-      const currentSettings = settingsRow?.dataJson ? JSON.parse(settingsRow.dataJson) : {};
-      let nextOfficers: any[] = offRow?.dataJson ? JSON.parse(offRow.dataJson) : [];
-      const currentUnits: any[] = unitsRow?.dataJson ? JSON.parse(unitsRow.dataJson) : [];
-      if (!Array.isArray(nextOfficers)) nextOfficers = [];
-
-      const nextSettings: Record<string, any> = {
-        ...currentSettings,
-        sectionOrder:
-          body.sectionOrder !== undefined
-            ? normalizeDisplayOrderList(body.sectionOrder)
-            : normalizeDisplayOrderList(currentSettings.sectionOrder),
-        navMenuLabels: { ...(currentSettings.navMenuLabels || {}) },
-        sectionTitles: { ...(currentSettings.sectionTitles || {}) },
-        landingLayout: sanitizeLandingLayoutServer(body.landingLayout, currentSettings.landingLayout),
-        displayConfigUpdatedAt: updatedAt,
-        displayConfigUpdatedBy: updatedBy,
-      };
-
-      if (body.navMenuLabels && typeof body.navMenuLabels === 'object') {
-        for (const key of ALLOWED_NAV_LABEL_KEYS) {
-          if (body.navMenuLabels[key] !== undefined) {
-            const val = cleanDisplayText(body.navMenuLabels[key], 80);
-            if (val) nextSettings.navMenuLabels[key] = val;
-          }
-        }
-      }
-      if (body.sectionTitles && typeof body.sectionTitles === 'object') {
-        for (const key of ALLOWED_SECTION_TITLE_KEYS) {
-          if (body.sectionTitles[key] !== undefined) {
-            const val = cleanDisplayText(body.sectionTitles[key], 240);
-            if (val) {
-              nextSettings.sectionTitles[key] = val;
-            } else {
-              delete nextSettings.sectionTitles[key];
+        if (!bypassCache && rawVersion) {
+          const cached = await cache.match(cacheKey);
+          if (cached) {
+            const headers = new Headers(cached.headers);
+            const cors = buildCorsHeaders(request, env);
+            for (const [k, v] of Object.entries(cors)) {
+              if (k !== "Cache-Control") headers.set(k, v);
             }
+            headers.set("Cache-Control", session ? "private, max-age=15" : "public, max-age=60, s-maxage=300");
+            headers.set("X-Cache", "HIT");
+            headers.set("X-State-Version", version);
+            return new Response(cached.body, { status: cached.status, headers });
           }
         }
-      }
 
-      if (Array.isArray(body.officers)) {
-        const patchMap = new Map<string, any>();
-        body.officers.forEach((entry: any, idx: number) => {
-          const id = cleanDisplayText(entry?.id, 120);
-          if (!id) return;
-          const n = Number(entry?.displayOrder ?? entry?.orderIndex);
-          const order = Number.isFinite(n) && n >= 1 ? Math.round(n) : idx + 1;
-          patchMap.set(id, { ...entry, order });
-        });
-        nextOfficers = nextOfficers.map((o: any) => {
-          if (getRecordScopeId(o)) return o;
-          const patch = patchMap.get(String(o?.id || '').trim());
-          if (!patch) return o;
-          return {
-            ...o,
-            fullName: cleanDisplayText(patch.fullName, 140) || o.fullName,
-            position: cleanDisplayText(patch.position, 140) || o.position,
-            nia: patch.nia !== undefined ? cleanDisplayText(patch.nia, 64) : o.nia,
-            displayOrder: patch.order,
-            orderIndex: patch.order,
-          };
-        });
-      }
-
-      const sortedPac = sortListByDisplayOrder(nextOfficers.filter((o: any) => !getRecordScopeId(o)));
-      if (sortedPac.length > 0) {
-        nextSettings.pacOfficersSlider = sortedPac.map((o: any) => ({
-          id: `slide-${o.id}`,
-          name: o.fullName,
-          position: o.position,
-          organization: o.organization === 'IPPNU' ? 'IPPNU' : 'IPNU',
-          photo: o.photoUrl || o.avatar || '/images/avatar-default.svg',
-          quote: o.bio || o.description || `Pengurus Harian PAC ${o.organization} Kecamatan Dukun`,
-        }));
-      }
-
-      let nextUnits = Array.isArray(currentUnits) ? [...currentUnits] : [];
-      const renamedUnits = new Map<string, string>();
-      if (Array.isArray(body.units)) {
-        const patchMap = new Map<string, any>();
-        body.units.forEach((entry: any, idx: number) => {
-          const id = cleanDisplayText(entry?.id, 120);
-          if (!id) return;
-          const n = Number(entry?.displayOrder ?? entry?.orderIndex);
-          const order = Number.isFinite(n) && n >= 1 ? Math.round(n) : idx + 1;
-          patchMap.set(id, { ...entry, order });
-        });
-        nextUnits = nextUnits.map((u: any) => {
-          const uid = String(u?.id || '').trim();
-          const patch = patchMap.get(uid);
-          if (!patch) return u;
-          const nextName = cleanDisplayText(patch.name, 140) || u.name;
-          const nextVillage =
-            patch.villageOrSchool !== undefined
-              ? cleanDisplayText(patch.villageOrSchool, 140) || u.villageOrSchool
-              : u.villageOrSchool;
-          const rawStatus = cleanDisplayText(patch.activeStatus, 32).toUpperCase();
-          const nextStatus = ALLOWED_UNIT_STATUSES.has(rawStatus) ? rawStatus : u.activeStatus;
-          if (nextName !== u.name) renamedUnits.set(uid, nextName);
-          return {
-            ...u,
-            name: nextName,
-            villageOrSchool: nextVillage,
-            activeStatus: nextStatus,
-            displayOrder: patch.order,
-            orderIndex: patch.order,
-            lastUpdated: updatedAt.split('T')[0],
-          };
-        });
-      }
-
-      const sortedUnits = sortListByDisplayOrder(nextUnits);
-
-      if (renamedUnits.size > 0) {
-        nextOfficers = nextOfficers.map((o: any) => {
-          const uid = getRecordScopeId(o);
-          return uid && renamedUnits.has(uid) ? { ...o, unitName: renamedUnits.get(uid) } : o;
-        });
-        for (const relKey of ['members', 'spDocs', 'activities']) {
-          const relRow = await getCollectionByKey(relKey);
-          const relData = relRow?.dataJson ? JSON.parse(relRow.dataJson) : null;
-          if (Array.isArray(relData)) {
-            let changed = false;
-            const nextRel = relData.map((item: any) => {
-              const uid = getRecordScopeId(item);
-              if (uid && renamedUnits.has(uid)) {
-                changed = true;
-                const newUnitName = renamedUnits.get(uid);
-                return relKey === 'activities'
-                  ? { ...item, unitName: newUnitName, organizer: newUnitName }
-                  : { ...item, unitName: newUnitName };
-              }
-              return item;
-            });
-            if (changed) await upsertCollection(relKey, nextRel);
+        const state = {};
+        for (const key of STATE_KEYS) {
+          if (!session && (key === "users" || key === "logs" || key === "members" || key === "spDocs" || key === "notifications")) {
+            continue;
+          }
+          if (session && !isAdmin(session) && (key === "users" || key === "logs")) {
+            continue;
+          }
+          const raw = await readCol(env, key);
+          const filtered = filterCollection(key, raw, session);
+          if (filtered !== undefined) {
+            state[key] = filtered;
           }
         }
-      }
 
-      await upsertCollection('settings', nextSettings);
-      await upsertCollection('officers', nextOfficers);
-      await upsertCollection('units', sortedUnits);
-      await syncOfficersArrayToRelational(nextOfficers);
+        const hasMeaningfulState = Object.keys(state).length > 0;
+        const baseHeaders = buildCorsHeaders(request, env);
+        baseHeaders["Cache-Control"] =
+          !hasMeaningfulState || bypassCache
+            ? "no-store"
+            : session
+            ? "private, max-age=15"
+            : "public, max-age=60, s-maxage=300";
+        baseHeaders["X-Cache"] = "MISS";
+        baseHeaders["X-State-Version"] = version;
 
-      res.json({
-        ok: true,
-        settings: nextSettings,
-        officers: nextOfficers,
-        units: sortedUnits,
-        updatedAt,
-        updatedBy,
-      });
-    } catch (error: any) {
-      res.status(500).json({ error: error?.message || 'Gagal menyimpan konfigurasi urutan tampil' });
-    }
-  };
+        const payload = JSON.stringify({ ok: true, version, state });
+        const response = new Response(payload, {
+          status: 200,
+          headers: baseHeaders,
+        });
 
-  app.post('/api/display-order', handleSaveDisplayOrderServer);
-  app.put('/api/display-order', handleSaveDisplayOrderServer);
-
-  app.post('/api/d1/officers', async (req, res) => {
-    const session = getSessionFromReq(req);
-    if (!session) return res.status(401).json({ error: 'Autentikasi diperlukan (401)' });
-    if (
-      isSessionReadOnly(session) ||
-      !canSessionAccessTab(session, 'pac-officers') ||
-      (session.permissions?.canCreate === false && session.permissions?.canEdit === false)
-    ) {
-      return res.status(403).json({
-        error: 'Akses ditolak (403): Akun Anda tidak memiliki izin mengubah data pengurus.',
-      });
-    }
-    try {
-      const off = req.body;
-      if (!off || !off.id || !off.fullName) {
-        return res.status(400).json({ error: 'id and fullName are required' });
-      }
-      let unitId = off.unitId || off.ranting_id ? String(off.unitId || off.ranting_id) : undefined;
-      let unitName = off.unitName ? String(off.unitName) : undefined;
-      if (!isAdminSession(session)) {
-        if (!session.scopeId) return res.status(403).json({ error: 'Akun tidak memiliki scopeId' });
-        if (unitId && unitId !== session.scopeId) {
-          return res.status(403).json({ error: 'Akses ditolak (403): Unit tidak sesuai.' });
+        if (!session && !bypassCache && rawVersion && hasMeaningfulState) {
+          const cacheable = new Response(payload, {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Cache-Control": "public, max-age=60, s-maxage=300",
+              "X-State-Version": version,
+            },
+          });
+          await cache.put(cacheKey, cacheable);
         }
-        unitId = session.scopeId;
-        unitName = session.unitName || unitName;
+
+        return response;
       }
-      const saved = await upsertOfficerInSql({
-        id: String(off.id),
-        fullName: String(off.fullName),
-        nia: off.nia ? String(off.nia) : undefined,
-        position: String(off.position || 'Pengurus'),
-        department: off.department ? String(off.department) : undefined,
-        organization: String(off.organization || 'IPNU'),
-        phone: off.phone ? String(off.phone) : undefined,
-        email: off.email ? String(off.email) : undefined,
-        photoUrl: off.photoUrl || off.avatar ? String(off.photoUrl || off.avatar) : undefined,
-        period: off.period ? String(off.period) : undefined,
-        status: off.status ? String(off.status) : 'Aktif',
-        unitId,
-        unitName,
-        orderIndex: typeof off.orderIndex === 'number' ? off.orderIndex : 1,
-        bio: off.bio || off.description ? String(off.bio || off.description) : undefined,
-      });
-      res.json({ ok: true, officer: saved });
-    } catch (error: any) {
-      res.status(500).json({ error: error.message || 'Failed to upsert D1 officer' });
+
+      return json(request, env, { ok: false, error: "Endpoint tidak ditemukan." }, 404);
+    } catch (err) {
+      return json(request, env, { ok: false, error: err?.message || "Terjadi kesalahan server." }, 500);
     }
-  });
-
-  const handleDeleteOfficer = async (req: express.Request, res: express.Response) => {
-    const session = getSessionFromReq(req);
-    if (!session) return res.status(401).json({ error: 'Autentikasi diperlukan (401)' });
-    if (
-      isSessionReadOnly(session) ||
-      !canSessionAccessTab(session, 'pac-officers') ||
-      session.permissions?.canDelete === false
-    ) {
-      return res.status(403).json({
-        error: 'Akses ditolak (403): Akun Anda tidak memiliki izin menghapus pengurus.',
-      });
-    }
-    try {
-      if (!isAdminSession(session)) {
-        const officers = await getAllOfficersFromSql();
-        const existing = officers.find((o: any) => String(o?.id) === req.params.id);
-        if (!existing || String(existing.unitId || '') !== session.scopeId) {
-          return res.status(403).json({ error: 'Akses ditolak (403)' });
-        }
-      }
-      await deleteOfficerFromSql(req.params.id);
-      res.json({ ok: true });
-    } catch (error: any) {
-      res.status(500).json({ error: error.message || 'Failed to delete officer' });
-    }
-  };
-
-  app.delete('/api/d1/officers/:id', handleDeleteOfficer);
-  app.delete('/api/officers/:id', handleDeleteOfficer);
-
-  if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distPath = path.join(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
-  }
-
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server running on http://0.0.0.0:${PORT}`);
-  });
-}
-
-startServer();
+  },
+};
