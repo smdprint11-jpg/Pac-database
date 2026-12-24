@@ -555,7 +555,7 @@ async function writeCol(env, key, value) {
     await kv.put(`col:${key}`, serialized);
     if (key === "users" || env?.PAC_KV) {
       await kv.put(`pac_state:${key}`, serialized);
-    }
+    await kv.put("state_version", String(Date.now()));
   }
   const d1 = getD1(env);
   if (d1) {
