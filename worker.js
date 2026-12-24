@@ -946,7 +946,13 @@ export default {
           );
         }
 
-        const form = await request.formData();
+        let form;
+        try {
+          form = await request.formData();
+        } catch {
+          return json(request, env, { ok: false, error: "Format multipart/form-data tidak valid." }, 400);
+        }
+
         const file = form.get("file");
         const folder = String(form.get("folder") || "gallery").trim().toLowerCase();
         const entityId = slugifyId(form.get("entityId") || "item") || "item";
@@ -1009,12 +1015,22 @@ export default {
           }),
         });
 
-        const gasData = await gasRes.json().catch(() => null);
+        const rawText = await gasRes.text();
+        let gasData = null;
+        try {
+          gasData = JSON.parse(rawText);
+        } catch {
+          gasData = null;
+        }
+
         if (!gasRes.ok || !gasData?.ok) {
           return json(
             request,
             env,
-            { ok: false, error: gasData?.error || "Gagal menyimpan file ke Google Drive." },
+            {
+              ok: false,
+              error: gasData?.error || "Gagal menyimpan file ke Google Drive (respons GAS tidak valid).",
+            },
             502
           );
         }
