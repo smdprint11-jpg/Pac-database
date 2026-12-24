@@ -56,6 +56,21 @@ const ActivityLogsView = lazy(() =>
 const AccountSettingsModal = lazy(() =>
   import('./AccountSettingsModal').then((m) => ({ default: m.AccountSettingsModal }))
 );
+
+const TAB_PREFETCHERS: Record<string, () => Promise<unknown>> = {
+  dashboard: () => Promise.all([import('./AdminOverview'), import('./BranchOverview')]),
+  'pac-officers': () => import('./PacOfficersView'),
+  branches: () => import('./BranchesDirectoryView'),
+  members: () => import('./MembersView'),
+  supervisors: () => import('./SupervisorsView'),
+  sp: () => import('./SpDocumentsView'),
+  activities: () => import('./ActivitiesView'),
+  'scoring-config': () => import('./ScoringConfigView'),
+  'user-management': () => import('./UserManagementView'),
+  settings: () => import('./WebsiteSettingsView'),
+  'display-order': () => import('./DisplayOrderView'),
+  logs: () => import('./ActivityLogsView'),
+};
 import {
   LayoutDashboard,
   Users,
@@ -303,8 +318,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
         }`}
         style={{
           background:
-            'linear-gradient(165deg, rgba(15, 107, 67, 0.94) 0%, rgba(18, 126, 79, 0.9) 55%, rgba(11, 79, 50, 0.96) 100%)',
-          backdropFilter: 'blur(24px)',
+            'linear-gradient(165deg, rgba(15, 107, 67, 0.96) 0%, rgba(18, 126, 79, 0.94) 55%, rgba(11, 79, 50, 0.98) 100%)',
         }}
       >
         {/* Brand mark & circular user avatar top */}
@@ -344,8 +358,14 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
               <button
                 key={item.id}
                 type="button"
+                onMouseEnter={() => {
+                  TAB_PREFETCHERS[item.id]?.().catch(() => {});
+                }}
+                onFocus={() => {
+                  TAB_PREFETCHERS[item.id]?.().catch(() => {});
+                }}
                 onClick={() => handleSelectTab(item.id)}
-                className={`w-full flex items-center gap-3 text-[13px] transition-all duration-300 cursor-pointer ${
+                className={`w-full flex items-center gap-3 text-[13px] transition-all duration-200 cursor-pointer ${
                   isActive
                     ? sidebarCollapsed
                       ? 'justify-center p-2 rounded-2xl bg-white/95 text-[#0F6B43] font-bold shadow-md'
@@ -835,17 +855,14 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
               {prefersReduced ? (
                 renderActiveView()
               ) : (
-                <AnimatePresence mode="wait">
-                  <motion.div
-                    key={currentTab}
-                    initial={{ opacity: 0, y: 12 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -6 }}
-                    transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                  >
-                    {renderActiveView()}
-                  </motion.div>
-                </AnimatePresence>
+                <motion.div
+                  key={currentTab}
+                  initial={{ opacity: 0.01, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                >
+                  {renderActiveView()}
+                </motion.div>
               )}
             </Suspense>
           </div>

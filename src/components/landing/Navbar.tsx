@@ -186,7 +186,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       className={`fixed top-0 left-0 right-0 z-40 transition-all duration-200 ${
         isScrolled
           ? 'glass-surface-strong border-b border-white/80'
-          : 'bg-white/55 backdrop-blur-xl border-b border-white/60'
+          : 'bg-white/70 backdrop-blur-md border-b border-white/60'
       }`}
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">

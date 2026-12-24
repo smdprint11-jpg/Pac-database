@@ -33,12 +33,12 @@ export const FadeUp: React.FC<FadeUpProps> = ({
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: distance }}
+      initial={{ opacity: 0.01, y: Math.min(distance, 14) }}
       whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.1 }}
+      viewport={{ once: true, amount: 0.02 }}
       transition={{
-        duration,
-        delay,
+        duration: Math.min(duration, 0.34),
+        delay: Math.min(delay, 0.08),
         ease: [0.22, 1, 0.36, 1],
       }}
       className={className}
@@ -61,8 +61,8 @@ export const ScrollProgressBar: React.FC<{
     containerRef ? { container: containerRef } : undefined
   );
   const scaleX = useSpring(scrollYProgress, {
-    stiffness: 220,
-    damping: 32,
+    stiffness: 260,
+    damping: 36,
     restDelta: 0.001,
   });
 
@@ -77,28 +77,31 @@ export const ScrollProgressBar: React.FC<{
   );
 };
 
+function shouldSkipLenis(): boolean {
+  if (typeof window === 'undefined') return true;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return true;
+  // Touch devices scroll faster and smoother with native momentum scrolling
+  if (window.matchMedia?.('(pointer: coarse)').matches) return true;
+  return false;
+}
+
 /**
- * Initializes Lenis smooth scrolling on the public landing page and syncs it with GSAP ScrollTrigger.
- * Automatically skipped when disabled or when the user prefers reduced motion.
+ * Initializes lightweight Lenis smooth scrolling on desktop public landing pages
+ * and syncs it with GSAP ScrollTrigger. Uses native scroll on touch devices.
  */
 export function useLenisSmoothScroll(enabled: boolean): React.MutableRefObject<Lenis | null> {
   const lenisRef = useRef<Lenis | null>(null);
 
   useEffect(() => {
-    if (!enabled || typeof window === 'undefined') {
+    if (!enabled || shouldSkipLenis()) {
       return;
     }
 
-    const prefersReduced =
-      window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced) return;
-
     const lenis = new Lenis({
-      duration: 1.05,
-      easing: (t: number) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
+      duration: 0.68,
+      easing: (t: number) => 1 - Math.pow(1 - t, 3),
       smoothWheel: true,
-      wheelMultiplier: 0.95,
-      touchMultiplier: 1.4,
+      wheelMultiplier: 1.05,
       prevent: (node) => {
         if (!(node instanceof Element)) return false;
         return Boolean(
@@ -129,8 +132,8 @@ export function useLenisSmoothScroll(enabled: boolean): React.MutableRefObject<L
 }
 
 /**
- * Initializes Lenis smooth scrolling inside a scrollable dashboard container (`<main>`),
- * synced with GSAP ScrollTrigger so dashboard scroll effects stay fluid and responsive.
+ * Initializes lightweight Lenis smooth scrolling inside the desktop dashboard `<main>` container,
+ * synced with GSAP ScrollTrigger. Uses native scroll on touch devices.
  */
 export function useLenisContainerScroll(
   wrapperRef: React.RefObject<HTMLElement | null>,
@@ -142,22 +145,17 @@ export function useLenisContainerScroll(
   useEffect(() => {
     const wrapper = wrapperRef.current;
     const content = contentRef.current;
-    if (!enabled || !wrapper || !content || typeof window === 'undefined') {
+    if (!enabled || !wrapper || !content || shouldSkipLenis()) {
       return;
     }
-
-    const prefersReduced =
-      window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced) return;
 
     const lenis = new Lenis({
       wrapper,
       content,
-      duration: 0.95,
-      easing: (t: number) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
+      duration: 0.62,
+      easing: (t: number) => 1 - Math.pow(1 - t, 3),
       smoothWheel: true,
-      wheelMultiplier: 0.92,
-      touchMultiplier: 1.35,
+      wheelMultiplier: 1.05,
       prevent: (node) => {
         if (!(node instanceof Element)) return false;
         return Boolean(
@@ -199,7 +197,7 @@ export function useLenisContainerScroll(
 }
 
 /**
- * Lightweight GSAP ScrollTrigger stagger fade-up for card grids and dashboard KPI rows.
+ * Snappy GSAP stagger fade-up for card grids and dashboard KPI rows.
  */
 export function useGsapStaggerFadeUp(
   containerRef: React.RefObject<HTMLElement | null>,
@@ -220,21 +218,22 @@ export function useGsapStaggerFadeUp(
       if (!targets.length) return;
       gsap.fromTo(
         targets,
-        { opacity: 0, y: 18, scale: 0.985 },
+        { opacity: 0.01, y: 12 },
         {
           opacity: 1,
           y: 0,
-          scale: 1,
-          duration: 0.5,
-          stagger: 0.055,
-          ease: 'power3.out',
+          duration: 0.3,
+          stagger: 0.035,
+          ease: 'power2.out',
           clearProps: 'transform,opacity',
-          scrollTrigger: {
-            trigger: el,
-            scroller: scroller || undefined,
-            start: 'top 92%',
-            once: true,
-          },
+          scrollTrigger: scroller
+            ? {
+                trigger: el,
+                scroller,
+                start: 'top 96%',
+                once: true,
+              }
+            : undefined,
         }
       );
     }, containerRef);

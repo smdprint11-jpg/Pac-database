@@ -460,6 +460,8 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                                 <img
                                   src={resolveImageUrl(leader.photo, fallback)}
                                   alt={leader.name}
+                                  loading="lazy"
+                                  decoding="async"
                                   referrerPolicy="no-referrer"
                                   onError={(e) => handleImageError(e, fallback)}
                                   className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
@@ -670,6 +672,8 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                                 <img
                                   src={resolveImageUrl(item.photo, LOCAL_FALLBACK_IMAGES.avatarDefault)}
                                   alt={item.fullName}
+                                  loading="lazy"
+                                  decoding="async"
                                   referrerPolicy="no-referrer"
                                   onError={(e) =>
                                     handleImageError(e, LOCAL_FALLBACK_IMAGES.avatarDefault)
