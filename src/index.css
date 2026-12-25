@@ -341,7 +341,8 @@ header nav button {
 /* Respect reduced motion preferences */
 @media (prefers-reduced-motion: reduce) {
   .glass-canvas,
-  .slide-smooth {
+  .slide-smooth,
+  .hero-cloud {
     animation: none !important;
   }
   * {
