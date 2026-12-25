@@ -11,7 +11,6 @@ const STATE_KEYS = [
   "spDocs",
   "activities",
   "users",
-  "logs",
   "notifications",
   "weights",
 ];
@@ -22,9 +21,8 @@ const ADMIN_ONLY_KEYS = new Set([
   "supervisors",
   "alumni",
   "users",
-  "logs",
-  "weights",
   "notifications",
+  "weights",
 ]);
 
 const BRANCH_SCOPED_KEYS = new Set([
@@ -33,6 +31,13 @@ const BRANCH_SCOPED_KEYS = new Set([
   "members",
   "spDocs",
   "activities",
+]);
+
+const LAYOUT_PATHS = new Set([
+  "/api/state/layout",
+  "/api/layout",
+  "/api/display-order",
+  "/api/state/display-order",
 ]);
 
 function getKv(env) {
@@ -205,7 +210,7 @@ function buildCorsHeaders(request, env, cacheControl = "no-store") {
   return {
     "Content-Type": "application/json; charset=utf-8",
     "Access-Control-Allow-Origin": origin && (origin === allowedOrigin || origin === reqUrl.origin) ? origin : reqUrl.origin,
-    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With, X-Admin-Reset-Token, If-None-Match",
     "Access-Control-Allow-Credentials": "true",
     "Vary": "Origin",
@@ -927,7 +932,7 @@ export default {
       }
 
       // 4b. State Layout (Urutan & Nama Tampil)
-      if (pathname === "/api/state/layout" && (request.method === "GET" || request.method === "PUT")) {
+      if (LAYOUT_PATHS.has(pathname) && ["GET", "PUT", "POST", "PATCH"].includes(request.method)) {
         const session = await getSession(request, env);
         if (!session) {
           return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
@@ -944,8 +949,9 @@ export default {
         if (!body || typeof body !== "object") {
           return json(request, env, { ok: false, error: "Payload tidak valid." }, 400);
         }
-        if (body.settings !== undefined) await writeCol(env, "settings", body.settings);
-        if (body.slides !== undefined) await writeCol(env, "slides", body.slides);
+        const payload = body.state && typeof body.state === "object" ? body.state : body;
+        if (payload.settings !== undefined) await writeCol(env, "settings", payload.settings);
+        if (payload.slides !== undefined) await writeCol(env, "slides", payload.slides);
         const kv = getKv(env);
         const version = kv ? (await kv.get("state_version")) || String(Date.now()) : String(Date.now());
         return json(request, env, { ok: true, version });
@@ -1001,8 +1007,8 @@ export default {
         return res;
       }
 
-      // 5. PUT /api/state (Update koleksi & bump state_version)
-      if (pathname === "/api/state" && request.method === "PUT") {
+      // 5. PUT / POST / PATCH /api/state (Update koleksi & bump state_version)
+      if (pathname === "/api/state" && ["PUT", "POST", "PATCH"].includes(request.method)) {
         const session = await getSession(request, env);
         if (!session) {
           return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
