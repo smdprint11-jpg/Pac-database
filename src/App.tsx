@@ -4,14 +4,30 @@ import { ToastContainer } from './components/common/ToastContainer';
 import { Navbar } from './components/landing/Navbar';
 import { HeroCarousel } from './components/landing/HeroCarousel';
 import { QuickStats } from './components/landing/QuickStats';
-import { AboutSection } from './components/landing/AboutSection';
-import { LeadershipSection } from './components/landing/LeadershipSection';
-import { DirectorySection } from './components/landing/DirectorySection';
-import { NewsSection } from './components/landing/NewsSection';
-import { GallerySection } from './components/landing/GallerySection';
-import { ContactSection } from './components/landing/ContactSection';
-import { Footer } from './components/landing/Footer';
 import type { PublicPageKey } from './components/landing/Navbar';
+
+const loadAboutSection = () =>
+  import('./components/landing/AboutSection').then((m) => ({ default: m.AboutSection }));
+const loadLeadershipSection = () =>
+  import('./components/landing/LeadershipSection').then((m) => ({ default: m.LeadershipSection }));
+const loadDirectorySection = () =>
+  import('./components/landing/DirectorySection').then((m) => ({ default: m.DirectorySection }));
+const loadNewsSection = () =>
+  import('./components/landing/NewsSection').then((m) => ({ default: m.NewsSection }));
+const loadGallerySection = () =>
+  import('./components/landing/GallerySection').then((m) => ({ default: m.GallerySection }));
+const loadContactSection = () =>
+  import('./components/landing/ContactSection').then((m) => ({ default: m.ContactSection }));
+const loadFooter = () =>
+  import('./components/landing/Footer').then((m) => ({ default: m.Footer }));
+
+const AboutSection = lazy(loadAboutSection);
+const LeadershipSection = lazy(loadLeadershipSection);
+const DirectorySection = lazy(loadDirectorySection);
+const NewsSection = lazy(loadNewsSection);
+const GallerySection = lazy(loadGallerySection);
+const ContactSection = lazy(loadContactSection);
+const Footer = lazy(loadFooter);
 
 const LoginModal = lazy(() =>
   import('./components/auth/LoginModal').then((m) => ({ default: m.LoginModal }))
@@ -60,6 +76,30 @@ const MainApp: React.FC = () => {
 
   // Smooth scrolling (Lenis + GSAP ScrollTrigger) active on public landing pages
   useLenisSmoothScroll(viewMode === 'landing');
+
+  // Prefetch below-the-fold landing chunks after initial paint so scrolling feels instant
+  useEffect(() => {
+    if (viewMode !== 'landing' || typeof window === 'undefined') return;
+    const prefetch = () => {
+      void loadLeadershipSection();
+      void loadAboutSection();
+      void loadDirectorySection();
+      void loadNewsSection();
+      void loadGallerySection();
+      void loadContactSection();
+      void loadFooter();
+    };
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(prefetch, { timeout: 1200 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(prefetch, 250);
+    return () => window.clearTimeout(timer);
+  }, [viewMode]);
 
   const handleSmoothPageChange = (
     targetPage: PublicPageKey,
@@ -396,16 +436,20 @@ const MainApp: React.FC = () => {
                         <QuickStats onSelectUnit={(unitId) => setInitialUnitDetailId(unitId)} />
                       )}
                       {vis.pengurus !== false && (
-                        <LeadershipSection
-                          initialDetailId={initialOfficerDetailId}
-                          onClearDetailId={() => setInitialOfficerDetailId(null)}
-                          onViewAll={() => handleSmoothPageChange('pengurus')}
-                        />
+                        <Suspense fallback={<div className="min-h-[260px]" aria-hidden="true" />}>
+                          <LeadershipSection
+                            initialDetailId={initialOfficerDetailId}
+                            onClearDetailId={() => setInitialOfficerDetailId(null)}
+                            onViewAll={() => handleSmoothPageChange('pengurus')}
+                          />
+                        </Suspense>
                       )}
                       {showProfilBlock && (
-                        <AboutSection
-                          onOpenDedicatedPage={(page) => handleSmoothPageChange(page)}
-                        />
+                        <Suspense fallback={<div className="min-h-[260px]" aria-hidden="true" />}>
+                          <AboutSection
+                            onOpenDedicatedPage={(page) => handleSmoothPageChange(page)}
+                          />
+                        </Suspense>
                       )}
                       {normalizeSectionOrder(settings.sectionOrder).map((sectionKey) => {
                         switch (sectionKey) {
@@ -415,42 +459,60 @@ const MainApp: React.FC = () => {
                           case 'rantingPk':
                             if (vis.rantingPk === false) return null;
                             return (
-                              <DirectorySection
+                              <Suspense
                                 key="rantingPk"
-                                initialDetailId={initialUnitDetailId}
-                                onClearDetailId={() => setInitialUnitDetailId(null)}
-                              />
+                                fallback={<div className="min-h-[260px]" aria-hidden="true" />}
+                              >
+                                <DirectorySection
+                                  initialDetailId={initialUnitDetailId}
+                                  onClearDetailId={() => setInitialUnitDetailId(null)}
+                                />
+                              </Suspense>
                             );
                           case 'kegiatan':
                             if (vis.kegiatan === false) return null;
                             return (
-                              <NewsSection
+                              <Suspense
                                 key="kegiatan"
-                                initialDetailId={initialNewsDetailId}
-                                onClearDetailId={() => setInitialNewsDetailId(null)}
-                                onViewAll={() => handleSmoothPageChange('berita')}
-                              />
+                                fallback={<div className="min-h-[240px]" aria-hidden="true" />}
+                              >
+                                <NewsSection
+                                  initialDetailId={initialNewsDetailId}
+                                  onClearDetailId={() => setInitialNewsDetailId(null)}
+                                  onViewAll={() => handleSmoothPageChange('berita')}
+                                />
+                              </Suspense>
                             );
                           case 'galeri':
                             if (vis.galeri === false) return null;
                             return (
-                              <GallerySection
+                              <Suspense
                                 key="galeri"
-                                onViewAll={() => handleSmoothPageChange('galeri')}
-                              />
+                                fallback={<div className="min-h-[220px]" aria-hidden="true" />}
+                              >
+                                <GallerySection
+                                  onViewAll={() => handleSmoothPageChange('galeri')}
+                                />
+                              </Suspense>
                             );
                           default:
                             return null;
                         }
                       })}
-                      {vis.kontak !== false && <ContactSection />}
+                      {vis.kontak !== false && (
+                        <Suspense fallback={null}>
+                          <ContactSection />
+                        </Suspense>
+                      )}
                     </>
                   );
                 })()}
               </>
             )}
           </main>
-          <Footer onNavigatePublic={handleSmoothPageChange} />
+          <Suspense fallback={null}>
+            <Footer onNavigatePublic={handleSmoothPageChange} />
+          </Suspense>
         </div>
       )}
 

@@ -1,6 +1,4 @@
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
-import { signInWithPopup, signOut } from 'firebase/auth';
-import { auth, googleAuthProvider, setAuthToken, getValidAuthToken } from '../lib/firebase';
 import {
   WebsiteSettings,
   HeroSlide,
@@ -204,6 +202,112 @@ const syncChannel =
 
 // In-memory server session token (never stored in localStorage or shared KV)
 let activeServerSessionToken: string | null = null;
+let hasActiveFirebaseSession = false;
+
+const PUBLIC_CACHE_KEY = 'pac_nu_public_cache_v1';
+const SESSION_HINT_KEY = 'pac_nu_has_session';
+const PUBLIC_CACHE_TTL_MS = 1000 * 60 * 60 * 24; // 24h stale-while-revalidate
+
+interface PublicStateCache {
+  savedAt: number;
+  settings?: WebsiteSettings;
+  slides?: HeroSlide[];
+  units?: UnitOrganization[];
+  officers?: Officer[];
+  supervisors?: Supervisor[];
+  alumni?: Alumni[];
+  activities?: Activity[];
+  weights?: CompletenessWeights;
+}
+
+function readPublicCache(): PublicStateCache | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(PUBLIC_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PublicStateCache;
+    if (!parsed || typeof parsed !== 'object' || !parsed.savedAt) return null;
+    if (Date.now() - parsed.savedAt > PUBLIC_CACHE_TTL_MS) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function clearPublicCache(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(PUBLIC_CACHE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function writePublicCache(cols: Record<string, any>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const existing = readPublicCache() || { savedAt: Date.now() };
+    const next: PublicStateCache = {
+      savedAt: Date.now(),
+      settings: cols.settings !== undefined ? cols.settings : existing.settings,
+      slides: Array.isArray(cols.slides) ? cols.slides : existing.slides,
+      units: Array.isArray(cols.units) ? cols.units : existing.units,
+      officers: Array.isArray(cols.officers) ? cols.officers : existing.officers,
+      supervisors: Array.isArray(cols.supervisors) ? cols.supervisors : existing.supervisors,
+      alumni: Array.isArray(cols.alumni) ? cols.alumni : existing.alumni,
+      activities: Array.isArray(cols.activities)
+        ? cols.activities.filter(
+            (a: any) => !a?.publicationStatus || a.publicationStatus === 'PUBLISHED'
+          )
+        : existing.activities,
+      weights: cols.weights !== undefined ? cols.weights : existing.weights,
+    };
+    const serialized = JSON.stringify(next);
+    // Keep cache compact (< 1.5 MB) to avoid slowing down localStorage reads
+    if (serialized.length < 1_500_000) {
+      window.localStorage.setItem(PUBLIC_CACHE_KEY, serialized);
+    }
+  } catch {
+    // Ignore storage quota or serialization errors
+  }
+}
+
+function setSessionHint(active: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (active) {
+      window.localStorage.setItem(SESSION_HINT_KEY, '1');
+    } else {
+      window.localStorage.removeItem(SESSION_HINT_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function shouldCheckServerSession(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (window.localStorage.getItem(SESSION_HINT_KEY) === '1') return true;
+    if (window.sessionStorage.getItem('pac_nu_view_mode') === 'dashboard') return true;
+    const h = window.location.hash || '';
+    const p = window.location.pathname || '';
+    if (h === '#dashboard' || h === '#admin' || h === '#settings' || p === '/dashboard') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  return false;
+}
+
+let firebaseModulePromise: Promise<typeof import('../lib/firebase')> | null = null;
+function loadFirebaseClient() {
+  if (!firebaseModulePromise) {
+    firebaseModulePromise = import('../lib/firebase');
+  }
+  return firebaseModulePromise;
+}
 
 function getAuthHeaders(extra: Record<string, string> = {}): Record<string, string> {
   const headers: Record<string, string> = {
@@ -216,11 +320,86 @@ function getAuthHeaders(extra: Record<string, string> = {}): Record<string, stri
   return headers;
 }
 
+const PUBLIC_SYNC_KEYS = new Set([
+  'settings',
+  'slides',
+  'units',
+  'officers',
+  'supervisors',
+  'alumni',
+  'activities',
+  'weights',
+]);
+
 const persistTimers = new Map<string, number>();
+const pendingPersists = new Map<string, unknown>();
+let onPersistErrorHandler: ((key: string, message: string, status?: number) => void) | null = null;
+
+async function sendCollectionPersist(
+  key: string,
+  data: unknown,
+  keepalive = false
+): Promise<void> {
+  try {
+    let token = activeServerSessionToken;
+    if (!token && hasActiveFirebaseSession) {
+      const fb = await loadFirebaseClient();
+      token = await fb.getValidAuthToken();
+    }
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+    };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const body = JSON.stringify({ collectionKey: key, data });
+    const useKeepalive = keepalive && body.length < 60_000;
+    const res = await fetch('/api/protected/state', {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body,
+      keepalive: useKeepalive,
+    });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      const msg =
+        errBody?.error ||
+        (res.status === 401
+          ? 'Sesi berakhir. Silakan login kembali agar perubahan tersimpan.'
+          : `Gagal menyinkronkan data (${key}, HTTP ${res.status}).`);
+      onPersistErrorHandler?.(key, msg, res.status);
+    }
+  } catch {
+    onPersistErrorHandler?.(
+      key,
+      `Koneksi terputus saat menyinkronkan ${key}. Periksa jaringan lalu coba simpan ulang.`
+    );
+  }
+}
+
+function flushPendingPersists(keepalive = true): void {
+  for (const [key, timerId] of persistTimers.entries()) {
+    window.clearTimeout(timerId);
+    persistTimers.delete(key);
+  }
+  if (pendingPersists.size === 0) return;
+  const entries = Array.from(pendingPersists.entries());
+  pendingPersists.clear();
+  for (const [key, data] of entries) {
+    void sendCollectionPersist(key, data, keepalive);
+  }
+}
 
 function persistToApiBackend<T>(key: string, data: T, shouldSyncRemote = true): void {
   if (!shouldSyncRemote) return;
   if (key === 'currentUser') return;
+
+  // Keep localStorage public cache immediately aligned with latest admin edit
+  if (PUBLIC_SYNC_KEYS.has(key)) {
+    writePublicCache({ [key]: data });
+  }
 
   // Broadcast to other open tabs via BroadcastChannel
   try {
@@ -230,6 +409,7 @@ function persistToApiBackend<T>(key: string, data: T, shouldSyncRemote = true): 
   }
 
   // Coalesce rapid back-to-back updates per collection into a single POST
+  pendingPersists.set(key, data);
   const existingTimer = persistTimers.get(key);
   if (existingTimer !== undefined) {
     window.clearTimeout(existingTimer);
@@ -237,28 +417,12 @@ function persistToApiBackend<T>(key: string, data: T, shouldSyncRemote = true): 
 
   const timerId = window.setTimeout(() => {
     persistTimers.delete(key);
-    (async () => {
-      try {
-        const fbToken = await getValidAuthToken();
-        const token = activeServerSessionToken || fbToken;
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-        };
-        if (token) {
-          headers['Authorization'] = `Bearer ${token}`;
-        }
-        await fetch('/api/protected/state', {
-          method: 'POST',
-          credentials: 'include',
-          headers,
-          body: JSON.stringify({ collectionKey: key, data }),
-        });
-      } catch {
-        // Fallback silently if network is temporarily unavailable
-      }
-    })();
-  }, 200);
+    const latest = pendingPersists.get(key);
+    pendingPersists.delete(key);
+    if (latest !== undefined) {
+      void sendCollectionPersist(key, latest, false);
+    }
+  }, 150);
 
   persistTimers.set(key, timerId);
 }
@@ -356,83 +520,131 @@ function normalizeSpDocument(doc: SpDocument): SpDocument {
 }
 
 export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [settings, setSettings] = useState<WebsiteSettings>(INITIAL_SETTINGS);
-  const [slides, setSlides] = useState<HeroSlide[]>(INITIAL_SLIDES);
-  const [units, setUnits] = useState<UnitOrganization[]>(INITIAL_UNITS);
-  const [officers, setOfficers] = useState<Officer[]>(() => INITIAL_OFFICERS.map(normalizeOfficer));
+  const initialCacheRef = useRef<PublicStateCache | null | undefined>(undefined);
+  if (initialCacheRef.current === undefined) {
+    initialCacheRef.current = readPublicCache();
+  }
+  const cached = initialCacheRef.current;
+
+  const [settings, setSettings] = useState<WebsiteSettings>(() =>
+    cached?.settings ? { ...INITIAL_SETTINGS, ...cached.settings } : INITIAL_SETTINGS
+  );
+  const [slides, setSlides] = useState<HeroSlide[]>(() =>
+    Array.isArray(cached?.slides) && cached.slides.length > 0 ? cached.slides : INITIAL_SLIDES
+  );
+  const [units, setUnits] = useState<UnitOrganization[]>(() =>
+    Array.isArray(cached?.units) && cached.units.length > 0
+      ? sortByDisplayOrder(cached.units)
+      : INITIAL_UNITS
+  );
+  const [officers, setOfficers] = useState<Officer[]>(() =>
+    Array.isArray(cached?.officers) && cached.officers.length > 0
+      ? sortByDisplayOrder(cached.officers.map(normalizeOfficer))
+      : INITIAL_OFFICERS.map(normalizeOfficer)
+  );
   const [members, setMembers] = useState<Member[]>(() => INITIAL_MEMBERS.map(normalizeMember));
   const [supervisors, setSupervisors] = useState<Supervisor[]>(() =>
-    INITIAL_SUPERVISORS.map(normalizeSupervisor)
+    Array.isArray(cached?.supervisors) && cached.supervisors.length > 0
+      ? cached.supervisors.map(normalizeSupervisor)
+      : INITIAL_SUPERVISORS.map(normalizeSupervisor)
   );
-  const [alumni, setAlumni] = useState<Alumni[]>(() => INITIAL_ALUMNI.map(normalizeAlumni));
+  const [alumni, setAlumni] = useState<Alumni[]>(() =>
+    Array.isArray(cached?.alumni) && cached.alumni.length > 0
+      ? cached.alumni.map(normalizeAlumni)
+      : INITIAL_ALUMNI.map(normalizeAlumni)
+  );
   const [spDocuments, setSpDocuments] = useState<SpDocument[]>(() =>
     INITIAL_SP_DOCUMENTS.map(normalizeSpDocument)
   );
   const [activities, setActivities] = useState<Activity[]>(() =>
-    INITIAL_ACTIVITIES.map(normalizeActivity)
+    Array.isArray(cached?.activities) && cached.activities.length > 0
+      ? cached.activities.map(normalizeActivity)
+      : INITIAL_ACTIVITIES.map(normalizeActivity)
   );
   const [users, setUsers] = useState<UserAccount[]>(INITIAL_USERS);
   const [logs, setLogs] = useState<ActivityLog[]>(INITIAL_LOGS);
   const [notifications, setNotifications] = useState<SystemNotification[]>(INITIAL_NOTIFICATIONS);
-  const [weights, setWeights] = useState<CompletenessWeights>(DEFAULT_WEIGHTS);
+  const [weights, setWeights] = useState<CompletenessWeights>(() => cached?.weights || DEFAULT_WEIGHTS);
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
-  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(() => shouldCheckServerSession());
   const [impersonatedBy, setImpersonatedBy] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  const isHydratingFromRemote = useRef(true);
+  const lastRemoteRef = useRef<Record<string, unknown>>({});
   const hasInitializedFromApi = useRef(false);
   const currentUserRef = useRef<UserAccount | null>(null);
-  const hydrationTimerRef = useRef<number | null>(null);
+  const lastRemoteFetchAtRef = useRef<number>(0);
 
   useEffect(() => {
     currentUserRef.current = currentUser;
   }, [currentUser]);
 
-  const scheduleEndHydration = (delayMs = 150) => {
-    if (hydrationTimerRef.current !== null) {
-      window.clearTimeout(hydrationTimerRef.current);
-    }
-    hydrationTimerRef.current = window.setTimeout(() => {
-      hydrationTimerRef.current = null;
-      isHydratingFromRemote.current = false;
-      hasInitializedFromApi.current = true;
-    }, delayMs);
-  };
-
   const applyRemoteCollections = (cols: Record<string, any>, isAuthed = Boolean(currentUserRef.current)) => {
-    isHydratingFromRemote.current = true;
-    if (cols.settings) setSettings({ ...INITIAL_SETTINGS, ...cols.settings });
-    if (Array.isArray(cols.slides) && cols.slides.length > 0) setSlides(cols.slides);
-    if (Array.isArray(cols.units) && cols.units.length > 0) {
-      setUnits(sortByDisplayOrder(cols.units as UnitOrganization[]));
+    const remote = lastRemoteRef.current;
+    if (cols.settings && typeof cols.settings === 'object') {
+      const next = { ...INITIAL_SETTINGS, ...cols.settings };
+      remote.settings = next;
+      setSettings(next);
     }
-    if (Array.isArray(cols.officers) && cols.officers.length > 0) {
-      setOfficers(sortByDisplayOrder((cols.officers as Officer[]).map(normalizeOfficer)));
+    if (Array.isArray(cols.slides)) {
+      remote.slides = cols.slides;
+      setSlides(cols.slides);
     }
-    if (Array.isArray(cols.members)) {
-      if (cols.members.length > 0 || isAuthed) {
-        setMembers((cols.members as Member[]).map(normalizeMember));
-      }
+    if (Array.isArray(cols.units)) {
+      const next = sortByDisplayOrder(cols.units as UnitOrganization[]);
+      remote.units = next;
+      setUnits(next);
     }
-    if (Array.isArray(cols.supervisors) && cols.supervisors.length > 0) {
-      setSupervisors((cols.supervisors as Supervisor[]).map(normalizeSupervisor));
+    if (Array.isArray(cols.officers)) {
+      const next = sortByDisplayOrder((cols.officers as Officer[]).map(normalizeOfficer));
+      remote.officers = next;
+      setOfficers(next);
     }
-    if (Array.isArray(cols.alumni) && cols.alumni.length > 0) {
-      setAlumni((cols.alumni as Alumni[]).map(normalizeAlumni));
+    if (Array.isArray(cols.members) && (isAuthed || cols.members.length > 0)) {
+      const next = (cols.members as Member[]).map(normalizeMember);
+      remote.members = next;
+      setMembers(next);
     }
-    if (Array.isArray(cols.spDocs)) {
-      setSpDocuments((cols.spDocs as SpDocument[]).map(normalizeSpDocument));
+    if (Array.isArray(cols.supervisors)) {
+      const next = (cols.supervisors as Supervisor[]).map(normalizeSupervisor);
+      remote.supervisors = next;
+      setSupervisors(next);
     }
-    if (Array.isArray(cols.activities) && cols.activities.length > 0) {
-      setActivities((cols.activities as Activity[]).map(normalizeActivity));
+    if (Array.isArray(cols.alumni)) {
+      const next = (cols.alumni as Alumni[]).map(normalizeAlumni);
+      remote.alumni = next;
+      setAlumni(next);
     }
-    if (Array.isArray(cols.users) && cols.users.length > 0) setUsers(cols.users);
-    if (Array.isArray(cols.logs) && cols.logs.length > 0) setLogs(cols.logs);
-    if (Array.isArray(cols.notifications)) setNotifications(cols.notifications);
-    if (cols.weights) setWeights(cols.weights);
+    if (Array.isArray(cols.spDocs) && (isAuthed || cols.spDocs.length > 0)) {
+      const next = (cols.spDocs as SpDocument[]).map(normalizeSpDocument);
+      remote.spDocs = next;
+      setSpDocuments(next);
+    }
+    if (Array.isArray(cols.activities)) {
+      const next = (cols.activities as Activity[]).map(normalizeActivity);
+      remote.activities = next;
+      setActivities(next);
+    }
+    if (Array.isArray(cols.users)) {
+      remote.users = cols.users;
+      setUsers(cols.users);
+    }
+    if (Array.isArray(cols.logs)) {
+      remote.logs = cols.logs;
+      setLogs(cols.logs);
+    }
+    if (Array.isArray(cols.notifications) && (isAuthed || cols.notifications.length > 0)) {
+      remote.notifications = cols.notifications;
+      setNotifications(cols.notifications);
+    }
+    if (cols.weights && typeof cols.weights === 'object') {
+      remote.weights = cols.weights;
+      setWeights(cols.weights);
+    }
 
-    scheduleEndHydration(150);
+    writePublicCache(cols);
+    hasInitializedFromApi.current = true;
+    lastRemoteFetchAtRef.current = Date.now();
   };
 
   const fetchWithAuth = (url: string, init?: RequestInit) => {
@@ -444,16 +656,21 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return fetch(url, { ...init, credentials: 'include', headers: mergedHeaders });
   };
 
-  const refreshStateFromServer = async () => {
+  const refreshStateFromServer = async (forceNoStore = true) => {
     try {
       const res = await fetch('/api/state', {
         credentials: 'include',
+        cache: forceNoStore ? 'no-store' : 'default',
         headers: getAuthHeaders(),
       });
+      if (res.status === 304) {
+        lastRemoteFetchAtRef.current = Date.now();
+        return;
+      }
       if (!res.ok) return;
       const payload = await res.json();
       if (payload?.collections) {
-        applyRemoteCollections(payload.collections);
+        applyRemoteCollections(payload.collections, Boolean(currentUserRef.current));
       }
     } catch {
       // ignore transient network errors
@@ -466,37 +683,46 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     (async () => {
       let hasRestoredUser = false;
       try {
-        // Fetch auth status and initial database state concurrently to cut boot latency in half
-        const [meResult, stateResult] = await Promise.allSettled([
-          fetch('/api/auth/me', {
-            credentials: 'include',
-            headers: { 'X-Requested-With': 'XMLHttpRequest' },
-          }),
-          fetch('/api/state', {
-            credentials: 'include',
-            headers: getAuthHeaders(),
-          }),
-        ]);
+        const checkAuth = shouldCheckServerSession();
+        // Fetch auth status (only when session hint exists) and public state concurrently
+        const statePromise = fetch('/api/state', {
+          credentials: 'include',
+          cache: 'no-cache',
+          headers: getAuthHeaders(),
+        });
+        const mePromise = checkAuth
+          ? fetch('/api/auth/me', {
+              credentials: 'include',
+              cache: 'no-store',
+              headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            })
+          : Promise.resolve(null);
+
+        const [meResult, stateResult] = await Promise.allSettled([mePromise, statePromise]);
 
         if (!mounted) return;
 
-        if (meResult.status === 'fulfilled' && meResult.value.ok) {
-          const mePayload = await meResult.value.json().catch(() => ({}));
-          if (mePayload?.user && mounted) {
-            hasRestoredUser = true;
-            const restoredUser: UserAccount = {
-              ...mePayload.user,
-              scopeId: mePayload.scopeId || mePayload.user.scopeId || mePayload.user.targetUnitId,
-              targetUnitId: mePayload.user.targetUnitId || mePayload.scopeId,
-            };
-            currentUserRef.current = restoredUser;
-            setCurrentUser(restoredUser);
-            setImpersonatedBy(mePayload.impersonatedBy || null);
+        if (meResult.status === 'fulfilled' && meResult.value) {
+          if (meResult.value.ok) {
+            const mePayload = await meResult.value.json().catch(() => ({}));
+            if (mePayload?.user && mounted) {
+              hasRestoredUser = true;
+              setSessionHint(true);
+              const restoredUser: UserAccount = {
+                ...mePayload.user,
+                scopeId: mePayload.scopeId || mePayload.user.scopeId || mePayload.user.targetUnitId,
+                targetUnitId: mePayload.user.targetUnitId || mePayload.scopeId,
+              };
+              currentUserRef.current = restoredUser;
+              setCurrentUser(restoredUser);
+              setImpersonatedBy(mePayload.impersonatedBy || null);
+            }
+          } else if (meResult.value.status === 401) {
+            setSessionHint(false);
           }
         }
 
         if (stateResult.status !== 'fulfilled' || !stateResult.value.ok) {
-          isHydratingFromRemote.current = false;
           hasInitializedFromApi.current = true;
           return;
         }
@@ -509,7 +735,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           applyRemoteCollections(cols, hasRestoredUser);
         } else {
           // Seed initial collections to KV/D1 backend on first run
-          isHydratingFromRemote.current = false;
           hasInitializedFromApi.current = true;
           await fetch('/api/state', {
             method: 'POST',
@@ -535,7 +760,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           });
         }
       } catch {
-        isHydratingFromRemote.current = false;
         hasInitializedFromApi.current = true;
       } finally {
         if (mounted) setIsAuthChecking(false);
@@ -543,86 +767,160 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     })();
     return () => {
       mounted = false;
-      if (hydrationTimerRef.current !== null) {
-        window.clearTimeout(hydrationTimerRef.current);
-      }
     };
   }, []);
 
-  // Only persist authenticated mutations to protected backend API (prevents 401 spam from public guests)
-  const canPersist = () =>
-    hasInitializedFromApi.current &&
-    !isHydratingFromRemote.current &&
-    Boolean(currentUserRef.current || activeServerSessionToken);
+  // Register persist error toast handler & flush pending saves on unload/hide + re-sync on tab focus
+  useEffect(() => {
+    onPersistErrorHandler = (_key, message, status) => {
+      if (status === 401) {
+        setSessionHint(false);
+      }
+      showToast(message, 'error');
+    };
 
-  useEffect(() => persistToApiBackend('settings', settings, canPersist()), [settings]);
-  useEffect(() => persistToApiBackend('slides', slides, canPersist()), [slides]);
-  useEffect(() => persistToApiBackend('units', units, canPersist()), [units]);
-  useEffect(() => persistToApiBackend('officers', officers, canPersist()), [officers]);
-  useEffect(() => persistToApiBackend('members', members, canPersist()), [members]);
-  useEffect(() => persistToApiBackend('supervisors', supervisors, canPersist()), [supervisors]);
-  useEffect(() => persistToApiBackend('alumni', alumni, canPersist()), [alumni]);
-  useEffect(() => persistToApiBackend('spDocs', spDocuments, canPersist()), [spDocuments]);
-  useEffect(() => persistToApiBackend('activities', activities, canPersist()), [activities]);
-  useEffect(() => persistToApiBackend('users', users, canPersist()), [users]);
-  useEffect(() => persistToApiBackend('logs', logs, canPersist()), [logs]);
-  useEffect(() => persistToApiBackend('notifications', notifications, canPersist()), [notifications]);
-  useEffect(() => persistToApiBackend('weights', weights, canPersist()), [weights]);
+    const handlePageHide = () => {
+      flushPendingPersists(true);
+    };
 
-  // Real-time Cross-Tab Synchronization via BroadcastChannel (replaces localStorage event)
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingPersists(true);
+        return;
+      }
+      // Refresh remote updates when returning to tab if no local save is pending
+      if (
+        document.visibilityState === 'visible' &&
+        hasInitializedFromApi.current &&
+        pendingPersists.size === 0 &&
+        persistTimers.size === 0 &&
+        Date.now() - lastRemoteFetchAtRef.current > 10_000
+      ) {
+        void refreshStateFromServer(true);
+      }
+    };
+
+    const handleOnline = () => {
+      if (hasInitializedFromApi.current && pendingPersists.size === 0) {
+        void refreshStateFromServer(true);
+      }
+    };
+
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      onPersistErrorHandler = null;
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, []);
+
+  // Only persist authenticated local mutations (exact reference match prevents dropped saves)
+  const syncCollectionIfLocal = <T,>(key: string, data: T): void => {
+    if (!hasInitializedFromApi.current) return;
+    if (lastRemoteRef.current[key] === data) {
+      delete lastRemoteRef.current[key];
+      return;
+    }
+    if (!currentUserRef.current && !activeServerSessionToken) return;
+    persistToApiBackend(key, data, true);
+  };
+
+  useEffect(() => syncCollectionIfLocal('settings', settings), [settings]);
+  useEffect(() => syncCollectionIfLocal('slides', slides), [slides]);
+  useEffect(() => syncCollectionIfLocal('units', units), [units]);
+  useEffect(() => syncCollectionIfLocal('officers', officers), [officers]);
+  useEffect(() => syncCollectionIfLocal('members', members), [members]);
+  useEffect(() => syncCollectionIfLocal('supervisors', supervisors), [supervisors]);
+  useEffect(() => syncCollectionIfLocal('alumni', alumni), [alumni]);
+  useEffect(() => syncCollectionIfLocal('spDocs', spDocuments), [spDocuments]);
+  useEffect(() => syncCollectionIfLocal('activities', activities), [activities]);
+  useEffect(() => syncCollectionIfLocal('users', users), [users]);
+  useEffect(() => syncCollectionIfLocal('logs', logs), [logs]);
+  useEffect(() => syncCollectionIfLocal('notifications', notifications), [notifications]);
+  useEffect(() => syncCollectionIfLocal('weights', weights), [weights]);
+
+  // Real-time Cross-Tab Synchronization via BroadcastChannel
   useEffect(() => {
     if (!syncChannel) return;
     const handleChannelMessage = (event: MessageEvent) => {
       const msg = event.data;
       if (!msg || msg.type !== 'COLLECTION_UPDATE') return;
       const { key, data } = msg;
-      isHydratingFromRemote.current = true;
-      try {
-        switch (key) {
-          case 'settings':
-            setSettings(data);
-            break;
-          case 'slides':
-            setSlides(data);
-            break;
-          case 'units':
-            setUnits(data);
-            break;
-          case 'officers':
-            setOfficers((data as Officer[]).map(normalizeOfficer));
-            break;
-          case 'members':
-            setMembers((data as Member[]).map(normalizeMember));
-            break;
-          case 'supervisors':
-            setSupervisors((data as Supervisor[]).map(normalizeSupervisor));
-            break;
-          case 'alumni':
-            setAlumni((data as Alumni[]).map(normalizeAlumni));
-            break;
-          case 'spDocs':
-            setSpDocuments((data as SpDocument[]).map(normalizeSpDocument));
-            break;
-          case 'activities':
-            setActivities((data as Activity[]).map(normalizeActivity));
-            break;
-          case 'users':
-            setUsers(data);
-            break;
-          case 'logs':
-            setLogs(data);
-            break;
-          case 'notifications':
-            setNotifications(data);
-            break;
-          case 'weights':
-            setWeights(data);
-            break;
+      const remote = lastRemoteRef.current;
+      switch (key) {
+        case 'settings':
+          remote.settings = data;
+          setSettings(data);
+          break;
+        case 'slides':
+          remote.slides = data;
+          setSlides(data);
+          break;
+        case 'units':
+          remote.units = data;
+          setUnits(data);
+          break;
+        case 'officers': {
+          const next = (data as Officer[]).map(normalizeOfficer);
+          remote.officers = next;
+          setOfficers(next);
+          break;
         }
-      } finally {
-        setTimeout(() => {
-          isHydratingFromRemote.current = false;
-        }, 100);
+        case 'members': {
+          const next = (data as Member[]).map(normalizeMember);
+          remote.members = next;
+          setMembers(next);
+          break;
+        }
+        case 'supervisors': {
+          const next = (data as Supervisor[]).map(normalizeSupervisor);
+          remote.supervisors = next;
+          setSupervisors(next);
+          break;
+        }
+        case 'alumni': {
+          const next = (data as Alumni[]).map(normalizeAlumni);
+          remote.alumni = next;
+          setAlumni(next);
+          break;
+        }
+        case 'spDocs': {
+          const next = (data as SpDocument[]).map(normalizeSpDocument);
+          remote.spDocs = next;
+          setSpDocuments(next);
+          break;
+        }
+        case 'activities': {
+          const next = (data as Activity[]).map(normalizeActivity);
+          remote.activities = next;
+          setActivities(next);
+          break;
+        }
+        case 'users':
+          remote.users = data;
+          setUsers(data);
+          break;
+        case 'logs':
+          remote.logs = data;
+          setLogs(data);
+          break;
+        case 'notifications':
+          remote.notifications = data;
+          setNotifications(data);
+          break;
+        case 'weights':
+          remote.weights = data;
+          setWeights(data);
+          break;
+      }
+      if (PUBLIC_SYNC_KEYS.has(key)) {
+        writePublicCache({ [key]: data });
       }
     };
 
@@ -862,6 +1160,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
 
       activeServerSessionToken = payload.token;
+      setSessionHint(true);
       const loggedUser: UserAccount = {
         ...payload.user,
         scopeId: payload.scopeId || payload.user.scopeId || payload.user.targetUnitId,
@@ -881,10 +1180,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const loginWithGoogle = async (): Promise<boolean> => {
     try {
-      const result = await signInWithPopup(auth, googleAuthProvider);
+      const [{ signInWithPopup }, fb] = await Promise.all([
+        import('firebase/auth'),
+        loadFirebaseClient(),
+      ]);
+      const result = await signInWithPopup(fb.auth, fb.googleAuthProvider);
       const fbUser = result.user;
       const token = await fbUser.getIdToken();
-      setAuthToken(token);
+      fb.setAuthToken(token);
+      hasActiveFirebaseSession = true;
+      setSessionHint(true);
 
       await fetch('/api/auth/sync', {
         method: 'POST',
@@ -975,8 +1280,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       // ignore storage errors
     }
     activeServerSessionToken = null;
-    setAuthToken(null);
-    signOut(auth).catch(() => {});
+    setSessionHint(false);
+    if (hasActiveFirebaseSession) {
+      hasActiveFirebaseSession = false;
+      Promise.all([import('firebase/auth'), loadFirebaseClient()])
+        .then(([{ signOut }, fb]) => {
+          fb.setAuthToken(null);
+          return signOut(fb.auth);
+        })
+        .catch(() => {});
+    }
     setCurrentUser(null);
     setImpersonatedBy(null);
     refreshStateFromServer().catch(() => {});
@@ -1013,20 +1326,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         targetUnitId: data.user.targetUnitId || data.user.scopeId,
       };
 
-      isHydratingFromRemote.current = true;
-      setCurrentUser(updatedSafeUser);
-      setUsers((prev) =>
-        prev.map((u) => (u.id === updatedSafeUser.id ? { ...u, ...updatedSafeUser } : u))
+      const nextUsers = users.map((u) =>
+        u.id === updatedSafeUser.id ? { ...u, ...updatedSafeUser } : u
       );
-      setTimeout(() => {
-        isHydratingFromRemote.current = false;
-      }, 150);
+      lastRemoteRef.current.users = nextUsers;
+      setCurrentUser(updatedSafeUser);
+      setUsers(nextUsers);
 
       try {
         syncChannel?.postMessage({
           type: 'COLLECTION_UPDATE',
           key: 'users',
-          data: users.map((u) => (u.id === updatedSafeUser.id ? { ...u, ...updatedSafeUser } : u)),
+          data: nextUsers,
         });
       } catch {
         // ignore BroadcastChannel errors
@@ -1171,17 +1482,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return { ok: false, error: errMsg };
       }
 
-      isHydratingFromRemote.current = true;
-      if (data.settings) setSettings(data.settings);
+      if (data.settings) {
+        lastRemoteRef.current.settings = data.settings;
+        setSettings(data.settings);
+      }
       if (Array.isArray(data.officers)) {
-        setOfficers(sortByDisplayOrder((data.officers as Officer[]).map(normalizeOfficer)));
+        const nextOfficers = sortByDisplayOrder((data.officers as Officer[]).map(normalizeOfficer));
+        lastRemoteRef.current.officers = nextOfficers;
+        setOfficers(nextOfficers);
       }
       if (Array.isArray(data.units)) {
-        setUnits(sortByDisplayOrder(data.units as UnitOrganization[]));
+        const nextUnits = sortByDisplayOrder(data.units as UnitOrganization[]);
+        lastRemoteRef.current.units = nextUnits;
+        setUnits(nextUnits);
       }
-      setTimeout(() => {
-        isHydratingFromRemote.current = false;
-      }, 150);
+      writePublicCache({
+        settings: data.settings,
+        officers: data.officers,
+        units: data.units,
+      });
 
       // Broadcast updated collections to other tabs immediately
       try {
@@ -2116,19 +2435,57 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Reset via Backend API / Pages Functions (KV & D1)
   const resetDatabase = () => {
-    setSettings(INITIAL_SETTINGS);
-    setSlides(INITIAL_SLIDES);
-    setUnits(INITIAL_UNITS);
-    setOfficers(INITIAL_OFFICERS.map(normalizeOfficer));
-    setMembers(INITIAL_MEMBERS.map(normalizeMember));
-    setSupervisors(INITIAL_SUPERVISORS.map(normalizeSupervisor));
-    setAlumni(INITIAL_ALUMNI.map(normalizeAlumni));
-    setSpDocuments(INITIAL_SP_DOCUMENTS);
-    setActivities(INITIAL_ACTIVITIES.map(normalizeActivity));
-    setUsers(INITIAL_USERS);
-    setLogs(INITIAL_LOGS);
-    setNotifications(INITIAL_NOTIFICATIONS);
-    setWeights(DEFAULT_WEIGHTS);
+    clearPublicCache();
+    setSessionHint(false);
+    for (const [key, timerId] of persistTimers.entries()) {
+      window.clearTimeout(timerId);
+      persistTimers.delete(key);
+    }
+    pendingPersists.clear();
+
+    const nextSettings = { ...INITIAL_SETTINGS };
+    const nextSlides = [...INITIAL_SLIDES];
+    const nextUnits = [...INITIAL_UNITS];
+    const nextOfficers = INITIAL_OFFICERS.map(normalizeOfficer);
+    const nextMembers = INITIAL_MEMBERS.map(normalizeMember);
+    const nextSupervisors = INITIAL_SUPERVISORS.map(normalizeSupervisor);
+    const nextAlumni = INITIAL_ALUMNI.map(normalizeAlumni);
+    const nextSpDocs = [...INITIAL_SP_DOCUMENTS];
+    const nextActivities = INITIAL_ACTIVITIES.map(normalizeActivity);
+    const nextUsers = [...INITIAL_USERS];
+    const nextLogs = [...INITIAL_LOGS];
+    const nextNotifications = [...INITIAL_NOTIFICATIONS];
+    const nextWeights = { ...DEFAULT_WEIGHTS };
+
+    const remote = lastRemoteRef.current;
+    remote.settings = nextSettings;
+    remote.slides = nextSlides;
+    remote.units = nextUnits;
+    remote.officers = nextOfficers;
+    remote.members = nextMembers;
+    remote.supervisors = nextSupervisors;
+    remote.alumni = nextAlumni;
+    remote.spDocs = nextSpDocs;
+    remote.activities = nextActivities;
+    remote.users = nextUsers;
+    remote.logs = nextLogs;
+    remote.notifications = nextNotifications;
+    remote.weights = nextWeights;
+
+    setSettings(nextSettings);
+    setSlides(nextSlides);
+    setUnits(nextUnits);
+    setOfficers(nextOfficers);
+    setMembers(nextMembers);
+    setSupervisors(nextSupervisors);
+    setAlumni(nextAlumni);
+    setSpDocuments(nextSpDocs);
+    setActivities(nextActivities);
+    setUsers(nextUsers);
+    setLogs(nextLogs);
+    setNotifications(nextNotifications);
+    setWeights(nextWeights);
+    currentUserRef.current = null;
     setCurrentUser(null);
 
     (async () => {

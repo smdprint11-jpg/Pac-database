@@ -1,10 +1,5 @@
 import React, { useEffect, useRef } from 'react';
 import { motion, useReducedMotion, useScroll, useSpring } from 'motion/react';
-import Lenis from 'lenis';
-import gsap from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
-
-gsap.registerPlugin(ScrollTrigger);
 
 interface FadeUpProps {
   children: React.ReactNode;
@@ -85,46 +80,106 @@ function shouldSkipLenis(): boolean {
   return false;
 }
 
+type LenisInstance = import('lenis').default;
+
+let scrollLibsPromise: Promise<{
+  Lenis: typeof import('lenis').default;
+  gsap: typeof import('gsap').default;
+  ScrollTrigger: typeof import('gsap/ScrollTrigger').ScrollTrigger;
+}> | null = null;
+
+function loadScrollLibs() {
+  if (!scrollLibsPromise) {
+    scrollLibsPromise = Promise.all([
+      import('lenis'),
+      import('gsap'),
+      import('gsap/ScrollTrigger'),
+    ]).then(([lenisMod, gsapMod, stMod]) => {
+      const gsap = gsapMod.default;
+      const ScrollTrigger = stMod.ScrollTrigger;
+      gsap.registerPlugin(ScrollTrigger);
+      return { Lenis: lenisMod.default, gsap, ScrollTrigger };
+    });
+  }
+  return scrollLibsPromise;
+}
+
+let gsapOnlyPromise: Promise<{
+  gsap: typeof import('gsap').default;
+  ScrollTrigger: typeof import('gsap/ScrollTrigger').ScrollTrigger;
+}> | null = null;
+
+function loadGsapLibs() {
+  if (!gsapOnlyPromise) {
+    gsapOnlyPromise = Promise.all([
+      import('gsap'),
+      import('gsap/ScrollTrigger'),
+    ]).then(([gsapMod, stMod]) => {
+      const gsap = gsapMod.default;
+      const ScrollTrigger = stMod.ScrollTrigger;
+      gsap.registerPlugin(ScrollTrigger);
+      return { gsap, ScrollTrigger };
+    });
+  }
+  return gsapOnlyPromise;
+}
+
 /**
  * Initializes lightweight Lenis smooth scrolling on desktop public landing pages
- * and syncs it with GSAP ScrollTrigger. Uses native scroll on touch devices.
+ * and syncs it with GSAP ScrollTrigger. Dynamically loaded after first paint.
  */
-export function useLenisSmoothScroll(enabled: boolean): React.MutableRefObject<Lenis | null> {
-  const lenisRef = useRef<Lenis | null>(null);
+export function useLenisSmoothScroll(enabled: boolean): React.MutableRefObject<LenisInstance | null> {
+  const lenisRef = useRef<LenisInstance | null>(null);
 
   useEffect(() => {
     if (!enabled || shouldSkipLenis()) {
       return;
     }
 
-    const lenis = new Lenis({
-      duration: 0.68,
-      easing: (t: number) => 1 - Math.pow(1 - t, 3),
-      smoothWheel: true,
-      wheelMultiplier: 1.05,
-      prevent: (node) => {
-        if (!(node instanceof Element)) return false;
-        return Boolean(
-          node.closest(
-            '[role="dialog"], [data-lenis-prevent], .overflow-y-auto, .overflow-x-auto'
-          )
-        );
-      },
-    });
+    let cancelled = false;
+    let cleanup: (() => void) | undefined;
 
-    lenisRef.current = lenis;
-    lenis.on('scroll', ScrollTrigger.update);
+    const timer = window.setTimeout(() => {
+      loadScrollLibs()
+        .then(({ Lenis, gsap, ScrollTrigger }) => {
+          if (cancelled) return;
+          const lenis = new Lenis({
+            duration: 0.68,
+            easing: (t: number) => 1 - Math.pow(1 - t, 3),
+            smoothWheel: true,
+            wheelMultiplier: 1.05,
+            prevent: (node) => {
+              if (!(node instanceof Element)) return false;
+              return Boolean(
+                node.closest(
+                  '[role="dialog"], [data-lenis-prevent], .overflow-y-auto, .overflow-x-auto'
+                )
+              );
+            },
+          });
 
-    const tickerCb = (time: number) => {
-      lenis.raf(time * 1000);
-    };
-    gsap.ticker.add(tickerCb);
-    gsap.ticker.lagSmoothing(0);
+          lenisRef.current = lenis;
+          lenis.on('scroll', ScrollTrigger.update);
+
+          const tickerCb = (time: number) => {
+            lenis.raf(time * 1000);
+          };
+          gsap.ticker.add(tickerCb);
+          gsap.ticker.lagSmoothing(0);
+
+          cleanup = () => {
+            gsap.ticker.remove(tickerCb);
+            lenis.destroy();
+            lenisRef.current = null;
+          };
+        })
+        .catch(() => {});
+    }, 300);
 
     return () => {
-      gsap.ticker.remove(tickerCb);
-      lenis.destroy();
-      lenisRef.current = null;
+      cancelled = true;
+      window.clearTimeout(timer);
+      cleanup?.();
     };
   }, [enabled]);
 
@@ -133,14 +188,14 @@ export function useLenisSmoothScroll(enabled: boolean): React.MutableRefObject<L
 
 /**
  * Initializes lightweight Lenis smooth scrolling inside the desktop dashboard `<main>` container,
- * synced with GSAP ScrollTrigger. Uses native scroll on touch devices.
+ * synced with GSAP ScrollTrigger. Dynamically loaded so mobile and initial boot stay light.
  */
 export function useLenisContainerScroll(
   wrapperRef: React.RefObject<HTMLElement | null>,
   contentRef: React.RefObject<HTMLElement | null>,
   enabled = true
-): React.MutableRefObject<Lenis | null> {
-  const lenisRef = useRef<Lenis | null>(null);
+): React.MutableRefObject<LenisInstance | null> {
+  const lenisRef = useRef<LenisInstance | null>(null);
 
   useEffect(() => {
     const wrapper = wrapperRef.current;
@@ -149,47 +204,60 @@ export function useLenisContainerScroll(
       return;
     }
 
-    const lenis = new Lenis({
-      wrapper,
-      content,
-      duration: 0.62,
-      easing: (t: number) => 1 - Math.pow(1 - t, 3),
-      smoothWheel: true,
-      wheelMultiplier: 1.05,
-      prevent: (node) => {
-        if (!(node instanceof Element)) return false;
-        return Boolean(
-          node.closest('[role="dialog"], [data-lenis-prevent], .overflow-x-auto, select, textarea')
-        );
-      },
-    });
+    let cancelled = false;
+    let cleanup: (() => void) | undefined;
 
-    lenisRef.current = lenis;
-    lenis.on('scroll', ScrollTrigger.update);
+    loadScrollLibs()
+      .then(({ Lenis, gsap, ScrollTrigger }) => {
+        if (cancelled) return;
+        const lenis = new Lenis({
+          wrapper,
+          content,
+          duration: 0.62,
+          easing: (t: number) => 1 - Math.pow(1 - t, 3),
+          smoothWheel: true,
+          wheelMultiplier: 1.05,
+          prevent: (node) => {
+            if (!(node instanceof Element)) return false;
+            return Boolean(
+              node.closest('[role="dialog"], [data-lenis-prevent], .overflow-x-auto, select, textarea')
+            );
+          },
+        });
 
-    const tickerCb = (time: number) => {
-      lenis.raf(time * 1000);
-    };
-    gsap.ticker.add(tickerCb);
-    gsap.ticker.lagSmoothing(0);
+        lenisRef.current = lenis;
+        lenis.on('scroll', ScrollTrigger.update);
 
-    let rafId = 0;
-    const resizeObserver = new ResizeObserver(() => {
-      if (rafId) cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
-        rafId = 0;
-        lenis.resize();
-        ScrollTrigger.refresh();
-      });
-    });
-    resizeObserver.observe(content);
+        const tickerCb = (time: number) => {
+          lenis.raf(time * 1000);
+        };
+        gsap.ticker.add(tickerCb);
+        gsap.ticker.lagSmoothing(0);
+
+        let rafId = 0;
+        const resizeObserver = new ResizeObserver(() => {
+          if (rafId) cancelAnimationFrame(rafId);
+          rafId = requestAnimationFrame(() => {
+            rafId = 0;
+            lenis.resize();
+            ScrollTrigger.refresh();
+          });
+        });
+        resizeObserver.observe(content);
+
+        cleanup = () => {
+          if (rafId) cancelAnimationFrame(rafId);
+          resizeObserver.disconnect();
+          gsap.ticker.remove(tickerCb);
+          lenis.destroy();
+          lenisRef.current = null;
+        };
+      })
+      .catch(() => {});
 
     return () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      resizeObserver.disconnect();
-      gsap.ticker.remove(tickerCb);
-      lenis.destroy();
-      lenisRef.current = null;
+      cancelled = true;
+      cleanup?.();
     };
   }, [wrapperRef, contentRef, enabled]);
 
@@ -198,6 +266,7 @@ export function useLenisContainerScroll(
 
 /**
  * Snappy GSAP stagger fade-up for card grids and dashboard KPI rows.
+ * Dynamically loads GSAP so initial landing load stays light.
  */
 export function useGsapStaggerFadeUp(
   containerRef: React.RefObject<HTMLElement | null>,
@@ -213,32 +282,44 @@ export function useGsapStaggerFadeUp(
       window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (prefersReduced) return;
 
-    const ctx = gsap.context(() => {
-      const targets = el.querySelectorAll(selector);
-      if (!targets.length) return;
-      gsap.fromTo(
-        targets,
-        { opacity: 0.01, y: 12 },
-        {
-          opacity: 1,
-          y: 0,
-          duration: 0.3,
-          stagger: 0.035,
-          ease: 'power2.out',
-          clearProps: 'transform,opacity',
-          scrollTrigger: scroller
-            ? {
-                trigger: el,
-                scroller,
-                start: 'top 96%',
-                once: true,
-              }
-            : undefined,
-        }
-      );
-    }, containerRef);
+    let cancelled = false;
+    let revertFn: (() => void) | undefined;
 
-    return () => ctx.revert();
+    loadGsapLibs()
+      .then(({ gsap }) => {
+        if (cancelled || !containerRef.current) return;
+        const ctx = gsap.context(() => {
+          const targets = containerRef.current!.querySelectorAll(selector);
+          if (!targets.length) return;
+          gsap.fromTo(
+            targets,
+            { opacity: 0.01, y: 12 },
+            {
+              opacity: 1,
+              y: 0,
+              duration: 0.3,
+              stagger: 0.035,
+              ease: 'power2.out',
+              clearProps: 'transform,opacity',
+              scrollTrigger: scroller
+                ? {
+                    trigger: el,
+                    scroller,
+                    start: 'top 96%',
+                    once: true,
+                  }
+                : undefined,
+            }
+          );
+        }, containerRef);
+        revertFn = () => ctx.revert();
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      revertFn?.();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 }
