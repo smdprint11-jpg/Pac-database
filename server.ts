@@ -1058,20 +1058,252 @@ async function startServer() {
     }
   });
 
+  const MAX_DATA_URI_LENGTH = 16 * 1024;
+  const findOversizedDataUri = (value: unknown, currentPath = 'root'): string | null => {
+    if (typeof value === 'string') {
+      if (value.length > MAX_DATA_URI_LENGTH && value.startsWith('data:')) {
+        return currentPath;
+      }
+      return null;
+    }
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i++) {
+        const hit = findOversizedDataUri(value[i], `${currentPath}[${i}]`);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (value && typeof value === 'object') {
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        const hit = findOversizedDataUri(v, `${currentPath}.${k}`);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
+
+  const isAllowedGasUrl = (rawUrl: string): boolean => {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:') return false;
+      return (
+        parsed.hostname === 'script.google.com' ||
+        parsed.hostname === 'script.googleusercontent.com'
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  const isSafeHttpUrl = (val: unknown): val is string => {
+    if (typeof val !== 'string' || !val.trim()) return false;
+    try {
+      const parsed = new URL(val);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+      return false;
+    }
+  };
+
+  app.get('/api/state/version', (req, res) => {
+    const session = getSessionFromReq(req);
+    const version = String(stateRevision);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-State-Version', version);
+    res.json({
+      ok: true,
+      version,
+      role: session ? session.canonicalRole : 'public',
+      scopeId: session ? session.scopeId : null,
+      checkedAt: new Date().toISOString(),
+    });
+  });
+
+  app.post('/api/media/upload', async (req, res) => {
+    try {
+      const session = getSessionFromReq(req);
+      if (!session) {
+        return res.status(401).json({ ok: false, error: 'Autentikasi diperlukan (401).' });
+      }
+      const gasUrl = String(process.env.GAS_UPLOAD_URL || '').trim();
+      const gasSecret = String(process.env.GAS_UPLOAD_SECRET || '').trim();
+      if (!gasUrl || !gasSecret) {
+        return res.status(503).json({
+          ok: false,
+          error: 'GAS_UPLOAD_URL atau GAS_UPLOAD_SECRET belum diatur pada environment server.',
+        });
+      }
+      if (!isAllowedGasUrl(gasUrl)) {
+        return res.status(500).json({
+          ok: false,
+          error: 'Konfigurasi GAS_UPLOAD_URL tidak valid (wajib HTTPS script.google.com).',
+        });
+      }
+
+      const contentType = String(req.headers['content-type'] || '');
+      if (!contentType.toLowerCase().includes('multipart/form-data')) {
+        return res.status(400).json({ ok: false, error: 'Format multipart/form-data diperlukan.' });
+      }
+
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
+      const HARD_LIMIT = 6 * 1024 * 1024;
+      for await (const chunk of req) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        totalBytes += buf.length;
+        if (totalBytes > HARD_LIMIT) {
+          return res.status(413).json({ ok: false, error: 'Ukuran request melebihi batas (6 MB).' });
+        }
+        chunks.push(buf);
+      }
+
+      const rawBody = Buffer.concat(chunks);
+      const parsedForm = await new Response(rawBody, {
+        headers: { 'Content-Type': contentType },
+      }).formData();
+
+      const file = parsedForm.get('file');
+      const folder = String(parsedForm.get('folder') || 'gallery').trim().toLowerCase();
+      const entityId = slugifyId(String(parsedForm.get('entityId') || 'item')) || 'item';
+
+      const allowedFolders = new Set(['avatars', 'news', 'gallery', 'sp-docs']);
+      if (!allowedFolders.has(folder)) {
+        return res.status(400).json({ ok: false, error: 'Folder media tidak valid.' });
+      }
+      if (!file || typeof (file as File).arrayBuffer !== 'function') {
+        return res.status(400).json({ ok: false, error: 'File wajib dikirim (field: file).' });
+      }
+
+      const uploadedFile = file as File;
+      const mime = String(uploadedFile.type || '').toLowerCase();
+      const extMap: Record<string, string> = {
+        'image/webp': 'webp',
+        'image/jpeg': 'jpg',
+        'image/png': 'png',
+        'application/pdf': 'pdf',
+      };
+      const ext = extMap[mime];
+      const allowedExt =
+        folder === 'sp-docs'
+          ? new Set(['pdf', 'jpg', 'png', 'webp'])
+          : new Set(['webp', 'jpg', 'png']);
+      if (!ext || !allowedExt.has(ext)) {
+        return res.status(400).json({ ok: false, error: 'Tipe file tidak diizinkan.' });
+      }
+
+      const maxBytes = folder === 'sp-docs' ? 5 * 1024 * 1024 : 2 * 1024 * 1024;
+      if (uploadedFile.size > maxBytes) {
+        return res.status(413).json({
+          ok: false,
+          error: `Ukuran file melebihi batas (${folder === 'sp-docs' ? '5 MB' : '2 MB'}).`,
+        });
+      }
+
+      const scopePart = isAdminSession(session) ? 'shared' : slugifyId(session.scopeId || '');
+      if (!scopePart) {
+        return res.status(403).json({
+          ok: false,
+          error: 'Akses ditolak (403): Akun tidak memiliki scopeId unit.',
+        });
+      }
+
+      const fileBuf = Buffer.from(await uploadedFile.arrayBuffer());
+      const base64 = fileBuf.toString('base64');
+      const safeFilename = `${scopePart}-${entityId}-${Date.now()}.${ext}`;
+
+      const gasRes = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          secret: gasSecret,
+          folder,
+          scopePart,
+          entityId,
+          filename: safeFilename,
+          mimeType: mime,
+          base64,
+        }),
+      });
+
+      const rawText = await gasRes.text();
+      let gasData: any = null;
+      try {
+        gasData = JSON.parse(rawText);
+      } catch {
+        gasData = null;
+      }
+
+      if (!gasRes.ok || !gasData?.ok) {
+        return res.status(502).json({
+          ok: false,
+          error: gasData?.error || 'Gagal menyimpan file ke Google Drive (respons GAS tidak valid).',
+        });
+      }
+
+      const fileId = String(gasData.fileId || '').trim();
+      const safeUrl = isSafeHttpUrl(gasData.url)
+        ? gasData.url
+        : fileId
+        ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w1280`
+        : '';
+      const safeViewUrl = isSafeHttpUrl(gasData.viewUrl)
+        ? gasData.viewUrl
+        : fileId
+        ? `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/view?usp=sharing`
+        : safeUrl;
+      const safeDownloadUrl = isSafeHttpUrl(gasData.downloadUrl)
+        ? gasData.downloadUrl
+        : fileId
+        ? `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`
+        : '';
+
+      return res.json({
+        ok: true,
+        fileId,
+        url: safeUrl,
+        viewUrl: safeViewUrl,
+        downloadUrl: safeDownloadUrl,
+        name: String(gasData.name || uploadedFile.name || safeFilename),
+        mimeType: String(gasData.mimeType || mime),
+        size: Number(gasData.size || uploadedFile.size),
+        folder,
+        scopePart,
+        visibility: folder === 'sp-docs' ? 'private' : 'link_view',
+        uploadedAt: String(gasData.uploadedAt || new Date().toISOString()),
+      });
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, error: error?.message || 'Gagal mengunggah media.' });
+    }
+  });
+
   const handleStateWrite = async (
     req: express.Request,
     res: express.Response,
     forceAuth: boolean
   ) => {
     try {
-      const { collectionKey, data, collections } = req.body;
+      const { collectionKey, data, collections, state } = req.body || {};
+      const batchCollections =
+        collections && typeof collections === 'object'
+          ? collections
+          : state && typeof state === 'object'
+          ? state
+          : null;
+
+      const oversizedPath = findOversizedDataUri(batchCollections || data);
+      if (oversizedPath) {
+        return res.status(413).json({
+          error: `Media base64 besar ditolak pada ${oversizedPath}. Unggah file ke Google Drive melalui /api/media/upload terlebih dahulu.`,
+        });
+      }
+
       const session = getSessionFromReq(req);
       const existingUsers = await readUsersFromSql();
       const isInitialBootstrap =
         !forceAuth &&
         existingUsers.length === 0 &&
-        collections &&
-        typeof collections === 'object' &&
+        batchCollections &&
+        typeof batchCollections === 'object' &&
         !session;
 
       if (!session && !isInitialBootstrap) {
@@ -1131,15 +1363,17 @@ async function startServer() {
         return { ok: true };
       };
 
-      if (collections && typeof collections === 'object') {
-        for (const [k, v] of Object.entries(collections)) {
+      if (batchCollections) {
+        for (const [k, v] of Object.entries(batchCollections)) {
           const result = await savePair(k, v);
           if (!result.ok) {
             return res.status(result.status || 403).json({ error: result.error });
           }
         }
         invalidatePublicStateCache();
-        return res.json({ ok: true, updatedAt: new Date().toISOString() });
+        const nextVersion = String(stateRevision);
+        res.setHeader('X-State-Version', nextVersion);
+        return res.json({ ok: true, version: nextVersion, updatedAt: new Date().toISOString() });
       }
       if (!collectionKey || data === undefined) {
         return res.status(400).json({ error: 'collectionKey and data are required' });
@@ -1149,7 +1383,9 @@ async function startServer() {
         return res.status(result.status || 403).json({ error: result.error });
       }
       invalidatePublicStateCache();
-      res.json({ ok: true, collectionKey, updatedAt: new Date().toISOString() });
+      const nextVersion = String(stateRevision);
+      res.setHeader('X-State-Version', nextVersion);
+      res.json({ ok: true, collectionKey, version: nextVersion, updatedAt: new Date().toISOString() });
     } catch (error: any) {
       console.error('Failed to save state:', error);
       res.status(500).json({ error: error.message || 'Failed to save state' });
@@ -1158,17 +1394,20 @@ async function startServer() {
 
   app.post('/api/protected/state', (req, res) => handleStateWrite(req, res, true));
   app.post('/api/state', (req, res) => handleStateWrite(req, res, false));
+  app.put('/api/state', (req, res) => handleStateWrite(req, res, true));
 
   // Public/Session-filtered state fetch (never exposes passwords or non-admin users/logs)
   app.get('/api/state', async (req, res) => {
     try {
       const session = getSessionFromReq(req);
       const includeSqlOfficers = req.query.includeSqlOfficers === '1';
+      const version = String(stateRevision);
 
       // Fast path: serve cached public state with ETag (always revalidated, instant 304 when unchanged)
       if (!session && !includeSqlOfficers && publicStateCache && publicStateCache.expiresAt > Date.now()) {
         res.setHeader('Cache-Control', 'no-cache');
         res.setHeader('ETag', publicStateCache.etag);
+        res.setHeader('X-State-Version', version);
         if (req.headers['if-none-match'] === publicStateCache.etag) {
           res.status(304).end();
           return;
@@ -1197,6 +1436,8 @@ async function startServer() {
       }
 
       const payload: Record<string, unknown> = {
+        ok: true,
+        version,
         collections,
         role: session ? session.canonicalRole : 'public',
         scopeId: session ? session.scopeId : null,
@@ -1210,6 +1451,7 @@ async function startServer() {
       }
 
       const jsonStr = JSON.stringify(payload);
+      res.setHeader('X-State-Version', version);
       if (!session && !includeSqlOfficers) {
         const hash = crypto.createHash('sha1').update(jsonStr).digest('hex').slice(0, 12);
         const etag = `"v${stateRevision}-${hash}"`;
@@ -2028,6 +2270,8 @@ async function startServer() {
           }
         }
         const jsonStr = JSON.stringify({
+          ok: true,
+          version: String(stateRevision),
           collections,
           role: 'public',
           scopeId: null,

@@ -30,6 +30,8 @@ export interface Env {
   SESSION_SECRET?: string;
   ADMIN_RESET_TOKEN?: string;
   ALLOWED_ORIGIN?: string;
+  GAS_UPLOAD_URL?: string;
+  GAS_UPLOAD_SECRET?: string;
 }
 
 export interface PagesContext<P extends string = string> {

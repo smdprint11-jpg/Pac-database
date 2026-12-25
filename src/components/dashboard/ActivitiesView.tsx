@@ -11,6 +11,11 @@ import {
   LOCAL_FALLBACK_IMAGES,
   resolveImageUrl,
 } from '../../utils/rbac';
+import {
+  getSafeDriveImageUrl,
+  getSafeDriveViewUrl,
+  uploadMediaFile,
+} from '../../lib/mediaUpload';
 import { renderTextWithLinks } from '../../utils/linkify';
 import {
   Calendar,
@@ -33,6 +38,7 @@ import {
   AlignLeft,
   X,
   Lock,
+  ExternalLink,
 } from 'lucide-react';
 
 export const ActivitiesView: React.FC = () => {
@@ -45,6 +51,7 @@ export const ActivitiesView: React.FC = () => {
     deleteActivity,
     moderateActivity,
     showToast,
+    fetchWithAuth,
   } = useApp();
 
   const isAdmin = isAdminRole(currentUser);
@@ -62,7 +69,10 @@ export const ActivitiesView: React.FC = () => {
   const [isGalleryPickerOpen, setIsGalleryPickerOpen] = useState(false);
   const [selectedActivity, setSelectedActivity] = useState<Activity | null>(null);
   const [detailActivity, setDetailActivity] = useState<Activity | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<{ url: string; viewUrl?: string | null; title: string } | null>(null);
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const [isUploadingCover, setIsUploadingCover] = useState(false);
+  const [isUploadingPhotos, setIsUploadingPhotos] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const docPhotosInputRef = useRef<HTMLInputElement>(null);
@@ -78,7 +88,10 @@ export const ActivitiesView: React.FC = () => {
     summary: '',
     content: '',
     imageUrl: LOCAL_FALLBACK_IMAGES.activity as string,
+    coverFileId: '',
+    coverViewUrl: '',
     photos: [] as string[],
+    galleryMeta: [] as NonNullable<Activity['galleryMeta']>,
     fontFamily: 'font-sans',
     paragraphStyle: 'normal',
     publicationStatus: (isAdmin ? 'PUBLISHED' : 'PENDING_MODERATION') as Activity['publicationStatus'],
@@ -108,38 +121,82 @@ export const ActivitiesView: React.FC = () => {
     return matchesSearch && matchesStatus && matchesCategory;
   });
 
-  // Handle cover image upload
-  const handleCoverUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Compress to WebP & upload cover image to Google Drive (folder: news)
+  const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 3 * 1024 * 1024) {
-        showToast('Ukuran foto terlalu besar, maksimal 3 MB', 'error');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setFormData((prev) => ({ ...prev, imageUrl: reader.result as string }));
-        showToast('Foto sampul kegiatan berhasil diunggah', 'success');
-      };
-      reader.readAsDataURL(file);
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setIsUploadingCover(true);
+      showToast('Mengompres ke WebP & mengunggah foto sampul ke Google Drive...', 'info');
+      const uploaded = await uploadMediaFile({
+        file,
+        folder: 'news',
+        entityId: selectedActivity?.id || formData.title || 'cover',
+        fetchWithAuth,
+        maxWidth: 1280,
+        quality: 0.82,
+      });
+      setFormData((prev) => ({
+        ...prev,
+        imageUrl: uploaded.url || uploaded.viewUrl,
+        coverFileId: uploaded.fileId,
+        coverViewUrl: uploaded.viewUrl,
+      }));
+      showToast('Foto sampul berhasil diunggah ke Google Drive (WebP)', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Gagal mengunggah foto sampul ke Google Drive', 'error');
+    } finally {
+      setIsUploadingCover(false);
     }
   };
 
-  // Handle documentation photos upload (multiple)
-  const handleDocPhotosUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (files && files.length > 0) {
-      Array.from(files).forEach((file) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          setFormData((prev) => ({
-            ...prev,
-            photos: [...prev.photos, reader.result as string],
-          }));
-        };
-        reader.readAsDataURL(file);
-      });
-      showToast(`${files.length} foto dokumentasi berhasil ditambahkan`, 'success');
+  // Multi-upload compressed WebP documentation photos to Google Drive (folder: gallery)
+  const handleDocPhotosUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = '';
+    if (files.length === 0) return;
+    try {
+      setIsUploadingPhotos(true);
+      showToast(`Mengompres & mengunggah ${files.length} foto ke Google Drive...`, 'info');
+      const uploadedItems: NonNullable<Activity['galleryMeta']> = [];
+      const failedNames: string[] = [];
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        try {
+          const uploaded = await uploadMediaFile({
+            file: f,
+            folder: 'gallery',
+            entityId: `${selectedActivity?.id || 'act'}-${i + 1}`,
+            fetchWithAuth,
+            maxWidth: 1280,
+            quality: 0.82,
+          });
+          uploadedItems.push({
+            fileId: uploaded.fileId,
+            url: uploaded.url || uploaded.viewUrl,
+            viewUrl: uploaded.viewUrl,
+            downloadUrl: uploaded.downloadUrl,
+            name: uploaded.name,
+            uploadedAt: uploaded.uploadedAt,
+          });
+        } catch {
+          failedNames.push(f.name);
+        }
+      }
+      if (uploadedItems.length > 0) {
+        setFormData((prev) => ({
+          ...prev,
+          photos: [...prev.photos, ...uploadedItems.map((u) => u.url)],
+          galleryMeta: [...prev.galleryMeta, ...uploadedItems],
+        }));
+        showToast(`${uploadedItems.length} foto dokumentasi berhasil diunggah ke Google Drive`, 'success');
+      }
+      if (failedNames.length > 0) {
+        showToast(`Gagal mengunggah: ${failedNames.join(', ')}`, 'error');
+      }
+    } finally {
+      setIsUploadingPhotos(false);
     }
   };
 
@@ -155,7 +212,10 @@ export const ActivitiesView: React.FC = () => {
       summary: '',
       content: '',
       imageUrl: LOCAL_FALLBACK_IMAGES.activity,
-      photos: [LOCAL_FALLBACK_IMAGES.activity],
+      coverFileId: '',
+      coverViewUrl: '',
+      photos: [],
+      galleryMeta: [],
       fontFamily: 'font-sans',
       paragraphStyle: 'normal',
       publicationStatus: isAdmin ? 'PUBLISHED' : 'PENDING_MODERATION',
@@ -181,7 +241,10 @@ export const ActivitiesView: React.FC = () => {
       summary: act.summary || '',
       content: act.content || act.summary || '',
       imageUrl: act.imageUrl || LOCAL_FALLBACK_IMAGES.activity,
+      coverFileId: act.coverFileId || '',
+      coverViewUrl: act.coverViewUrl || '',
       photos: act.photos || [],
+      galleryMeta: Array.isArray(act.galleryMeta) ? act.galleryMeta : [],
       fontFamily: act.fontFamily || 'font-sans',
       paragraphStyle: act.paragraphStyle || 'normal',
       publicationStatus: act.publicationStatus,
@@ -206,7 +269,10 @@ export const ActivitiesView: React.FC = () => {
         summary: formData.summary || formData.content.slice(0, 160),
         content: formData.content,
         imageUrl: formData.imageUrl,
+        coverFileId: formData.coverFileId || undefined,
+        coverViewUrl: formData.coverViewUrl || undefined,
         photos: formData.photos,
+        galleryMeta: formData.galleryMeta,
         fontFamily: formData.fontFamily,
         paragraphStyle: formData.paragraphStyle,
         isFeatured: formData.isFeatured,
@@ -223,7 +289,10 @@ export const ActivitiesView: React.FC = () => {
         summary: formData.summary || formData.content.slice(0, 160),
         content: formData.content,
         imageUrl: formData.imageUrl,
+        coverFileId: formData.coverFileId || undefined,
+        coverViewUrl: formData.coverViewUrl || undefined,
         photos: formData.photos,
+        galleryMeta: formData.galleryMeta,
         fontFamily: formData.fontFamily,
         paragraphStyle: formData.paragraphStyle,
         publicationStatus: formData.publicationStatus,
@@ -353,13 +422,26 @@ export const ActivitiesView: React.FC = () => {
                 <button
                   key={key}
                   type="button"
-                  onClick={() => setDetailActivity(act)}
+                  onClick={() => {
+                    const meta = act.galleryMeta?.find((m) => m.url === url);
+                    setLightboxImage({
+                      url,
+                      viewUrl: meta?.viewUrl || getSafeDriveViewUrl(url, meta?.fileId),
+                      title: `${act.title} (${act.organizer})`,
+                    });
+                  }}
                   className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden text-left group hover:shadow-md transition cursor-pointer"
                 >
                   <div className="aspect-[4/3] bg-slate-100 overflow-hidden">
                     <img
-                      src={resolveImageUrl(url, LOCAL_FALLBACK_IMAGES.activity)}
+                      src={getSafeDriveImageUrl(
+                        resolveImageUrl(url, LOCAL_FALLBACK_IMAGES.activity),
+                        LOCAL_FALLBACK_IMAGES.activity,
+                        800
+                      )}
                       alt={act.title}
+                      loading="lazy"
+                      decoding="async"
                       onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
@@ -396,8 +478,14 @@ export const ActivitiesView: React.FC = () => {
                   title="Lihat detail berita & kegiatan"
                 >
                   <img
-                    src={resolveImageUrl(act.imageUrl || act.coverImage, LOCAL_FALLBACK_IMAGES.activity)}
+                    src={getSafeDriveImageUrl(
+                      resolveImageUrl(act.imageUrl || act.coverImage, LOCAL_FALLBACK_IMAGES.activity),
+                      LOCAL_FALLBACK_IMAGES.activity,
+                      900
+                    )}
                     alt={act.title}
+                    loading="lazy"
+                    decoding="async"
                     onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   />
@@ -639,11 +727,12 @@ export const ActivitiesView: React.FC = () => {
                 />
                 <button
                   type="button"
+                  disabled={isUploadingCover}
                   onClick={() => fileInputRef.current?.click()}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs transition"
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  <span>Upload Foto dari Komputer/HP</span>
+                  <span>{isUploadingCover ? 'Mengunggah ke Drive...' : 'Upload Foto Sampul (Drive WebP)'}</span>
                 </button>
                 <input
                   type="url"
@@ -660,23 +749,24 @@ export const ActivitiesView: React.FC = () => {
           <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
             <div className="flex items-center justify-between">
               <label className="block text-xs font-bold text-slate-800">
-                Dokumentasi Foto Tambahan Kegiatan (Galeri Dokumentasi)
+                Dokumentasi Foto Tambahan Kegiatan (Galeri Google Drive)
               </label>
               <input
                 type="file"
                 ref={docPhotosInputRef}
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp"
                 multiple
                 onChange={handleDocPhotosUpload}
                 className="hidden"
               />
               <button
                 type="button"
+                disabled={isUploadingPhotos}
                 onClick={() => docPhotosInputRef.current?.click()}
-                className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold flex items-center gap-1 transition"
+                className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer"
               >
                 <Camera className="w-3.5 h-3.5 text-emerald-600" />
-                <span>+ Tambah Foto Dokumentasi</span>
+                <span>{isUploadingPhotos ? 'Mengunggah...' : '+ Multi-Upload (Drive WebP)'}</span>
               </button>
             </div>
 
@@ -877,27 +967,114 @@ export const ActivitiesView: React.FC = () => {
               <div className="pt-3 border-t border-slate-100 space-y-2">
                 <h4 className="text-xs font-bold text-slate-800">Galeri Dokumentasi</h4>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  {detailActivity.photos.map((photo, idx) => (
-                    <div key={idx} className="aspect-video rounded-xl overflow-hidden bg-slate-100 border border-slate-200">
-                      <img
-                        src={resolveImageUrl(photo, LOCAL_FALLBACK_IMAGES.activity)}
-                        alt={`${detailActivity.title} ${idx + 1}`}
-                        onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                  ))}
+                  {detailActivity.photos.map((photo, idx) => {
+                    const meta = detailActivity.galleryMeta?.find((m) => m.url === photo);
+                    const safeView = meta?.viewUrl || getSafeDriveViewUrl(photo, meta?.fileId);
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() =>
+                          setLightboxImage({
+                            url: photo,
+                            viewUrl: safeView,
+                            title: `${detailActivity.title} — Foto ${idx + 1}`,
+                          })
+                        }
+                        className="aspect-video rounded-xl overflow-hidden bg-slate-100 border border-slate-200 hover:border-emerald-400 transition cursor-pointer"
+                      >
+                        <img
+                          src={getSafeDriveImageUrl(
+                            resolveImageUrl(photo, LOCAL_FALLBACK_IMAGES.activity),
+                            LOCAL_FALLBACK_IMAGES.activity,
+                            800
+                          )}
+                          alt={`${detailActivity.title} ${idx + 1}`}
+                          loading="lazy"
+                          decoding="async"
+                          onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
+                          className="w-full h-full object-cover"
+                        />
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
-            <div className="flex justify-end pt-2 border-t border-slate-100">
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              {getSafeDriveViewUrl(
+                detailActivity.coverViewUrl || detailActivity.imageUrl,
+                detailActivity.coverFileId
+              ) && (
+                <a
+                  href={
+                    getSafeDriveViewUrl(
+                      detailActivity.coverViewUrl || detailActivity.imageUrl,
+                      detailActivity.coverFileId
+                    ) || '#'
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-4 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100 text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Buka di Drive</span>
+                </a>
+              )}
               <button
                 type="button"
                 onClick={() => setDetailActivity(null)}
                 className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
               >
                 Tutup Detail
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Lightbox Preview Modal */}
+      {lightboxImage && (
+        <Modal
+          isOpen={!!lightboxImage}
+          onClose={() => setLightboxImage(null)}
+          title={lightboxImage.title}
+          subtitle="Pratinjau Dokumentasi Foto"
+          maxWidth="4xl"
+        >
+          <div className="space-y-4">
+            <div className="rounded-2xl overflow-hidden bg-slate-900 flex items-center justify-center max-h-[70vh]">
+              <img
+                src={getSafeDriveImageUrl(
+                  resolveImageUrl(lightboxImage.url, LOCAL_FALLBACK_IMAGES.activity),
+                  LOCAL_FALLBACK_IMAGES.activity,
+                  1600
+                )}
+                alt={lightboxImage.title}
+                decoding="async"
+                onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
+                className="max-h-[70vh] w-auto object-contain"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              {lightboxImage.viewUrl && (
+                <a
+                  href={lightboxImage.viewUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Buka di Drive</span>
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Tutup
               </button>
             </div>
           </div>

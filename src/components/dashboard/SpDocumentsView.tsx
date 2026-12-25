@@ -13,6 +13,11 @@ import {
   slugifyIdentifier,
 } from '../../utils/rbac';
 import {
+  formatFileSize,
+  getSafeDriveViewUrl,
+  uploadMediaFile,
+} from '../../lib/mediaUpload';
+import {
   FileText,
   Upload,
   CheckCircle2,
@@ -32,8 +37,17 @@ import {
 } from 'lucide-react';
 
 export const SpDocumentsView: React.FC = () => {
-  const { spDocuments, units, currentUser, addSpDocument, verifySpDocument, deleteSpDocument, showToast } =
-    useApp();
+  const {
+    spDocuments,
+    units,
+    currentUser,
+    addSpDocument,
+    verifySpDocument,
+    deleteSpDocument,
+    fetchWithAuth,
+    showToast,
+  } = useApp();
+  const [isUploadingDoc, setIsUploadingDoc] = useState(false);
 
   const isAdmin = isAdminRole(currentUser);
   const isBranchUser = isBranchRole(currentUser);
@@ -69,6 +83,11 @@ export const SpDocumentsView: React.FC = () => {
     secretaryName: '',
     fileName: 'SK_PENGESAHAN_PENGURUS.pdf',
     fileUrl: '',
+    fileId: '',
+    viewUrl: '',
+    downloadUrl: '',
+    mimeType: '',
+    fileSize: '',
   });
 
   const scopedUnit = targetUnitId
@@ -115,6 +134,11 @@ export const SpDocumentsView: React.FC = () => {
       secretaryName: '',
       fileName: `SP_${currentUnit?.name?.replace(/\s+/g, '_') || 'DOKUMEN'}.pdf`,
       fileUrl: '',
+      fileId: '',
+      viewUrl: '',
+      downloadUrl: '',
+      mimeType: '',
+      fileSize: '',
     });
     setIsUploadModalOpen(true);
   };
@@ -140,8 +164,12 @@ export const SpDocumentsView: React.FC = () => {
       leaderName: uploadForm.leaderName,
       secretaryName: uploadForm.secretaryName,
       fileUrl: uploadForm.fileUrl,
+      fileId: (uploadForm as any).fileId || undefined,
+      viewUrl: (uploadForm as any).viewUrl || uploadForm.fileUrl,
+      downloadUrl: (uploadForm as any).downloadUrl || undefined,
+      mimeType: (uploadForm as any).mimeType || undefined,
       fileName: uploadForm.fileName,
-      fileSize: '1.6 MB',
+      fileSize: (uploadForm as any).fileSize || '-',
       status: isAdmin ? 'AKTIF' : 'MENUNGGU_VERIFIKASI',
     });
 
@@ -420,26 +448,45 @@ export const SpDocumentsView: React.FC = () => {
             </label>
             <label className="border-2 border-dashed border-emerald-300 hover:border-emerald-500 p-4 rounded-2xl text-center bg-emerald-50/40 cursor-pointer transition block">
               <Upload className="w-6 h-6 text-emerald-600 mx-auto mb-1" />
-              <div className="text-xs font-bold text-slate-800">{uploadForm.fileName}</div>
+              <div className="text-xs font-bold text-slate-800">
+                {isUploadingDoc ? 'Mengunggah berkas ke Google Drive (Privat)...' : uploadForm.fileName}
+              </div>
               <span className="text-[11px] text-slate-500 block">
-                Klik untuk pilih file dari perangkat (.pdf, .png, .jpg)
+                Klik untuk unggah (.pdf, .png, .jpg, .webp • maks 5 MB) ke folder sp-docs privat
               </span>
               <input
                 type="file"
-                accept=".pdf,image/*"
-                onChange={(e) => {
+                disabled={isUploadingDoc}
+                accept=".pdf,image/jpeg,image/png,image/webp"
+                onChange={async (e) => {
                   const file = e.target.files?.[0];
+                  e.target.value = '';
                   if (!file) return;
-                  const reader = new FileReader();
-                  reader.onload = () => {
+                  try {
+                    setIsUploadingDoc(true);
+                    showToast('Mengunggah dokumen SP ke Google Drive (privat)...', 'info');
+                    const uploaded = await uploadMediaFile({
+                      file,
+                      folder: 'sp-docs',
+                      entityId: uploadForm.spNumber || uploadForm.unitId || 'sp',
+                      fetchWithAuth,
+                    });
                     setUploadForm((prev) => ({
                       ...prev,
-                      fileName: file.name,
-                      fileUrl: typeof reader.result === 'string' ? reader.result : prev.fileUrl,
+                      fileName: uploaded.name,
+                      fileUrl: uploaded.viewUrl,
+                      fileId: uploaded.fileId,
+                      viewUrl: uploaded.viewUrl,
+                      downloadUrl: uploaded.downloadUrl,
+                      mimeType: uploaded.mimeType,
+                      fileSize: formatFileSize(uploaded.size),
                     }));
-                    showToast(`File ${file.name} berhasil dipilih`, 'info');
-                  };
-                  reader.readAsDataURL(file);
+                    showToast(`Berkas ${uploaded.name} berhasil disimpan di Google Drive`, 'success');
+                  } catch (err: any) {
+                    showToast(err?.message || 'Gagal mengunggah dokumen SP ke Google Drive', 'error');
+                  } finally {
+                    setIsUploadingDoc(false);
+                  }
                 }}
                 className="hidden"
               />
@@ -456,7 +503,8 @@ export const SpDocumentsView: React.FC = () => {
             </button>
             <button
               type="submit"
-              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs"
+              disabled={isUploadingDoc}
+              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs"
             >
               Simpan & Ajukan SP
             </button>
@@ -505,21 +553,26 @@ export const SpDocumentsView: React.FC = () => {
                 <strong className="block text-sm text-slate-900">{selectedSp.fileName || 'Berkas Dokumen SP'}</strong>
                 <span className="text-xs text-slate-500">{selectedSp.fileSize || '-'} • Dokumen Terarsip</span>
               </div>
-              {isSafeFileUrl(selectedSp.fileUrl) ? (
-                <a
-                  href={selectedSp.fileUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Unduh / Pratinjau PDF</span>
-                </a>
-              ) : (
-                <div className="inline-block px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium">
-                  Berkas lampiran belum diunggah
-                </div>
-              )}
+              {(() => {
+                const safeView =
+                  getSafeDriveViewUrl(selectedSp.viewUrl || selectedSp.fileUrl, selectedSp.fileId) ||
+                  (isSafeFileUrl(selectedSp.fileUrl) ? selectedSp.fileUrl : null);
+                return safeView ? (
+                  <a
+                    href={safeView}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Buka di Google Drive</span>
+                  </a>
+                ) : (
+                  <div className="inline-block px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium">
+                    Berkas lampiran belum diunggah
+                  </div>
+                );
+              })()}
             </div>
 
             <button

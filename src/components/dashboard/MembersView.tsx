@@ -2,8 +2,14 @@ import React, { useState, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { ConfirmModal } from '../common/ConfirmModal';
-import { Member } from '../../types';
+import { Member, MemberDocument, MemberDocumentCategory } from '../../types';
 import { getUserScopeId, isBranchRole } from '../../utils/rbac';
+import {
+  formatFileSize,
+  getSafeDriveImageUrl,
+  getSafeDriveViewUrl,
+  uploadMediaFile,
+} from '../../lib/mediaUpload';
 import {
   Users,
   UserPlus,
@@ -23,6 +29,7 @@ import {
   Sparkles,
   Lock,
   FileText,
+  ExternalLink,
 } from 'lucide-react';
 import { exportMembersToPdf } from '../../utils/pdfExport';
 
@@ -37,8 +44,13 @@ export const MembersView: React.FC = () => {
     bulkAddMembers,
     showToast,
     settings,
+    fetchWithAuth,
   } = useApp();
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [isUploadingDoc, setIsUploadingDoc] = useState(false);
+  const [docCategory, setDocCategory] = useState<MemberDocumentCategory>('KTP / Kartu Pelajar');
+  const [docNotes, setDocNotes] = useState('');
 
   const isBranchUser = isBranchRole(currentUser);
   const targetUnitId = getUserScopeId(currentUser);
@@ -58,6 +70,7 @@ export const MembersView: React.FC = () => {
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const docInputRef = useRef<HTMLInputElement>(null);
 
   // Form state
   const [formData, setFormData] = useState({
@@ -75,6 +88,9 @@ export const MembersView: React.FC = () => {
     position: 'Anggota',
     joinYear: 2024,
     avatar: '',
+    avatarFileId: '',
+    avatarViewUrl: '',
+    documents: [] as MemberDocument[],
   });
 
   // Bulk import state
@@ -101,26 +117,80 @@ export const MembersView: React.FC = () => {
     return matchesSearch && matchesUnit && matchesGender && matchesStatus;
   });
 
-  // Handle image upload from computer / phone
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Compress to WebP & upload avatar to Google Drive
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 2 * 1024 * 1024) {
-        showToast('Ukuran foto terlalu besar, maksimal 2 MB', 'error');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setFormData((prev) => ({ ...prev, avatar: reader.result as string }));
-        showToast('Pas foto berhasil diunggah', 'success');
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setIsUploadingAvatar(true);
+      showToast('Mengompres ke WebP & mengunggah pas foto ke Google Drive...', 'info');
+      const uploaded = await uploadMediaFile({
+        file,
+        folder: 'avatars',
+        entityId: selectedMember?.id || formData.nia || formData.fullName || 'member',
+        fetchWithAuth,
+        maxWidth: 1280,
+        quality: 0.82,
+      });
+      setFormData((prev) => ({
+        ...prev,
+        avatar: uploaded.url || uploaded.viewUrl,
+        avatarFileId: uploaded.fileId,
+        avatarViewUrl: uploaded.viewUrl,
+      }));
+      showToast('Pas foto berhasil diunggah ke Google Drive (WebP)', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Gagal mengunggah pas foto ke Google Drive', 'error');
+    } finally {
+      setIsUploadingAvatar(false);
+    }
+  };
+
+  // Upload member document (PDF/JPG/PNG/WebP) to private Drive sp-docs folder
+  const handleDocumentUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setIsUploadingDoc(true);
+      showToast('Mengunggah berkas anggota ke Google Drive (privat)...', 'info');
+      const uploaded = await uploadMediaFile({
+        file,
+        folder: 'sp-docs',
+        entityId: selectedMember?.id || formData.nia || 'member-doc',
+        fetchWithAuth,
+      });
+      const newDoc: MemberDocument = {
+        id: 'mdoc-' + Date.now(),
+        name: uploaded.name || file.name,
+        category: docCategory,
+        fileId: uploaded.fileId,
+        url: uploaded.url,
+        viewUrl: uploaded.viewUrl,
+        downloadUrl: uploaded.downloadUrl,
+        mimeType: uploaded.mimeType,
+        size: uploaded.size,
+        uploadedAt: uploaded.uploadedAt,
+        notes: docNotes.trim() || undefined,
       };
-      reader.readAsDataURL(file);
+      setFormData((prev) => ({
+        ...prev,
+        documents: [...prev.documents, newDoc],
+      }));
+      setDocNotes('');
+      showToast(`Berkas ${newDoc.name} berhasil disimpan di Google Drive`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Gagal mengunggah berkas anggota ke Google Drive', 'error');
+    } finally {
+      setIsUploadingDoc(false);
     }
   };
 
   // Open add modal
   const handleOpenAdd = () => {
     setSelectedMember(null);
+    setDocNotes('');
     setFormData({
       fullName: '',
       nia: `35.25.04.${Math.floor(1000 + Math.random() * 9000)}`,
@@ -136,6 +206,9 @@ export const MembersView: React.FC = () => {
       position: 'Anggota',
       joinYear: 2024,
       avatar: '',
+      avatarFileId: '',
+      avatarViewUrl: '',
+      documents: [],
     });
     setIsAddModalOpen(true);
   };
@@ -148,6 +221,7 @@ export const MembersView: React.FC = () => {
       return;
     }
     setSelectedMember(m);
+    setDocNotes('');
     setFormData({
       fullName: m.fullName,
       nia: m.nia,
@@ -163,6 +237,9 @@ export const MembersView: React.FC = () => {
       position: 'Anggota',
       joinYear: Number(m.kaderisasiYear) || 2024,
       avatar: m.avatar || '',
+      avatarFileId: m.avatarFileId || '',
+      avatarViewUrl: m.avatarViewUrl || '',
+      documents: Array.isArray(m.documents) ? m.documents : [],
     });
     setIsAddModalOpen(true);
   };
@@ -190,6 +267,9 @@ export const MembersView: React.FC = () => {
         unitName: assignedUnit.name,
         occupation: formData.schoolOrOccupation,
         avatar: formData.avatar,
+        avatarFileId: formData.avatarFileId || undefined,
+        avatarViewUrl: formData.avatarViewUrl || undefined,
+        documents: formData.documents,
       });
       showToast('Data anggota berhasil diperbarui', 'success');
     } else {
@@ -208,6 +288,9 @@ export const MembersView: React.FC = () => {
         lastKaderisasi: 'MAKESTA',
         kaderisasiYear: String(formData.joinYear),
         avatar: formData.avatar,
+        avatarFileId: formData.avatarFileId || undefined,
+        avatarViewUrl: formData.avatarViewUrl || undefined,
+        documents: formData.documents,
       });
       if (!res.success) return;
     }
@@ -410,8 +493,10 @@ export const MembersView: React.FC = () => {
                         <div className="flex items-center gap-3">
                           {member.avatar ? (
                             <img
-                              src={member.avatar}
+                              src={getSafeDriveImageUrl(member.avatar, '', 256)}
                               alt={member.fullName}
+                              loading="lazy"
+                              decoding="async"
                               className="w-9 h-9 rounded-full object-cover border border-slate-200 shadow-2xs shrink-0"
                             />
                           ) : (
@@ -421,7 +506,15 @@ export const MembersView: React.FC = () => {
                           )}
                           <div>
                             <div className="font-bold text-slate-900">{member.fullName}</div>
-                            <div className="text-[11px] font-mono text-emerald-700">{member.nia}</div>
+                            <div className="text-[11px] font-mono text-emerald-700 flex items-center gap-1.5">
+                              <span>{member.nia}</span>
+                              {member.documents && member.documents.length > 0 && (
+                                <span className="inline-flex items-center gap-0.5 text-[10px] font-sans font-semibold text-slate-500">
+                                  <FileText className="w-3 h-3 text-emerald-600" />
+                                  {member.documents.length}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </td>
@@ -543,11 +636,12 @@ export const MembersView: React.FC = () => {
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
+                    disabled={isUploadingAvatar}
                     onClick={() => fileInputRef.current?.click()}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs transition"
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
                   >
                     <Upload className="w-3.5 h-3.5" />
-                    <span>Upload dari Perangkat</span>
+                    <span>{isUploadingAvatar ? 'Mengunggah ke Drive...' : 'Upload Foto (Drive WebP)'}</span>
                   </button>
                   {formData.avatar && (
                     <button
@@ -698,6 +792,114 @@ export const MembersView: React.FC = () => {
             />
           </div>
 
+          {/* Member Documents (Google Drive sp-docs private folder) */}
+          <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <label className="block text-xs font-bold text-slate-800">
+                  Berkas Anggota (Google Drive Privat · sp-docs)
+                </label>
+                <p className="text-[11px] text-slate-500">
+                  KTP, Kartu Kader, Surat Tugas, atau SK/SP (PDF, JPG, PNG, WebP • maks 5 MB)
+                </p>
+              </div>
+              <span className="text-[11px] font-semibold text-emerald-700">
+                {formData.documents.length} Berkas
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <select
+                value={docCategory}
+                onChange={(e) => setDocCategory(e.target.value as MemberDocumentCategory)}
+                className="px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-medium"
+              >
+                <option value="KTP / Kartu Pelajar">KTP / Kartu Pelajar</option>
+                <option value="Kartu Kader">Kartu Kader</option>
+                <option value="Surat Tugas">Surat Tugas</option>
+                <option value="SK / SP">SK / SP</option>
+                <option value="Sertifikat">Sertifikat</option>
+                <option value="Lainnya">Lainnya</option>
+              </select>
+              <input
+                type="text"
+                value={docNotes}
+                onChange={(e) => setDocNotes(e.target.value)}
+                placeholder="Catatan singkat (opsional)"
+                className="px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
+              />
+              <div>
+                <input
+                  type="file"
+                  ref={docInputRef}
+                  accept=".pdf,image/jpeg,image/png,image/webp"
+                  onChange={handleDocumentUpload}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={isUploadingDoc}
+                  onClick={() => docInputRef.current?.click()}
+                  className="w-full px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{isUploadingDoc ? 'Mengunggah...' : 'Unggah Berkas'}</span>
+                </button>
+              </div>
+            </div>
+
+            {formData.documents.length > 0 && (
+              <div className="space-y-1.5">
+                {formData.documents.map((doc) => {
+                  const viewHref = getSafeDriveViewUrl(doc.viewUrl || doc.url, doc.fileId);
+                  return (
+                    <div
+                      key={doc.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs"
+                    >
+                      <div className="min-w-0 flex items-center gap-2">
+                        <FileText className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-800 truncate">{doc.name}</div>
+                          <div className="text-[10px] text-slate-500">
+                            {doc.category} • {formatFileSize(doc.size)}
+                            {doc.notes ? ` • ${doc.notes}` : ''}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {viewHref && (
+                          <a
+                            href={viewHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-[11px] font-semibold inline-flex items-center gap-1"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            <span>Buka</span>
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              documents: prev.documents.filter((d) => d.id !== doc.id),
+                            }))
+                          }
+                          className="p-1 rounded-lg text-red-500 hover:bg-red-50 cursor-pointer"
+                          title="Hapus berkas dari daftar"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           <div className="pt-4 border-t border-slate-200 flex justify-end gap-2">
             <button
               type="button"
@@ -708,7 +910,8 @@ export const MembersView: React.FC = () => {
             </button>
             <button
               type="submit"
-              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+              disabled={isUploadingAvatar || isUploadingDoc}
+              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs cursor-pointer"
             >
               {selectedMember ? 'Simpan Perubahan' : 'Tambah Anggota'}
             </button>

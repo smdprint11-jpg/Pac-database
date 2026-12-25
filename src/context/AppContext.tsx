@@ -14,6 +14,7 @@ import {
   SystemNotification,
   CompletenessWeights,
   SpStatus,
+  SyncStatus,
 } from '../types';
 import {
   INITIAL_SETTINGS,
@@ -95,6 +96,11 @@ interface AppContextType {
   currentUser: UserAccount | null;
   isAuthChecking: boolean;
   toasts: ToastMessage[];
+  stateVersion: string;
+  syncStatus: SyncStatus;
+  lastSyncedAt: string | null;
+  forceSyncFromServer: () => Promise<void>;
+  checkServerVersion: () => Promise<void>;
 
   // Auth
   login: (username: string, password?: string) => Promise<boolean>;
@@ -334,12 +340,15 @@ const PUBLIC_SYNC_KEYS = new Set([
 const persistTimers = new Map<string, number>();
 const pendingPersists = new Map<string, unknown>();
 let onPersistErrorHandler: ((key: string, message: string, status?: number) => void) | null = null;
+let onPersistStartHandler: (() => void) | null = null;
+let onPersistSuccessHandler: ((key: string, version?: string) => void) | null = null;
 
 async function sendCollectionPersist(
   key: string,
   data: unknown,
   keepalive = false
 ): Promise<void> {
+  onPersistStartHandler?.();
   try {
     let token = activeServerSessionToken;
     if (!token && hasActiveFirebaseSession) {
@@ -355,8 +364,8 @@ async function sendCollectionPersist(
     }
     const body = JSON.stringify({ collectionKey: key, data });
     const useKeepalive = keepalive && body.length < 60_000;
-    const res = await fetch('/api/protected/state', {
-      method: 'POST',
+    const res = await fetch('/api/state', {
+      method: 'PUT',
       credentials: 'include',
       headers,
       body,
@@ -368,9 +377,17 @@ async function sendCollectionPersist(
         errBody?.error ||
         (res.status === 401
           ? 'Sesi berakhir. Silakan login kembali agar perubahan tersimpan.'
+          : res.status === 413
+          ? 'Media terlalu besar untuk database. Unggah file ke Google Drive.'
           : `Gagal menyinkronkan data (${key}, HTTP ${res.status}).`);
       onPersistErrorHandler?.(key, msg, res.status);
+      return;
     }
+    const okBody = await res.json().catch(() => ({}));
+    const nextVersion = String(
+      okBody?.version || res.headers.get('X-State-Version') || ''
+    ).trim();
+    onPersistSuccessHandler?.(key, nextVersion || undefined);
   } catch {
     onPersistErrorHandler?.(
       key,
@@ -569,11 +586,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(() => shouldCheckServerSession());
   const [impersonatedBy, setImpersonatedBy] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [stateVersion, setStateVersion] = useState<string>('0');
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('syncing');
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   const lastRemoteRef = useRef<Record<string, unknown>>({});
   const hasInitializedFromApi = useRef(false);
+  const hasRemoteLoadedRef = useRef(false);
+  const stateVersionRef = useRef<string>('0');
+  const isRefreshingRef = useRef(false);
   const currentUserRef = useRef<UserAccount | null>(null);
   const lastRemoteFetchAtRef = useRef<number>(0);
+
+  const commitVersion = (ver?: string | null) => {
+    const clean = String(ver || '').trim();
+    if (clean) {
+      stateVersionRef.current = clean;
+      setStateVersion(clean);
+    }
+  };
 
   useEffect(() => {
     currentUserRef.current = currentUser;
@@ -644,7 +675,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     writePublicCache(cols);
     hasInitializedFromApi.current = true;
+    hasRemoteLoadedRef.current = true;
     lastRemoteFetchAtRef.current = Date.now();
+    setLastSyncedAt(new Date().toISOString());
+    setSyncStatus('synced');
   };
 
   const fetchWithAuth = (url: string, init?: RequestInit) => {
@@ -656,24 +690,91 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return fetch(url, { ...init, credentials: 'include', headers: mergedHeaders });
   };
 
-  const refreshStateFromServer = async (forceNoStore = true) => {
+  const refreshStateFromServer = async (forceNoStore = true): Promise<boolean> => {
+    if (isRefreshingRef.current) return false;
+    isRefreshingRef.current = true;
+    setSyncStatus((prev) => (prev === 'conflict' ? 'conflict' : 'syncing'));
     try {
       const res = await fetch('/api/state', {
         credentials: 'include',
-        cache: forceNoStore ? 'no-store' : 'default',
+        cache: forceNoStore ? 'no-store' : 'no-cache',
         headers: getAuthHeaders(),
       });
       if (res.status === 304) {
         lastRemoteFetchAtRef.current = Date.now();
+        setLastSyncedAt(new Date().toISOString());
+        setSyncStatus('synced');
+        return true;
+      }
+      if (!res.ok) {
+        setSyncStatus('error');
+        return false;
+      }
+      const payload = await res.json();
+      const remoteCols = payload?.collections || payload?.state;
+      const remoteVer = String(
+        payload?.version || res.headers.get('X-State-Version') || ''
+      ).trim();
+      if (remoteCols && typeof remoteCols === 'object') {
+        applyRemoteCollections(remoteCols, Boolean(currentUserRef.current));
+        if (remoteVer) commitVersion(remoteVer);
+        return true;
+      }
+      setSyncStatus('error');
+      return false;
+    } catch {
+      setSyncStatus('error');
+      return false;
+    } finally {
+      isRefreshingRef.current = false;
+    }
+  };
+
+  const checkServerVersion = async (): Promise<void> => {
+    if (!hasInitializedFromApi.current || isRefreshingRef.current) return;
+    try {
+      const res = await fetch('/api/state/version', {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: getAuthHeaders(),
+      });
+      if (!res.ok) return;
+      const payload = await res.json().catch(() => ({}));
+      const remoteVer = String(
+        payload?.version || res.headers.get('X-State-Version') || ''
+      ).trim();
+      if (!remoteVer) return;
+      if (remoteVer === stateVersionRef.current) {
+        if (pendingPersists.size === 0 && persistTimers.size === 0) {
+          setSyncStatus('synced');
+        }
         return;
       }
-      if (!res.ok) return;
-      const payload = await res.json();
-      if (payload?.collections) {
-        applyRemoteCollections(payload.collections, Boolean(currentUserRef.current));
+      // Version changed on another browser/device
+      if (pendingPersists.size > 0 || persistTimers.size > 0) {
+        setSyncStatus('conflict');
+        showToast(
+          'Ada pembaruan data baru dari perangkat lain. Klik Sinkronkan Ulang setelah menyimpan.',
+          'warning'
+        );
+        return;
       }
+      await refreshStateFromServer(true);
     } catch {
-      // ignore transient network errors
+      // Ignore transient polling failures
+    }
+  };
+
+  const forceSyncFromServer = async (): Promise<void> => {
+    // Wait briefly if any debounced write is still queued
+    if (pendingPersists.size > 0 || persistTimers.size > 0) {
+      flushPendingPersists(false);
+    }
+    const ok = await refreshStateFromServer(true);
+    if (ok) {
+      showToast('Data berhasil disinkronkan dengan server terbaru', 'success');
+    } else {
+      showToast('Gagal memuat data terbaru dari server. Periksa koneksi Anda.', 'error');
     }
   };
 
@@ -723,20 +824,26 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
 
         if (stateResult.status !== 'fulfilled' || !stateResult.value.ok) {
+          // Do NOT overwrite server with stale/local cache on failed initial fetch
           hasInitializedFromApi.current = true;
+          hasRemoteLoadedRef.current = false;
+          setSyncStatus('error');
           return;
         }
 
         const payload = await stateResult.value.json();
         if (!mounted) return;
-        const cols = payload?.collections || {};
+        const cols = payload?.collections || payload?.state || {};
+        const remoteVer = String(
+          payload?.version || stateResult.value.headers.get('X-State-Version') || ''
+        ).trim();
+        if (remoteVer) commitVersion(remoteVer);
 
         if (Object.keys(cols).length > 0) {
           applyRemoteCollections(cols, hasRestoredUser);
         } else {
           // Seed initial collections to KV/D1 backend on first run
-          hasInitializedFromApi.current = true;
-          await fetch('/api/state', {
+          const seedRes = await fetch('/api/state', {
             method: 'POST',
             credentials: 'include',
             headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
@@ -758,9 +865,26 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               },
             }),
           });
+          if (seedRes.ok) {
+            const seedBody = await seedRes.json().catch(() => ({}));
+            const seedVer = String(
+              seedBody?.version || seedRes.headers.get('X-State-Version') || ''
+            ).trim();
+            if (seedVer) commitVersion(seedVer);
+            hasRemoteLoadedRef.current = true;
+            setSyncStatus('synced');
+            setLastSyncedAt(new Date().toISOString());
+          } else {
+            hasRemoteLoadedRef.current = false;
+            setSyncStatus('error');
+          }
+          hasInitializedFromApi.current = true;
         }
       } catch {
+        // Race-condition guard: keep remote loaded false so empty/stale state is never pushed
         hasInitializedFromApi.current = true;
+        hasRemoteLoadedRef.current = false;
+        setSyncStatus('error');
       } finally {
         if (mounted) setIsAuthChecking(false);
       }
@@ -770,12 +894,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
   }, []);
 
-  // Register persist error toast handler & flush pending saves on unload/hide + re-sync on tab focus
+  // Register persist lifecycle handlers & version-checked auto-sync (visibilitychange, focus, online, polling)
   useEffect(() => {
+    onPersistStartHandler = () => {
+      setSyncStatus('syncing');
+    };
+    onPersistSuccessHandler = (_key, nextVersion) => {
+      if (nextVersion) commitVersion(nextVersion);
+      if (pendingPersists.size === 0 && persistTimers.size === 0) {
+        setSyncStatus('synced');
+        setLastSyncedAt(new Date().toISOString());
+      }
+    };
     onPersistErrorHandler = (_key, message, status) => {
       if (status === 401) {
         setSessionHint(false);
       }
+      setSyncStatus('error');
       showToast(message, 'error');
     };
 
@@ -788,15 +923,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         flushPendingPersists(true);
         return;
       }
-      // Refresh remote updates when returning to tab if no local save is pending
-      if (
-        document.visibilityState === 'visible' &&
-        hasInitializedFromApi.current &&
-        pendingPersists.size === 0 &&
-        persistTimers.size === 0 &&
-        Date.now() - lastRemoteFetchAtRef.current > 10_000
-      ) {
-        void refreshStateFromServer(true);
+      if (document.visibilityState === 'visible' && hasInitializedFromApi.current) {
+        void checkServerVersion();
+      }
+    };
+
+    const handleFocus = () => {
+      if (hasInitializedFromApi.current && Date.now() - lastRemoteFetchAtRef.current > 4_000) {
+        void checkServerVersion();
       }
     };
 
@@ -806,23 +940,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     };
 
+    // Lightweight version polling every 30s while tab is visible
+    const pollInterval = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && hasInitializedFromApi.current) {
+        void checkServerVersion();
+      }
+    }, 30_000);
+
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('beforeunload', handlePageHide);
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleFocus);
     window.addEventListener('online', handleOnline);
 
     return () => {
+      window.clearInterval(pollInterval);
+      onPersistStartHandler = null;
+      onPersistSuccessHandler = null;
       onPersistErrorHandler = null;
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('beforeunload', handlePageHide);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleFocus);
       window.removeEventListener('online', handleOnline);
     };
   }, []);
 
-  // Only persist authenticated local mutations (exact reference match prevents dropped saves)
+  // Only persist authenticated local mutations (exact reference match + initial remote load guard)
   const syncCollectionIfLocal = <T,>(key: string, data: T): void => {
-    if (!hasInitializedFromApi.current) return;
+    if (!hasInitializedFromApi.current || !hasRemoteLoadedRef.current) return;
     if (lastRemoteRef.current[key] === data) {
       delete lastRemoteRef.current[key];
       return;
@@ -2544,6 +2690,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         currentUser,
         isAuthChecking,
         toasts,
+        stateVersion,
+        syncStatus,
+        lastSyncedAt,
+        forceSyncFromServer,
+        checkServerVersion,
         login,
         loginWithGoogle,
         quickLogin,

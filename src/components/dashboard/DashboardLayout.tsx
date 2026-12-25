@@ -97,6 +97,8 @@ import {
   Plus,
   KeyRound,
   ShieldAlert,
+  RefreshCw,
+  AlertTriangle,
 } from 'lucide-react';
 
 interface DashboardLayoutProps {
@@ -117,6 +119,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
     deleteNotification,
     clearAllNotifications,
     settings,
+    syncStatus,
+    stateVersion,
+    forceSyncFromServer,
   } = useApp();
 
   const [currentTab, setCurrentTab] = useState<string>('dashboard');
@@ -485,6 +490,42 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
 
           {/* Top Right Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Sync Status & Manual Refresh */}
+            <button
+              type="button"
+              onClick={() => void forceSyncFromServer()}
+              disabled={syncStatus === 'syncing'}
+              title={`Versi data: v${stateVersion}. Klik untuk menyinkronkan ulang dari server.`}
+              className={`px-2 sm:px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-70 ${
+                syncStatus === 'synced'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                  : syncStatus === 'syncing'
+                  ? 'bg-sky-50 border-sky-200 text-sky-800'
+                  : syncStatus === 'conflict' || syncStatus === 'stale'
+                  ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                  : 'bg-red-50 border-red-200 text-red-800 hover:bg-red-100'
+              }`}
+            >
+              {syncStatus === 'conflict' || syncStatus === 'error' ? (
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <RefreshCw
+                  className={`w-3.5 h-3.5 shrink-0 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`}
+                />
+              )}
+              <span className="hidden md:inline whitespace-nowrap">
+                {syncStatus === 'synced'
+                  ? 'Tersinkron'
+                  : syncStatus === 'syncing'
+                  ? 'Menyimpan...'
+                  : syncStatus === 'conflict'
+                  ? 'Konflik · Refresh'
+                  : syncStatus === 'stale'
+                  ? 'Perlu Refresh'
+                  : 'Gagal · Ulangi'}
+              </span>
+            </button>
+
             {/* Account badge: clickable ONLY for super_admin; static text for non-super_admin */}
             <div className="relative">
               {canSwitchAccount ? (

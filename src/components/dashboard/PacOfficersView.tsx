@@ -14,6 +14,10 @@ import {
   slugifyIdentifier,
 } from '../../utils/rbac';
 import {
+  getSafeDriveImageUrl,
+  uploadMediaFile,
+} from '../../lib/mediaUpload';
+import {
   Users,
   UserPlus,
   Search,
@@ -46,8 +50,10 @@ export const PacOfficersView: React.FC = () => {
     showToast,
     settings,
     activities,
+    fetchWithAuth,
   } = useApp();
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
 
   const isBranchUser = isBranchRole(currentUser);
   const targetUnitId = getUserScopeId(currentUser);
@@ -77,6 +83,8 @@ export const PacOfficersView: React.FC = () => {
     phone: '',
     email: '',
     photoUrl: '',
+    photoFileId: '',
+    photoViewUrl: '',
     period: settings.period || '2024 - 2026',
     status: 'Aktif' as 'Aktif' | 'Demisioner' | 'Nonaktif',
     bio: '',
@@ -134,6 +142,8 @@ export const PacOfficersView: React.FC = () => {
       phone: '081234567890',
       email: '',
       photoUrl: '',
+      photoFileId: '',
+      photoViewUrl: '',
       period: settings.period || '2024 - 2026',
       status: 'Aktif',
       bio: '',
@@ -160,6 +170,8 @@ export const PacOfficersView: React.FC = () => {
       phone: officer.phone || '',
       email: officer.email || '',
       photoUrl: officer.photoUrl || officer.avatar || '',
+      photoFileId: officer.photoFileId || '',
+      photoViewUrl: officer.photoViewUrl || '',
       period: officer.period || settings.period || '2024 - 2026',
       status: (officer.status as any) || 'Aktif',
       bio: officer.bio || officer.description || '',
@@ -168,19 +180,32 @@ export const PacOfficersView: React.FC = () => {
     setIsModalOpen(true);
   };
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 3 * 1024 * 1024) {
-        showToast('Ukuran foto maksimal 3MB', 'warning');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setFormData((prev) => ({ ...prev, photoUrl: reader.result as string }));
-        showToast('Pas foto berhasil diunggah', 'success');
-      };
-      reader.readAsDataURL(file);
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setIsUploadingPhoto(true);
+      showToast('Mengompres ke WebP & mengunggah foto pengurus ke Google Drive...', 'info');
+      const uploaded = await uploadMediaFile({
+        file,
+        folder: 'avatars',
+        entityId: selectedOfficer?.id || formData.nia || formData.fullName || 'officer',
+        fetchWithAuth,
+        maxWidth: 1280,
+        quality: 0.82,
+      });
+      setFormData((prev) => ({
+        ...prev,
+        photoUrl: uploaded.url || uploaded.viewUrl,
+        photoFileId: uploaded.fileId,
+        photoViewUrl: uploaded.viewUrl,
+      }));
+      showToast('Pas foto pengurus berhasil diunggah ke Google Drive (WebP)', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Gagal mengunggah foto pengurus ke Google Drive', 'error');
+    } finally {
+      setIsUploadingPhoto(false);
     }
   };
 
@@ -227,6 +252,8 @@ export const PacOfficersView: React.FC = () => {
       unitId: assignedUnitId || undefined,
       unitName: assignedUnitObj ? assignedUnitObj.name : undefined,
       avatar: formData.photoUrl,
+      photoFileId: formData.photoFileId || undefined,
+      photoViewUrl: formData.photoViewUrl || undefined,
       description: formData.bio,
       displayOrder: formData.orderIndex,
     };
@@ -400,8 +427,14 @@ export const PacOfficersView: React.FC = () => {
                     <td className="py-3 px-4">
                       <div className="font-bold text-slate-900 flex items-center gap-2.5">
                         <img
-                          src={resolveImageUrl(photoSrc, getOfficerFallbackAvatar(officer.organization))}
+                          src={getSafeDriveImageUrl(
+                            resolveImageUrl(photoSrc, getOfficerFallbackAvatar(officer.organization)),
+                            getOfficerFallbackAvatar(officer.organization),
+                            256
+                          )}
                           alt={officer.fullName}
+                          loading="lazy"
+                          decoding="async"
                           onError={(e) => handleImageError(e, getOfficerFallbackAvatar(officer.organization))}
                           className="w-8 h-8 rounded-full object-cover border border-emerald-200 shrink-0"
                         />
@@ -615,11 +648,12 @@ export const PacOfficersView: React.FC = () => {
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
+                    disabled={isUploadingPhoto}
                     onClick={() => fileInputRef.current?.click()}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
                   >
                     <Upload className="w-3.5 h-3.5" />
-                    <span>Upload Pas Foto</span>
+                    <span>{isUploadingPhoto ? 'Mengunggah ke Drive...' : 'Upload Pas Foto (Drive)'}</span>
                   </button>
 
                   <button

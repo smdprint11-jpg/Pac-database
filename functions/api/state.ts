@@ -17,7 +17,30 @@ import {
   writeCollection,
 } from './_auth';
 
-const PUBLIC_CACHE_HEADERS = 'public, max-age=60, s-maxage=300, stale-while-revalidate=86400';
+const MAX_DATA_URI_LENGTH = 16 * 1024;
+
+function findOversizedDataUri(value: unknown, path = 'root'): string | null {
+  if (typeof value === 'string') {
+    if (value.length > MAX_DATA_URI_LENGTH && value.startsWith('data:')) {
+      return path;
+    }
+    return null;
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const hit = findOversizedDataUri(value[i], `${path}[${i}]`);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      const hit = findOversizedDataUri(v, `${path}.${k}`);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
 
 async function getCacheVersion(env: PagesContext['env']): Promise<string> {
   const kv = getKv(env);
@@ -25,11 +48,13 @@ async function getCacheVersion(env: PagesContext['env']): Promise<string> {
   return (await kv.get('state_version')) || '1';
 }
 
-async function bumpCacheVersion(env: PagesContext['env']) {
+async function bumpCacheVersion(env: PagesContext['env']): Promise<string> {
+  const next = String(Date.now());
   const kv = getKv(env);
   if (kv) {
-    await kv.put('state_version', String(Date.now()));
+    await kv.put('state_version', next);
   }
+  return next;
 }
 
 async function syncOfficersToD1(env: PagesContext['env'], officersData: unknown) {
@@ -100,19 +125,32 @@ export async function onRequestGet(context: PagesContext) {
   try {
     const session = await getSession(request, env);
 
-    // ⚡ FAST PATH: Cache edge untuk pengunjung publik (belum login)
+    // Edge cache keyed by KV state_version, always revalidated by browser via ETag + no-cache
     const cache = (caches as any)?.default;
     const url = new URL(request.url);
+    const version = await getCacheVersion(env);
     let cacheKey: Request | null = null;
+    const etag = `"v${version}-public"`;
 
-    if (!session && cache) {
-      const ver = await getCacheVersion(env);
-      cacheKey = new Request(`${url.origin}/__edge_cache/public_state?v=${ver}`, { method: 'GET' });
-      const cached = await cache.match(cacheKey);
-      if (cached) {
-        const hitHeaders = new Headers(cached.headers);
-        hitHeaders.set('X-Cache', 'HIT');
-        return new Response(cached.body, { status: cached.status, headers: hitHeaders });
+    if (!session) {
+      if (request.headers.get('If-None-Match') === etag) {
+        const headers = buildCorsHeaders(request, env);
+        headers['Cache-Control'] = 'no-cache';
+        headers['ETag'] = etag;
+        headers['X-State-Version'] = version;
+        return new Response(null, { status: 304, headers });
+      }
+      if (cache) {
+        cacheKey = new Request(`${url.origin}/__edge_cache/public_state?v=${encodeURIComponent(version)}`, { method: 'GET' });
+        const cached = await cache.match(cacheKey);
+        if (cached) {
+          const hitHeaders = new Headers(cached.headers);
+          hitHeaders.set('Cache-Control', 'no-cache');
+          hitHeaders.set('ETag', etag);
+          hitHeaders.set('X-Cache', 'HIT');
+          hitHeaders.set('X-State-Version', version);
+          return new Response(cached.body, { status: cached.status, headers: hitHeaders });
+        }
       }
     }
 
@@ -183,6 +221,8 @@ export async function onRequestGet(context: PagesContext) {
     }
 
     const payload = {
+      ok: true,
+      version,
       collections: filteredCollections,
       sqlOfficers,
       role: session ? session.canonicalRole : 'public',
@@ -192,8 +232,10 @@ export async function onRequestGet(context: PagesContext) {
 
     if (!session) {
       const headers = buildCorsHeaders(request, env);
-      headers['Cache-Control'] = PUBLIC_CACHE_HEADERS;
+      headers['Cache-Control'] = 'no-cache';
+      headers['ETag'] = etag;
       headers['X-Cache'] = 'MISS';
+      headers['X-State-Version'] = version;
       const res = new Response(JSON.stringify(payload), { status: 200, headers });
 
       if (cache && cacheKey) {
@@ -202,7 +244,10 @@ export async function onRequestGet(context: PagesContext) {
       return res;
     }
 
-    return jsonResponse(request, payload, 200, env);
+    const authRes = jsonResponse(request, payload, 200, env);
+    authRes.headers.set('Cache-Control', 'no-store');
+    authRes.headers.set('X-State-Version', version);
+    return authRes;
   } catch (error: any) {
     return jsonResponse(
       request,
@@ -221,15 +266,34 @@ export async function onRequestPost(context: PagesContext) {
       collectionKey?: string;
       data?: unknown;
       collections?: Record<string, unknown>;
+      state?: Record<string, unknown>;
     };
+    const batchCollections =
+      body.collections && typeof body.collections === 'object'
+        ? body.collections
+        : body.state && typeof body.state === 'object'
+        ? body.state
+        : null;
+
+    const oversizedPath = findOversizedDataUri(batchCollections || body.data);
+    if (oversizedPath) {
+      return jsonResponse(
+        request,
+        {
+          error: `Media base64 besar ditolak pada ${oversizedPath}. Unggah file ke Google Drive melalui /api/media/upload terlebih dahulu.`,
+        },
+        413,
+        env
+      );
+    }
 
     const session = await getSession(request, env);
 
     const existingUsers = await readCollection(env, 'users');
     const isInitialBootstrap =
       !existingUsers &&
-      body.collections &&
-      typeof body.collections === 'object' &&
+      batchCollections &&
+      typeof batchCollections === 'object' &&
       !session;
 
     if (!session && !isInitialBootstrap) {
@@ -308,15 +372,22 @@ export async function onRequestPost(context: PagesContext) {
       return { ok: true };
     };
 
-    if (body.collections && typeof body.collections === 'object') {
-      for (const [k, v] of Object.entries(body.collections)) {
+    if (batchCollections) {
+      for (const [k, v] of Object.entries(batchCollections)) {
         const res = await savePair(k, v);
         if (!res.ok) {
           return jsonResponse(request, { error: res.error }, res.status || 403, env);
         }
       }
-      await bumpCacheVersion(env);
-      return jsonResponse(request, { ok: true, updatedAt: new Date().toISOString() }, 200, env);
+      const nextVersion = await bumpCacheVersion(env);
+      const out = jsonResponse(
+        request,
+        { ok: true, version: nextVersion, updatedAt: new Date().toISOString() },
+        200,
+        env
+      );
+      out.headers.set('X-State-Version', nextVersion);
+      return out;
     }
 
     if (!body.collectionKey || body.data === undefined) {
@@ -328,17 +399,20 @@ export async function onRequestPost(context: PagesContext) {
       return jsonResponse(request, { error: res.error }, res.status || 403, env);
     }
 
-    await bumpCacheVersion(env);
-    return jsonResponse(
+    const nextVersion = await bumpCacheVersion(env);
+    const out = jsonResponse(
       request,
       {
         ok: true,
         collectionKey: body.collectionKey,
+        version: nextVersion,
         updatedAt: new Date().toISOString(),
       },
       200,
       env
     );
+    out.headers.set('X-State-Version', nextVersion);
+    return out;
   } catch (error: any) {
     return jsonResponse(
       request,
@@ -347,4 +421,8 @@ export async function onRequestPost(context: PagesContext) {
       env
     );
   }
+}
+
+export async function onRequestPut(context: PagesContext) {
+  return onRequestPost(context);
 }

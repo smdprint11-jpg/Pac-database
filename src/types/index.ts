@@ -123,10 +123,37 @@ export interface Member {
   position?: string;
   membershipStatus?: string;
   joinYear?: number;
-  avatar?: string; // Pas foto URL / base64
+  avatar?: string; // Pas foto URL (Google Drive)
+  avatarFileId?: string;
+  avatarViewUrl?: string;
+  documents?: MemberDocument[];
   unitType?: UnitType;
   createdAt?: string;
 }
+
+export type MemberDocumentCategory =
+  | 'KTP / Kartu Pelajar'
+  | 'Kartu Kader'
+  | 'Surat Tugas'
+  | 'SK / SP'
+  | 'Sertifikat'
+  | 'Lainnya';
+
+export interface MemberDocument {
+  id: string;
+  name: string;
+  category: MemberDocumentCategory;
+  fileId?: string;
+  url?: string;
+  viewUrl: string;
+  downloadUrl?: string;
+  mimeType?: string;
+  size?: number;
+  uploadedAt: string;
+  notes?: string;
+}
+
+export type SyncStatus = 'synced' | 'syncing' | 'stale' | 'conflict' | 'error';
 
 export interface Officer {
   id: string;
@@ -142,6 +169,8 @@ export interface Officer {
   period: string; // e.g., "2024 - 2026"
   avatar?: string;
   photoUrl?: string;
+  photoFileId?: string;
+  photoViewUrl?: string;
   nia?: string;
   displayOrder?: number;
   orderIndex?: number;
@@ -200,7 +229,11 @@ export interface SpDocument {
   leaderName?: string;
   secretaryName?: string;
   status: SpStatus;
-  fileUrl?: string; // Link or simulated PDF
+  fileUrl?: string; // Link Drive / viewUrl
+  fileId?: string;
+  viewUrl?: string;
+  downloadUrl?: string;
+  mimeType?: string;
   fileName?: string;
   fileSize?: string;
   verificationNotes?: string;
@@ -224,7 +257,17 @@ export interface Activity {
   participantCount?: number;
   imageUrl?: string;
   coverImage?: string;
-  photos?: string[]; // Multiple documentation photos
+  coverFileId?: string;
+  coverViewUrl?: string;
+  photos?: string[]; // Multiple documentation photos (URLs)
+  galleryMeta?: Array<{
+    fileId?: string;
+    url: string;
+    viewUrl?: string;
+    downloadUrl?: string;
+    name?: string;
+    uploadedAt?: string;
+  }>;
   fontFamily?: string; // Selected font
   paragraphStyle?: string; // Paragraph formatting
   isFeatured?: boolean;
