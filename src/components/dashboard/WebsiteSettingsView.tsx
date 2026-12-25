@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { generateMySqlDump } from '../../utils/phpMysqlExport';
 import { generateCloudflareD1Sql } from '../../utils/cloudflareD1Export';
+import { uploadMediaFile } from '../../lib/mediaUpload';
 
 export const WebsiteSettingsView: React.FC = () => {
   const {
@@ -48,6 +49,7 @@ export const WebsiteSettingsView: React.FC = () => {
     supervisors,
     alumni,
     resetDatabase,
+    fetchWithAuth,
     showToast,
   } = useApp();
 
@@ -461,19 +463,33 @@ export const WebsiteSettingsView: React.FC = () => {
   };
 
   // Handlers for Navigation Logo & Branding
-  const handleNavLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleNavLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 2 * 1024 * 1024) {
-        showToast('Ukuran logo maksimal 2MB', 'warning');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setLogoForm((prev) => ({ ...prev, navbarLogoUrl: reader.result as string }));
-        showToast('Logo bilah navigasi berhasil diunggah', 'success');
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      showToast('Ukuran logo maksimal 2MB', 'warning');
+      return;
+    }
+    try {
+      const uploaded = await uploadMediaFile({
+        file,
+        folder: 'avatars',
+        entityId: 'site-logo',
+        fetchWithAuth,
+      });
+      const safeLogoUrl = uploaded.url || uploaded.viewUrl;
+      setLogoForm((prev) => ({ ...prev, navbarLogoUrl: safeLogoUrl }));
+      updateSettings({
+        navbarLogoUrl: safeLogoUrl,
+        logoUrl: safeLogoUrl,
+        ...(uploaded.fileId ? { logoFileId: uploaded.fileId } : {}),
+        ...(uploaded.viewUrl ? { logoViewUrl: uploaded.viewUrl } : {}),
+      } as Partial<WebsiteSettings>);
+      showToast('Logo berhasil diunggah ke Google Drive & disinkronkan', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Gagal mengunggah logo ke Google Drive.', 'error');
+    } finally {
+      e.target.value = '';
     }
   };
 

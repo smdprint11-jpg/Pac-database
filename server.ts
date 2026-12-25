@@ -55,6 +55,7 @@ const sessionsMap = new Map<string, ServerSession>();
 
 const PUBLIC_STATE_CACHE_TTL_MS = 60 * 1000;
 let stateRevision = 1;
+let stateUpdatedAt = new Date().toISOString();
 let publicStateCache: {
   expiresAt: number;
   etag: string;
@@ -64,7 +65,120 @@ let publicStateCache: {
 
 function invalidatePublicStateCache(): void {
   stateRevision += 1;
+  stateUpdatedAt = new Date().toISOString();
   publicStateCache = null;
+}
+
+const KNOWN_STATE_KEYS = [
+  'settings',
+  'slides',
+  'units',
+  'officers',
+  'members',
+  'supervisors',
+  'alumni',
+  'spDocs',
+  'activities',
+  'users',
+  'logs',
+  'notifications',
+  'weights',
+];
+
+const PRESERVED_BRANDING_KEYS = [
+  'logo',
+  'logoUrl',
+  'navbarLogoUrl',
+  'logoFileId',
+  'logoViewUrl',
+  'logoDownloadUrl',
+  'siteLogo',
+  'brandLogo',
+  'faviconUrl',
+];
+
+const VERIFY_TYPE_MAP: Record<string, string> = {
+  sp: 'spDocs',
+  spdoc: 'spDocs',
+  spdocs: 'spDocs',
+  'sp-doc': 'spDocs',
+  'sp-docs': 'spDocs',
+  member: 'members',
+  members: 'members',
+  anggota: 'members',
+  officer: 'officers',
+  officers: 'officers',
+  pengurus: 'officers',
+  activity: 'activities',
+  activities: 'activities',
+  kegiatan: 'activities',
+  unit: 'units',
+  units: 'units',
+  ranting: 'units',
+  pk: 'units',
+};
+
+function parseEtagMatch(headerValue: string | undefined, currentEtag: string): boolean {
+  if (!headerValue || !currentEtag) return false;
+  const norm = (t: string) => t.trim().replace(/^W\//i, '');
+  const target = norm(currentEtag);
+  return headerValue.split(',').some((part) => {
+    const clean = part.trim();
+    return clean === '*' || norm(clean) === target;
+  });
+}
+
+function mergeSettingsServer(existing: any, incoming: any): any {
+  const prev = existing && typeof existing === 'object' && !Array.isArray(existing) ? existing : {};
+  const next = incoming && typeof incoming === 'object' && !Array.isArray(incoming) ? incoming : {};
+  const merged = { ...prev, ...next };
+  for (const key of PRESERVED_BRANDING_KEYS) {
+    if ((merged[key] === undefined || merged[key] === null || merged[key] === '') && prev[key]) {
+      merged[key] = prev[key];
+    }
+  }
+  return merged;
+}
+
+function parseVerifyActionServer(raw: unknown) {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (['approve', 'approved', 'verify', 'verified', 'aktif', 'active', 'disetujui'].includes(clean)) {
+    return {
+      status: 'VERIFIED',
+      verificationStatus: 'VERIFIED',
+      spStatus: 'AKTIF',
+      needsRevision: false,
+      label: 'Disetujui',
+    };
+  }
+  if (['reject', 'rejected', 'tolak', 'ditolak'].includes(clean)) {
+    return {
+      status: 'REJECTED',
+      verificationStatus: 'REJECTED',
+      spStatus: 'DITOLAK',
+      needsRevision: false,
+      label: 'Ditolak',
+    };
+  }
+  if (['revision', 'revise', 'revisi', 'perlu_revisi', 'needs_revision'].includes(clean)) {
+    return {
+      status: 'PENDING',
+      verificationStatus: 'REVISION',
+      spStatus: 'PERLU_REVISI',
+      needsRevision: true,
+      label: 'Perlu Revisi',
+    };
+  }
+  if (['pending', 'menunggu', 'menunggu_verifikasi'].includes(clean)) {
+    return {
+      status: 'PENDING',
+      verificationStatus: 'PENDING',
+      spStatus: 'MENUNGGU_VERIFIKASI',
+      needsRevision: false,
+      label: 'Menunggu Verifikasi',
+    };
+  }
+  return null;
 }
 
 function sendJsonMaybeGzip(
@@ -1105,19 +1219,25 @@ async function startServer() {
     }
   };
 
-  app.get('/api/state/version', (req, res) => {
+  const handleVersionRequest = (req: express.Request, res: express.Response) => {
     const session = getSessionFromReq(req);
     const version = String(stateRevision);
+    const etag = `"v-${version}"`;
     res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('ETag', etag);
     res.setHeader('X-State-Version', version);
+    res.setHeader('X-State-Updated-At', stateUpdatedAt);
     res.json({
       ok: true,
       version,
+      updatedAt: stateUpdatedAt,
       role: session ? session.canonicalRole : 'public',
       scopeId: session ? session.scopeId : null,
       checkedAt: new Date().toISOString(),
     });
-  });
+  };
+  app.get('/api/version', handleVersionRequest);
+  app.get('/api/state/version', handleVersionRequest);
 
   app.post('/api/media/upload', async (req, res) => {
     try {
@@ -1282,13 +1402,26 @@ async function startServer() {
     forceAuth: boolean
   ) => {
     try {
-      const { collectionKey, data, collections, state } = req.body || {};
-      const batchCollections =
+      const bodyObj = req.body && typeof req.body === 'object' ? req.body : {};
+      const { collectionKey, data, collections, state } = bodyObj;
+      let batchCollections: Record<string, unknown> | null =
         collections && typeof collections === 'object'
           ? collections
           : state && typeof state === 'object'
           ? state
           : null;
+
+      if (!batchCollections && (!collectionKey || data === undefined)) {
+        const flat: Record<string, unknown> = {};
+        for (const k of KNOWN_STATE_KEYS) {
+          if (Object.prototype.hasOwnProperty.call(bodyObj, k) && bodyObj[k] !== undefined) {
+            flat[k] = bodyObj[k];
+          }
+        }
+        if (Object.keys(flat).length > 0) {
+          batchCollections = flat;
+        }
+      }
 
       const oversizedPath = findOversizedDataUri(batchCollections || data);
       if (oversizedPath) {
@@ -1358,22 +1491,32 @@ async function startServer() {
         if (!isAdminSession(session)) {
           return { ok: false, status: 403, error: 'Akses ditolak (403)' };
         }
+        if (key === 'settings' && val && typeof val === 'object' && !Array.isArray(val)) {
+          const existingRow = await getCollectionByKey('settings');
+          const existingSettings = existingRow?.dataJson ? JSON.parse(existingRow.dataJson) : {};
+          await upsertCollection('settings', mergeSettingsServer(existingSettings, val));
+          return { ok: true };
+        }
         await upsertCollection(key, val);
         if (key === 'officers') await syncOfficersArrayToRelational(val);
         return { ok: true };
       };
 
       if (batchCollections) {
+        const savedKeys: string[] = [];
         for (const [k, v] of Object.entries(batchCollections)) {
           const result = await savePair(k, v);
           if (!result.ok) {
             return res.status(result.status || 403).json({ error: result.error });
           }
+          savedKeys.push(k);
         }
         invalidatePublicStateCache();
         const nextVersion = String(stateRevision);
         res.setHeader('X-State-Version', nextVersion);
-        return res.json({ ok: true, version: nextVersion, updatedAt: new Date().toISOString() });
+        res.setHeader('X-State-Updated-At', stateUpdatedAt);
+        res.setHeader('ETag', `"v-${nextVersion}"`);
+        return res.json({ ok: true, version: nextVersion, updatedAt: stateUpdatedAt, savedKeys });
       }
       if (!collectionKey || data === undefined) {
         return res.status(400).json({ error: 'collectionKey and data are required' });
@@ -1385,7 +1528,15 @@ async function startServer() {
       invalidatePublicStateCache();
       const nextVersion = String(stateRevision);
       res.setHeader('X-State-Version', nextVersion);
-      res.json({ ok: true, collectionKey, version: nextVersion, updatedAt: new Date().toISOString() });
+      res.setHeader('X-State-Updated-At', stateUpdatedAt);
+      res.setHeader('ETag', `"v-${nextVersion}"`);
+      res.json({
+        ok: true,
+        collectionKey,
+        savedKeys: [collectionKey],
+        version: nextVersion,
+        updatedAt: stateUpdatedAt,
+      });
     } catch (error: any) {
       console.error('Failed to save state:', error);
       res.status(500).json({ error: error.message || 'Failed to save state' });
@@ -1395,6 +1546,158 @@ async function startServer() {
   app.post('/api/protected/state', (req, res) => handleStateWrite(req, res, true));
   app.post('/api/state', (req, res) => handleStateWrite(req, res, false));
   app.put('/api/state', (req, res) => handleStateWrite(req, res, true));
+  app.patch('/api/state', (req, res) => handleStateWrite(req, res, true));
+
+  // Admin single-item synchronized verification endpoints (mirrors worker.js)
+  const handleVerifyRequest = async (
+    req: express.Request,
+    res: express.Response,
+    rawType: string,
+    rawId?: string
+  ) => {
+    const session = getSessionFromReq(req);
+    if (!session) {
+      return res.status(401).json({ ok: false, error: 'Autentikasi diperlukan (401).' });
+    }
+    if (!isAdminSession(session)) {
+      return res.status(403).json({ ok: false, error: 'Akses ditolak (403): Hanya Admin/Super Admin yang dapat memverifikasi.' });
+    }
+    if (isSessionReadOnly(session)) {
+      return res.status(403).json({ ok: false, error: 'Akses ditolak (403): Akun Anda dalam mode Baca Saja.' });
+    }
+
+    try {
+      const cleanType = String(rawType || req.body?.type || 'sp-docs').trim().toLowerCase();
+      const collectionKey = VERIFY_TYPE_MAP[cleanType];
+      if (!collectionKey) {
+        return res.status(400).json({ ok: false, error: `Tipe verifikasi "${cleanType}" tidak dikenali.` });
+      }
+      const targetId = String(rawId || req.body?.id || req.body?.docId || req.body?.recordId || '').trim();
+      if (!targetId) {
+        return res.status(400).json({ ok: false, error: 'ID item verifikasi wajib diisi.' });
+      }
+      const parsed = parseVerifyActionServer(req.body?.action || req.body?.status || req.body?.decision);
+      if (!parsed) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Aksi verifikasi tidak valid. Gunakan: approve/verified, reject/rejected, revision, atau pending.',
+        });
+      }
+      const note = String(req.body?.note ?? req.body?.notes ?? req.body?.verifierNote ?? req.body?.reason ?? '').trim();
+      const nowIso = new Date().toISOString();
+
+      const colRow = await getCollectionByKey(collectionKey);
+      const list = colRow?.dataJson ? JSON.parse(colRow.dataJson) : [];
+      if (!Array.isArray(list)) {
+        return res.status(500).json({ ok: false, error: `Koleksi "${collectionKey}" tidak valid.` });
+      }
+      const idx = list.findIndex((item: any) => String(item?.id || '') === targetId);
+      if (idx === -1) {
+        return res.status(404).json({ ok: false, error: `Data ${collectionKey} dengan ID "${targetId}" tidak ditemukan.` });
+      }
+
+      const currentItem = list[idx];
+      const scopeId = getRecordScopeId(currentItem) || (collectionKey === 'units' ? String(currentItem?.id || '') : '');
+      const updatedItem =
+        collectionKey === 'spDocs'
+          ? normalizeSpDocServer({
+              ...currentItem,
+              status: parsed.status,
+              verificationStatus: parsed.verificationStatus,
+              spStatus: parsed.spStatus,
+              needsRevision: parsed.needsRevision,
+              verifiedAt: nowIso,
+              verifiedBy: session.fullName || session.username,
+              verifiedById: session.userId,
+              verifierNote: note || currentItem.verifierNote || '',
+              notes: note || currentItem.notes || '',
+              verificationNotes: note || currentItem.verificationNotes || '',
+              updatedAt: nowIso,
+            })
+          : {
+              ...currentItem,
+              verificationStatus: parsed.verificationStatus,
+              status: collectionKey === 'units' || collectionKey === 'activities' ? currentItem.status : parsed.status,
+              needsRevision: parsed.needsRevision,
+              verifiedAt: nowIso,
+              verifiedBy: session.fullName || session.username,
+              verifiedById: session.userId,
+              verifierNote: note || currentItem.verifierNote || '',
+              notes: note || currentItem.notes || '',
+              updatedAt: nowIso,
+            };
+
+      const nextList = [...list];
+      nextList[idx] = updatedItem;
+      await upsertCollection(collectionKey, nextList);
+
+      const notifRow = await getCollectionByKey('notifications');
+      const existingNotifs = notifRow?.dataJson ? JSON.parse(notifRow.dataJson) : [];
+      const entityLabel =
+        currentItem.spNumber ||
+        currentItem.fileName ||
+        currentItem.fullName ||
+        currentItem.title ||
+        currentItem.name ||
+        targetId;
+      const notification = {
+        id: `notif-ver-${collectionKey}-${targetId}-${Date.now()}`,
+        type: 'verification',
+        entityType: collectionKey,
+        entityId: targetId,
+        status: parsed.verificationStatus,
+        title:
+          collectionKey === 'spDocs'
+            ? `Status SP: ${parsed.label}`
+            : `Verifikasi ${cleanType}: ${parsed.label}`,
+        message: note
+          ? `${entityLabel} telah ${parsed.label.toLowerCase()} oleh ${session.fullName || session.username}. Catatan: ${note}`
+          : `${entityLabel} telah ${parsed.label.toLowerCase()} oleh ${session.fullName || session.username}.`,
+        note,
+        targetRole: scopeId ? 'operator_ranting' : 'all',
+        targetUnitId: scopeId || undefined,
+        scopeId: scopeId || undefined,
+        timestamp: nowIso.replace('T', ' ').substring(0, 16),
+        isRead: false,
+        read: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        actionLink: collectionKey === 'spDocs' ? 'sp' : undefined,
+      };
+      const nextNotifs = Array.isArray(existingNotifs)
+        ? [notification, ...existingNotifs.slice(0, 199)]
+        : [notification];
+      await upsertCollection('notifications', nextNotifs);
+
+      invalidatePublicStateCache();
+      const nextVersion = String(stateRevision);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('ETag', `"v-${nextVersion}"`);
+      res.setHeader('X-State-Version', nextVersion);
+      res.setHeader('X-State-Updated-At', stateUpdatedAt);
+      return res.json({
+        ok: true,
+        version: nextVersion,
+        updatedAt: stateUpdatedAt,
+        savedKeys: [collectionKey, 'notifications'],
+        type: cleanType,
+        collection: collectionKey,
+        id: targetId,
+        item: updatedItem,
+        notification,
+      });
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, error: error?.message || 'Gagal memverifikasi data.' });
+    }
+  };
+
+  for (const m of ['post', 'patch', 'put'] as const) {
+    app[m]('/api/sp-docs/:id/verify', (req, res) => handleVerifyRequest(req, res, 'sp-docs', req.params.id));
+    app[m]('/api/sp-docs/verify', (req, res) => handleVerifyRequest(req, res, 'sp-docs'));
+    app[m]('/api/verifications/:type/:id', (req, res) =>
+      handleVerifyRequest(req, res, req.params.type, req.params.id)
+    );
+  }
 
   // Public/Session-filtered state fetch (never exposes passwords or non-admin users/logs)
   app.get('/api/state', async (req, res) => {
@@ -1435,10 +1738,27 @@ async function startServer() {
         }
       }
 
+      const authScope = !session
+        ? 'guest'
+        : isAdminSession(session)
+        ? 'admin'
+        : `scope:${slugifyId(session.scopeId) || 'none'}`;
+      const authEtag = `"state-${version}-${authScope}"`;
+      if (session && parseEtagMatch(req.headers['if-none-match'] as string | undefined, authEtag)) {
+        res.setHeader('Cache-Control', 'private, no-cache');
+        res.setHeader('ETag', authEtag);
+        res.setHeader('X-State-Version', version);
+        res.setHeader('X-State-Updated-At', stateUpdatedAt);
+        res.status(304).end();
+        return;
+      }
+
       const payload: Record<string, unknown> = {
         ok: true,
         version,
+        updatedAt: stateUpdatedAt,
         collections,
+        state: collections,
         role: session ? session.canonicalRole : 'public',
         scopeId: session ? session.scopeId : null,
         engine: 'kv-d1-sql',
@@ -1452,6 +1772,7 @@ async function startServer() {
 
       const jsonStr = JSON.stringify(payload);
       res.setHeader('X-State-Version', version);
+      res.setHeader('X-State-Updated-At', stateUpdatedAt);
       if (!session && !includeSqlOfficers) {
         const hash = crypto.createHash('sha1').update(jsonStr).digest('hex').slice(0, 12);
         const etag = `"v${stateRevision}-${hash}"`;
@@ -1462,9 +1783,9 @@ async function startServer() {
           json: jsonStr,
           gzipped,
         };
-        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Cache-Control', 'private, no-cache');
         res.setHeader('ETag', etag);
-        if (req.headers['if-none-match'] === etag) {
+        if (parseEtagMatch(req.headers['if-none-match'] as string | undefined, etag)) {
           res.status(304).end();
           return;
         }
@@ -1472,7 +1793,8 @@ async function startServer() {
         return;
       }
 
-      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Cache-Control', 'private, no-cache');
+      res.setHeader('ETag', authEtag);
       sendJsonMaybeGzip(req, res, jsonStr);
     } catch (error: any) {
       console.error('Failed to fetch state:', error);

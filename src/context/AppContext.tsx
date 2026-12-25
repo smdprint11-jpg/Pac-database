@@ -50,6 +50,14 @@ import {
   resolveImageUrl,
   sortByDisplayOrder,
 } from '../utils/rbac';
+import {
+  fetchVersionWithEtag,
+  mapSpStatusToVerifyAction,
+  normalizeSpStatusFromServer,
+  readVersionedSyncCache,
+  stripBase64Assets,
+  writeVersionedSyncCache,
+} from '../lib/syncClient';
 
 export interface DisplayOrderSavePayload {
   sectionOrder?: string[];
@@ -101,6 +109,13 @@ interface AppContextType {
   lastSyncedAt: string | null;
   forceSyncFromServer: () => Promise<void>;
   checkServerVersion: () => Promise<void>;
+  saveCollectionPatch: (key: string, data: unknown) => Promise<{ ok: boolean; version?: string; error?: string }>;
+  verifyItem: (
+    type: string,
+    id: string,
+    status: string,
+    note?: string
+  ) => Promise<{ ok: boolean; version?: string; item?: any; notification?: any; error?: string }>;
 
   // Auth
   login: (username: string, password?: string) => Promise<boolean>;
@@ -362,10 +377,11 @@ async function sendCollectionPersist(
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
-    const body = JSON.stringify({ collectionKey: key, data });
+    const scan = stripBase64Assets(data, { strip: false, logWarnings: true });
+    const body = JSON.stringify({ [key]: scan.cleanedState });
     const useKeepalive = keepalive && body.length < 60_000;
     const res = await fetch('/api/state', {
-      method: 'PUT',
+      method: 'PATCH',
       credentials: 'include',
       headers,
       body,
@@ -520,8 +536,15 @@ function normalizeAlumni(a: Alumni): Alumni {
 function normalizeSpDocument(doc: SpDocument): SpDocument {
   const anyDoc = doc as any;
   const uid = getRecordUnitKey(anyDoc);
+  const rawUrl = doc.fileUrl || anyDoc.url || anyDoc.file_url || '';
+  const rawViewUrl = doc.viewUrl || anyDoc.view_url || rawUrl;
+  const normalizedStatus = normalizeSpStatusFromServer(
+    anyDoc.spStatus || (anyDoc.needsRevision ? 'PERLU_REVISI' : anyDoc.verificationStatus || doc.status),
+    doc.status || 'MENUNGGU_VERIFIKASI'
+  ) as SpStatus;
   return {
     ...doc,
+    status: normalizedStatus,
     unitId: uid,
     ranting_id: uid,
     unit_id: uid,
@@ -530,9 +553,10 @@ function normalizeSpDocument(doc: SpDocument): SpDocument {
     validFrom: doc.validFrom || doc.issueDate || anyDoc.tanggal_terbit || doc.legalizationDate || '',
     validUntil: doc.validUntil || doc.expiryDate || anyDoc.berlaku_hingga || '',
     legalizationDate: doc.legalizationDate || doc.issueDate || anyDoc.tanggal_terbit || '',
-    fileUrl: doc.fileUrl || anyDoc.file_url || '',
+    fileUrl: rawUrl,
+    viewUrl: rawViewUrl,
     fileName: doc.fileName || anyDoc.file_name || '',
-    verificationNotes: doc.verificationNotes || anyDoc.verification_notes || '',
+    verificationNotes: doc.verificationNotes || anyDoc.verifierNote || anyDoc.verification_notes || '',
   };
 }
 
@@ -594,15 +618,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const hasInitializedFromApi = useRef(false);
   const hasRemoteLoadedRef = useRef(false);
   const stateVersionRef = useRef<string>('0');
+  const versionEtagRef = useRef<string>('');
+  const stateEtagRef = useRef<string>('');
+  const updatedAtRef = useRef<string>('');
   const isRefreshingRef = useRef(false);
   const currentUserRef = useRef<UserAccount | null>(null);
   const lastRemoteFetchAtRef = useRef<number>(0);
 
-  const commitVersion = (ver?: string | null) => {
+  const commitVersion = (ver?: string | null, opts?: { versionEtag?: string; stateEtag?: string; updatedAt?: string }) => {
     const clean = String(ver || '').trim();
     if (clean) {
       stateVersionRef.current = clean;
+      versionEtagRef.current = opts?.versionEtag ?? `"v-${clean}"`;
       setStateVersion(clean);
+    }
+    if (opts?.stateEtag !== undefined) {
+      stateEtagRef.current = opts.stateEtag;
+    }
+    if (opts?.updatedAt) {
+      updatedAtRef.current = opts.updatedAt;
     }
   };
 
@@ -690,17 +724,30 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return fetch(url, { ...init, credentials: 'include', headers: mergedHeaders });
   };
 
-  const refreshStateFromServer = async (forceNoStore = true): Promise<boolean> => {
+  const refreshStateFromServer = async (forceNoStore = false): Promise<boolean> => {
     if (isRefreshingRef.current) return false;
     isRefreshingRef.current = true;
     setSyncStatus((prev) => (prev === 'conflict' ? 'conflict' : 'syncing'));
     try {
+      const headers = getAuthHeaders();
+      if (!forceNoStore && stateEtagRef.current) {
+        headers['If-None-Match'] = stateEtagRef.current;
+      }
       const res = await fetch('/api/state', {
         credentials: 'include',
         cache: forceNoStore ? 'no-store' : 'no-cache',
-        headers: getAuthHeaders(),
+        headers,
       });
       if (res.status === 304) {
+        const etag304 = res.headers.get('ETag');
+        const ver304 = res.headers.get('X-State-Version');
+        const upd304 = res.headers.get('X-State-Updated-At');
+        if (ver304 || etag304) {
+          commitVersion(ver304 || stateVersionRef.current, {
+            stateEtag: etag304 || stateEtagRef.current,
+            updatedAt: upd304 || undefined,
+          });
+        }
         lastRemoteFetchAtRef.current = Date.now();
         setLastSyncedAt(new Date().toISOString());
         setSyncStatus('synced');
@@ -715,9 +762,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const remoteVer = String(
         payload?.version || res.headers.get('X-State-Version') || ''
       ).trim();
+      const nextStateEtag = String(res.headers.get('ETag') || '').trim();
+      const nextUpdatedAt = String(
+        payload?.updatedAt || res.headers.get('X-State-Updated-At') || new Date().toISOString()
+      ).trim();
       if (remoteCols && typeof remoteCols === 'object') {
+        stripBase64Assets(remoteCols, { strip: false, logWarnings: true });
         applyRemoteCollections(remoteCols, Boolean(currentUserRef.current));
-        if (remoteVer) commitVersion(remoteVer);
+        commitVersion(remoteVer || stateVersionRef.current, {
+          stateEtag: nextStateEtag,
+          updatedAt: nextUpdatedAt,
+        });
+        void writeVersionedSyncCache({
+          version: remoteVer || stateVersionRef.current,
+          versionEtag: versionEtagRef.current,
+          stateEtag: nextStateEtag,
+          updatedAt: nextUpdatedAt,
+          savedAt: Date.now(),
+          state: remoteCols,
+        });
         return true;
       }
       setSyncStatus('error');
@@ -732,19 +795,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const checkServerVersion = async (): Promise<void> => {
     if (!hasInitializedFromApi.current || isRefreshingRef.current) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     try {
-      const res = await fetch('/api/state/version', {
-        credentials: 'include',
-        cache: 'no-store',
+      const verInfo = await fetchVersionWithEtag({
+        currentVersion: stateVersionRef.current,
+        currentEtag: versionEtagRef.current,
         headers: getAuthHeaders(),
       });
-      if (!res.ok) return;
-      const payload = await res.json().catch(() => ({}));
-      const remoteVer = String(
-        payload?.version || res.headers.get('X-State-Version') || ''
-      ).trim();
-      if (!remoteVer) return;
-      if (remoteVer === stateVersionRef.current) {
+      if (!verInfo) return;
+      if (!verInfo.changed) {
         if (pendingPersists.size === 0 && persistTimers.size === 0) {
           setSyncStatus('synced');
         }
@@ -759,22 +818,93 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         );
         return;
       }
-      await refreshStateFromServer(true);
+      await refreshStateFromServer(false);
     } catch {
       // Ignore transient polling failures
     }
   };
 
   const forceSyncFromServer = async (): Promise<void> => {
-    // Wait briefly if any debounced write is still queued
     if (pendingPersists.size > 0 || persistTimers.size > 0) {
       flushPendingPersists(false);
     }
+    stateEtagRef.current = '';
     const ok = await refreshStateFromServer(true);
     if (ok) {
       showToast('Data berhasil disinkronkan dengan server terbaru', 'success');
     } else {
       showToast('Gagal memuat data terbaru dari server. Periksa koneksi Anda.', 'error');
+    }
+  };
+
+  const saveCollectionPatch = async (
+    key: string,
+    data: unknown
+  ): Promise<{ ok: boolean; version?: string; error?: string }> => {
+    setSyncStatus('syncing');
+    try {
+      const scan = stripBase64Assets(data, { strip: false, logWarnings: true });
+      const res = await fetchWithAuth('/api/state', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [key]: scan.cleanedState }),
+      });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok || !payload?.ok) {
+        setSyncStatus('error');
+        return { ok: false, error: payload?.error || `Gagal menyimpan ${key} (HTTP ${res.status}).` };
+      }
+      const nextVer = String(payload.version || res.headers.get('X-State-Version') || '').trim();
+      const nextUpd = String(payload.updatedAt || res.headers.get('X-State-Updated-At') || new Date().toISOString()).trim();
+      commitVersion(nextVer, { stateEtag: '', updatedAt: nextUpd });
+      setLastSyncedAt(nextUpd);
+      setSyncStatus('synced');
+      return { ok: true, version: nextVer };
+    } catch (err: any) {
+      setSyncStatus('error');
+      return { ok: false, error: err?.message || `Koneksi terputus saat menyimpan ${key}.` };
+    }
+  };
+
+  const verifyItem = async (
+    type: string,
+    id: string,
+    status: string,
+    note?: string
+  ): Promise<{ ok: boolean; version?: string; item?: any; notification?: any; error?: string }> => {
+    const cleanType = String(type || 'sp-docs').trim().toLowerCase();
+    const encodedId = encodeURIComponent(String(id || '').trim());
+    const endpoint =
+      cleanType === 'sp-docs' || cleanType === 'sp' || cleanType === 'spdocs'
+        ? `/api/sp-docs/${encodedId}/verify`
+        : `/api/verifications/${encodeURIComponent(cleanType)}/${encodedId}`;
+    const action = mapSpStatusToVerifyAction(status);
+    setSyncStatus('syncing');
+    try {
+      const res = await fetchWithAuth(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, status, note: String(note || '').trim() }),
+      });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok || !payload?.ok) {
+        setSyncStatus('error');
+        return { ok: false, error: payload?.error || `Verifikasi gagal (HTTP ${res.status}).` };
+      }
+      const nextVer = String(payload.version || res.headers.get('X-State-Version') || '').trim();
+      const nextUpd = String(payload.updatedAt || res.headers.get('X-State-Updated-At') || new Date().toISOString()).trim();
+      commitVersion(nextVer, { stateEtag: '', updatedAt: nextUpd });
+      setLastSyncedAt(nextUpd);
+      setSyncStatus('synced');
+      return {
+        ok: true,
+        version: nextVer,
+        item: payload.item,
+        notification: payload.notification,
+      };
+    } catch (err: any) {
+      setSyncStatus('error');
+      return { ok: false, error: err?.message || 'Koneksi terputus saat verifikasi.' };
     }
   };
 
@@ -785,11 +915,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       let hasRestoredUser = false;
       try {
         const checkAuth = shouldCheckServerSession();
-        // Fetch auth status (only when session hint exists) and public state concurrently
+        const idbCached = await readVersionedSyncCache<Record<string, any>>();
+        if (idbCached?.state && mounted && !hasRemoteLoadedRef.current) {
+          commitVersion(idbCached.version, {
+            versionEtag: idbCached.versionEtag,
+            stateEtag: idbCached.stateEtag,
+            updatedAt: idbCached.updatedAt,
+          });
+          applyRemoteCollections(idbCached.state, false);
+        }
+
+        const stateHeaders = getAuthHeaders();
+        if (idbCached?.stateEtag) {
+          stateHeaders['If-None-Match'] = idbCached.stateEtag;
+        }
+        // Fetch auth status (only when session hint exists) and state concurrently
         const statePromise = fetch('/api/state', {
           credentials: 'include',
           cache: 'no-cache',
-          headers: getAuthHeaders(),
+          headers: stateHeaders,
         });
         const mePromise = checkAuth
           ? fetch('/api/auth/me', {
@@ -823,7 +967,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           }
         }
 
-        if (stateResult.status !== 'fulfilled' || !stateResult.value.ok) {
+        if (stateResult.status !== 'fulfilled') {
+          hasInitializedFromApi.current = true;
+          hasRemoteLoadedRef.current = false;
+          setSyncStatus('error');
+          return;
+        }
+
+        if (stateResult.value.status === 304 && idbCached?.state) {
+          hasInitializedFromApi.current = true;
+          hasRemoteLoadedRef.current = true;
+          setSyncStatus('synced');
+          setLastSyncedAt(new Date().toISOString());
+          return;
+        }
+
+        if (!stateResult.value.ok) {
           // Do NOT overwrite server with stale/local cache on failed initial fetch
           hasInitializedFromApi.current = true;
           hasRemoteLoadedRef.current = false;
@@ -837,10 +996,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const remoteVer = String(
           payload?.version || stateResult.value.headers.get('X-State-Version') || ''
         ).trim();
-        if (remoteVer) commitVersion(remoteVer);
+        const nextStateEtag = String(stateResult.value.headers.get('ETag') || '').trim();
+        const nextUpdatedAt = String(
+          payload?.updatedAt || stateResult.value.headers.get('X-State-Updated-At') || new Date().toISOString()
+        ).trim();
+        commitVersion(remoteVer, { stateEtag: nextStateEtag, updatedAt: nextUpdatedAt });
 
         if (Object.keys(cols).length > 0) {
+          stripBase64Assets(cols, { strip: false, logWarnings: true });
           applyRemoteCollections(cols, hasRestoredUser);
+          void writeVersionedSyncCache({
+            version: remoteVer || stateVersionRef.current,
+            versionEtag: versionEtagRef.current,
+            stateEtag: nextStateEtag,
+            updatedAt: nextUpdatedAt,
+            savedAt: Date.now(),
+            state: cols,
+          });
         } else {
           // Seed initial collections to KV/D1 backend on first run
           const seedRes = await fetch('/api/state', {
@@ -900,7 +1072,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setSyncStatus('syncing');
     };
     onPersistSuccessHandler = (_key, nextVersion) => {
-      if (nextVersion) commitVersion(nextVersion);
+      if (nextVersion) commitVersion(nextVersion, { stateEtag: '' });
       if (pendingPersists.size === 0 && persistTimers.size === 0) {
         setSyncStatus('synced');
         setLastSyncedAt(new Date().toISOString());
@@ -918,34 +1090,50 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       flushPendingPersists(true);
     };
 
+    let pollInterval: number | null = null;
+    const stopPolling = () => {
+      if (pollInterval !== null) {
+        window.clearInterval(pollInterval);
+        pollInterval = null;
+      }
+    };
+    const startPolling = () => {
+      stopPolling();
+      if (document.hidden) return;
+      // Lightweight version polling every 25s while tab is active
+      pollInterval = window.setInterval(() => {
+        if (!document.hidden && hasInitializedFromApi.current) {
+          void checkServerVersion();
+        }
+      }, 25_000);
+    };
+
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
+      if (document.hidden || document.visibilityState === 'hidden') {
+        stopPolling();
         flushPendingPersists(true);
         return;
       }
-      if (document.visibilityState === 'visible' && hasInitializedFromApi.current) {
+      if (hasInitializedFromApi.current) {
         void checkServerVersion();
       }
+      startPolling();
     };
 
     const handleFocus = () => {
-      if (hasInitializedFromApi.current && Date.now() - lastRemoteFetchAtRef.current > 4_000) {
+      if (!document.hidden && hasInitializedFromApi.current && Date.now() - lastRemoteFetchAtRef.current > 4_000) {
         void checkServerVersion();
       }
     };
 
     const handleOnline = () => {
       if (hasInitializedFromApi.current && pendingPersists.size === 0) {
-        void refreshStateFromServer(true);
+        void refreshStateFromServer(false);
       }
+      startPolling();
     };
 
-    // Lightweight version polling every 30s while tab is visible
-    const pollInterval = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && hasInitializedFromApi.current) {
-        void checkServerVersion();
-      }
-    }, 30_000);
+    startPolling();
 
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('beforeunload', handlePageHide);
@@ -954,7 +1142,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     window.addEventListener('online', handleOnline);
 
     return () => {
-      window.clearInterval(pollInterval);
+      stopPolling();
       onPersistStartHandler = null;
       onPersistSuccessHandler = null;
       onPersistErrorHandler = null;
@@ -2201,51 +2389,94 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const doc = spDocuments.find((s) => s.id === id);
     if (!doc) return;
 
-    const updatedDoc: SpDocument = {
-      ...doc,
-      status,
-      verificationNotes: notes || doc.verificationNotes,
-      verifiedBy: currentUser ? currentUser.fullName : 'Admin PAC',
-      verifiedAt: new Date().toISOString().split('T')[0],
-    };
-
-    setSpDocuments((prev) => prev.map((s) => (s.id === id ? updatedDoc : s)));
-
-    // Update corresponding unit SP status
-    setUnits((prev) =>
-      prev.map((u) => {
-        if (u.id === doc.unitId) {
-          return {
-            ...u,
-            spIpnuStatus: doc.organization === 'IPNU' ? status : u.spIpnuStatus,
-            spIppnuStatus: doc.organization === 'IPPNU' ? status : u.spIppnuStatus,
-            spIpnuNumber: doc.organization === 'IPNU' ? doc.spNumber : u.spIpnuNumber,
-            spIppnuNumber: doc.organization === 'IPPNU' ? doc.spNumber : u.spIppnuNumber,
-            spValidUntil: doc.validUntil,
-            lastUpdated: new Date().toISOString().split('T')[0],
+    const applyVerifiedLocally = (serverItem?: any, serverNotif?: any) => {
+      const updatedDoc: SpDocument = serverItem
+        ? normalizeSpDocument(serverItem)
+        : {
+            ...doc,
+            status,
+            verificationNotes: notes || doc.verificationNotes,
+            verifiedBy: currentUser ? currentUser.fullName : 'Admin PAC',
+            verifiedAt: new Date().toISOString().split('T')[0],
           };
-        }
-        return u;
-      })
-    );
 
-    // Notify unit user
-    const notif: SystemNotification = {
-      id: 'notif-' + Date.now(),
-      title: `Status Dokumen SP: ${status === 'AKTIF' ? 'Disetujui' : 'Perlu Perbaikan'}`,
-      message: `Pengajuan SP ${doc.organization} (${doc.unitName}) telah ${
-        status === 'AKTIF' ? 'diverifikasi dan berstatus AKTIF' : 'ditolak/memerlukan revisi: ' + (notes || '')
-      }`,
-      type: status === 'AKTIF' ? 'success' : 'error',
-      timestamp: new Date().toISOString().replace('T', ' ').substring(0, 16),
-      isRead: false,
-      targetUnitId: doc.unitId,
-      actionLink: 'sp',
+      if (serverItem) {
+        lastRemoteRef.current.spDocs = spDocuments.map((s) => (s.id === id ? updatedDoc : s));
+        setSpDocuments(lastRemoteRef.current.spDocs as SpDocument[]);
+      } else {
+        setSpDocuments((prev) => prev.map((s) => (s.id === id ? updatedDoc : s)));
+      }
+
+      // Update corresponding unit SP status
+      setUnits((prev) =>
+        prev.map((u) => {
+          if (u.id === doc.unitId) {
+            return {
+              ...u,
+              spIpnuStatus: doc.organization === 'IPNU' ? updatedDoc.status : u.spIpnuStatus,
+              spIppnuStatus: doc.organization === 'IPPNU' ? updatedDoc.status : u.spIppnuStatus,
+              spIpnuNumber: doc.organization === 'IPNU' ? doc.spNumber : u.spIpnuNumber,
+              spIppnuNumber: doc.organization === 'IPPNU' ? doc.spNumber : u.spIppnuNumber,
+              spValidUntil: doc.validUntil,
+              lastUpdated: new Date().toISOString().split('T')[0],
+            };
+          }
+          return u;
+        })
+      );
+
+      const notif: SystemNotification = serverNotif
+        ? {
+            id: String(serverNotif.id || 'notif-' + Date.now()),
+            title: String(serverNotif.title || `Status Dokumen SP: ${updatedDoc.status}`),
+            message: String(serverNotif.message || ''),
+            type: updatedDoc.status === 'AKTIF' ? 'success' : 'error',
+            timestamp: String(
+              serverNotif.timestamp ||
+                serverNotif.createdAt?.replace('T', ' ').substring(0, 16) ||
+                new Date().toISOString().replace('T', ' ').substring(0, 16)
+            ),
+            isRead: false,
+            targetUnitId: serverNotif.targetUnitId || doc.unitId,
+            actionLink: 'sp',
+          }
+        : {
+            id: 'notif-' + Date.now(),
+            title: `Status Dokumen SP: ${status === 'AKTIF' ? 'Disetujui' : 'Perlu Perbaikan'}`,
+            message: `Pengajuan SP ${doc.organization} (${doc.unitName}) telah ${
+              status === 'AKTIF' ? 'diverifikasi dan berstatus AKTIF' : 'ditolak/memerlukan revisi: ' + (notes || '')
+            }`,
+            type: status === 'AKTIF' ? 'success' : 'error',
+            timestamp: new Date().toISOString().replace('T', ' ').substring(0, 16),
+            isRead: false,
+            targetUnitId: doc.unitId,
+            actionLink: 'sp',
+          };
+
+      if (serverNotif) {
+        const nextNotifs = [notif, ...notifications.filter((n) => n.id !== notif.id)];
+        lastRemoteRef.current.notifications = nextNotifs;
+        setNotifications(nextNotifs);
+      } else {
+        setNotifications((prev) => [notif, ...prev]);
+      }
+
+      logActivity('Verifikasi Dokumen SP', `${doc.unitName} - ${updatedDoc.status}`, notes);
+      showToast(`Dokumen SP berhasil diverifikasi (${updatedDoc.status})`, 'success');
     };
-    setNotifications((prev) => [notif, ...prev]);
 
-    logActivity('Verifikasi Dokumen SP', `${doc.unitName} - ${status}`, notes);
-    showToast(`Dokumen SP berhasil diverifikasi (${status})`, 'success');
+    if (currentUserRef.current || activeServerSessionToken) {
+      void verifyItem('sp-docs', id, status, notes).then((res) => {
+        if (res.ok) {
+          applyVerifiedLocally(res.item, res.notification);
+          return;
+        }
+        showToast(res.error || 'Gagal memverifikasi dokumen SP di server.', 'error');
+      });
+      return;
+    }
+
+    applyVerifiedLocally();
   };
 
   const deleteSpDocument = (id: string) => {
@@ -2695,6 +2926,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         lastSyncedAt,
         forceSyncFromServer,
         checkServerVersion,
+        saveCollectionPatch,
+        verifyItem,
         login,
         loginWithGoogle,
         quickLogin,

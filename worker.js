@@ -40,12 +40,83 @@ const LAYOUT_PATHS = new Set([
   "/api/state/display-order",
 ]);
 
+const META_STATE_KEY = "__meta_state_version";
+const MAX_COLLECTION_BYTES = 2 * 1024 * 1024; // 2 MB per koleksi (batas aman D1)
+
+const PRESERVED_BRANDING_KEYS = [
+  "logo",
+  "logoUrl",
+  "logoFileId",
+  "logoViewUrl",
+  "logoDownloadUrl",
+  "siteLogo",
+  "brandLogo",
+  "headerLogo",
+  "heroLogo",
+  "favicon",
+  "faviconUrl",
+  "bannerUrl",
+  "appLogo",
+  "orgLogo",
+  "logoIpnu",
+  "logoIppnu",
+  "logoPac",
+];
+
+const BRANDING_URL_KEYS = new Set([
+  "logoUrl",
+  "logoViewUrl",
+  "logoDownloadUrl",
+  "faviconUrl",
+  "bannerUrl",
+  "siteLogo",
+  "brandLogo",
+  "headerLogo",
+  "heroLogo",
+  "appLogo",
+  "orgLogo",
+  "logo",
+  "favicon",
+  "logoIpnu",
+  "logoIppnu",
+  "logoPac",
+]);
+
+const VERIFICATION_TYPE_MAP = {
+  sp: "spDocs",
+  spdoc: "spDocs",
+  spdocs: "spDocs",
+  "sp-doc": "spDocs",
+  "sp-docs": "spDocs",
+  member: "members",
+  members: "members",
+  anggota: "members",
+  officer: "officers",
+  officers: "officers",
+  pengurus: "officers",
+  activity: "activities",
+  activities: "activities",
+  kegiatan: "activities",
+  unit: "units",
+  units: "units",
+  ranting: "units",
+  pk: "units",
+};
+
 function getKv(env) {
   return env?.SETTINGS_KV || env?.PAC_KV;
 }
 
 function getD1(env) {
   return env?.DB || env?.PAC_D1;
+}
+
+function normalizePathname(rawPathname) {
+  const clean = String(rawPathname || "/");
+  if (clean.length > 1 && clean.endsWith("/")) {
+    return clean.replace(/\/+$/, "") || "/";
+  }
+  return clean;
 }
 
 function safeDecodeParam(raw) {
@@ -203,15 +274,37 @@ function validateUsersMutationBySession(incomingUsers, existingUsers, session) {
   return { ok: true };
 }
 
+function getAllowedOrigins(request, env) {
+  const reqUrl = new URL(request.url);
+  const set = new Set([reqUrl.origin]);
+  const raw = String(env?.ALLOWED_ORIGIN || "").trim();
+  if (raw) {
+    for (const part of raw.split(",")) {
+      const clean = part.trim();
+      if (clean && clean !== "*") set.add(clean);
+    }
+  }
+  return set;
+}
+
+function isOriginAllowedForMutation(request, env) {
+  const origin = request.headers.get("Origin");
+  if (!origin) return true;
+  const allowed = getAllowedOrigins(request, env);
+  return allowed.has(origin);
+}
+
 function buildCorsHeaders(request, env, cacheControl = "no-store") {
   const reqUrl = new URL(request.url);
   const origin = request.headers.get("Origin") || "";
-  const allowedOrigin = env?.ALLOWED_ORIGIN || reqUrl.origin;
+  const allowed = getAllowedOrigins(request, env);
+  const allowOrigin = origin && allowed.has(origin) ? origin : reqUrl.origin;
   return {
     "Content-Type": "application/json; charset=utf-8",
-    "Access-Control-Allow-Origin": origin && (origin === allowedOrigin || origin === reqUrl.origin) ? origin : reqUrl.origin,
+    "Access-Control-Allow-Origin": allowOrigin,
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With, X-Admin-Reset-Token, If-None-Match",
+    "Access-Control-Expose-Headers": "ETag, X-State-Version, X-State-Updated-At, X-Cache",
     "Access-Control-Allow-Credentials": "true",
     "Vary": "Origin",
     "Cache-Control": cacheControl,
@@ -417,7 +510,164 @@ function slugifyId(value) {
 
 function getRecordScopeId(record) {
   if (!record || typeof record !== "object") return "";
-  return String(record.unitId || record.ranting_id || record.unit_id || record.targetUnitId || "").trim();
+  return String(
+    record.scopeId ||
+      record.unitId ||
+      record.targetUnitId ||
+      record.ranting_id ||
+      record.unit_id ||
+      ""
+  ).trim();
+}
+
+function scopesMatch(a, b) {
+  const sa = String(a || "").trim();
+  const sb = String(b || "").trim();
+  if (!sa || !sb) return false;
+  if (sa === sb) return true;
+  const slugA = slugifyId(sa);
+  const slugB = slugifyId(sb);
+  return Boolean(slugA && slugB && slugA === slugB);
+}
+
+function isSafeHttpUrl(raw, allowDataImage = false) {
+  const value = String(raw || "").trim();
+  if (!value) return false;
+  if (value.startsWith("/") && !value.startsWith("//")) return true;
+  if (allowDataImage && /^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);base64,/i.test(value)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeUrl(raw, allowDataImage = false) {
+  const value = String(raw || "").trim();
+  if (!value) return "";
+  return isSafeHttpUrl(value, allowDataImage) ? value : "";
+}
+
+function isAllowedGasUrl(raw) {
+  try {
+    const parsed = new URL(String(raw || "").trim());
+    if (parsed.protocol !== "https:") return false;
+    return (
+      parsed.hostname === "script.google.com" ||
+      parsed.hostname === "script.googleusercontent.com"
+    );
+  } catch {
+    return false;
+  }
+}
+
+function parseEtagMatches(headerValue, currentEtag) {
+  if (!headerValue || !currentEtag) return false;
+  const normalize = (tag) => String(tag || "").trim().replace(/^W\//i, "");
+  const target = normalize(currentEtag);
+  return String(headerValue)
+    .split(",")
+    .some((part) => {
+      const clean = part.trim();
+      return clean === "*" || normalize(clean) === target;
+    });
+}
+
+function parseNumericVersion(v) {
+  const clean = String(v || "").trim();
+  if (!/^\d+$/.test(clean)) return 0;
+  const n = Number(clean);
+  return Number.isSafeInteger(n) && n >= 0 ? n : 0;
+}
+
+function normalizeSpStatus(rawStatus, fallback = "PENDING") {
+  const clean = String(rawStatus || "").trim().toUpperCase();
+  if (
+    clean === "VERIFIED" ||
+    clean === "APPROVED" ||
+    clean === "APPROVE" ||
+    clean === "VERIFY" ||
+    clean === "AKTIF" ||
+    clean === "ACTIVE" ||
+    clean === "DISETUJUI"
+  ) {
+    return "VERIFIED";
+  }
+  if (
+    clean === "REJECTED" ||
+    clean === "REJECT" ||
+    clean === "DITOLAK" ||
+    clean === "TOLAK"
+  ) {
+    return "REJECTED";
+  }
+  if (
+    clean === "PENDING" ||
+    clean === "MENUNGGU_VERIFIKASI" ||
+    clean === "MENUNGGU" ||
+    clean === "REVISION" ||
+    clean === "REVISE" ||
+    clean === "REVISI" ||
+    clean === "PERLU_REVISI" ||
+    clean === "NEEDS_REVISION"
+  ) {
+    return "PENDING";
+  }
+  return fallback;
+}
+
+function parseVerificationAction(raw) {
+  const clean = String(raw || "").trim().toLowerCase();
+  if (["approve", "approved", "verify", "verified", "aktif", "active", "disetujui"].includes(clean)) {
+    return {
+      action: "approve",
+      status: "VERIFIED",
+      verificationStatus: "VERIFIED",
+      spStatus: "AKTIF",
+      needsRevision: false,
+      label: "Disetujui",
+    };
+  }
+  if (["reject", "rejected", "tolak", "ditolak"].includes(clean)) {
+    return {
+      action: "reject",
+      status: "REJECTED",
+      verificationStatus: "REJECTED",
+      spStatus: "DITOLAK",
+      needsRevision: false,
+      label: "Ditolak",
+    };
+  }
+  if (["revision", "revise", "revisi", "perlu_revisi", "needs_revision"].includes(clean)) {
+    return {
+      action: "revision",
+      status: "PENDING",
+      verificationStatus: "REVISION",
+      spStatus: "PERLU_REVISI",
+      needsRevision: true,
+      label: "Perlu Revisi",
+    };
+  }
+  if (["pending", "menunggu", "menunggu_verifikasi"].includes(clean)) {
+    return {
+      action: "pending",
+      status: "PENDING",
+      verificationStatus: "PENDING",
+      spStatus: "MENUNGGU_VERIFIKASI",
+      needsRevision: false,
+      label: "Menunggu Verifikasi",
+    };
+  }
+  return null;
+}
+
+function createHttpError(status, message) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
 }
 
 async function ensureD1Tables(env) {
@@ -470,10 +720,108 @@ async function readCol(env, key) {
   return null;
 }
 
+async function getStateMeta(env) {
+  const d1 = getD1(env);
+  const kv = getKv(env);
+
+  const [d1Meta, kvVersion, kvUpdatedAt] = await Promise.all([
+    d1
+      ? (async () => {
+          try {
+            const row = await d1
+              .prepare("SELECT data_json, updated_at FROM app_state_collections WHERE collection_key = ?")
+              .bind(META_STATE_KEY)
+              .first();
+            if (!row?.data_json) return null;
+            const parsed = JSON.parse(row.data_json);
+            return {
+              version: String(parsed?.version || "0"),
+              updatedAt: String(parsed?.updatedAt || row.updated_at || ""),
+            };
+          } catch {
+            return null;
+          }
+        })()
+      : Promise.resolve(null),
+    kv ? kv.get("state_version").catch(() => null) : Promise.resolve(null),
+    kv ? kv.get("state_updated_at").catch(() => null) : Promise.resolve(null),
+  ]);
+
+  const d1VerNum = parseNumericVersion(d1Meta?.version);
+  const kvVerNum = parseNumericVersion(kvVersion);
+
+  if (d1Meta && d1VerNum >= kvVerNum) {
+    return {
+      version: d1Meta.version || "0",
+      updatedAt: d1Meta.updatedAt || kvUpdatedAt || new Date(0).toISOString(),
+    };
+  }
+  if (kvVersion) {
+    return {
+      version: String(kvVersion),
+      updatedAt: kvUpdatedAt || d1Meta?.updatedAt || new Date(0).toISOString(),
+    };
+  }
+  return {
+    version: "0",
+    updatedAt: new Date(0).toISOString(),
+  };
+}
+
+async function bumpStateVersion(env) {
+  const current = await getStateMeta(env);
+  const prevNum = parseNumericVersion(current.version);
+  const nextNum = Math.max(Date.now(), prevNum + 1);
+  const version = String(nextNum);
+  const updatedAt = new Date().toISOString();
+  const metaJson = JSON.stringify({ version, updatedAt });
+
+  const d1 = getD1(env);
+  const kv = getKv(env);
+  const tasks = [];
+
+  if (d1) {
+    tasks.push(
+      (async () => {
+        await ensureD1Tables(env);
+        await d1
+          .prepare(
+            `INSERT INTO app_state_collections (collection_key, data_json, updated_at)
+             VALUES (?, ?, ?)
+             ON CONFLICT(collection_key) DO UPDATE SET
+               data_json = excluded.data_json,
+               updated_at = excluded.updated_at`
+          )
+          .bind(META_STATE_KEY, metaJson, updatedAt)
+          .run();
+      })()
+    );
+  }
+  if (kv) {
+    tasks.push(kv.put("state_version", version));
+    tasks.push(kv.put("state_updated_at", updatedAt));
+  }
+
+  await Promise.allSettled(tasks);
+  return { version, updatedAt };
+}
+
 async function writeCol(env, key, value, options = {}) {
   const serialized = JSON.stringify(value);
+  const byteSize = new TextEncoder().encode(serialized).length;
+  if (byteSize > MAX_COLLECTION_BYTES) {
+    throw createHttpError(
+      413,
+      `Ukuran koleksi "${key}" melebihi batas (${Math.round(byteSize / 1024)} KB). Gunakan /api/media/upload untuk foto/logo/dokumen.`
+    );
+  }
+
   const kv = getKv(env);
   const d1 = getD1(env);
+  const nowIso = new Date().toISOString();
+  let wroteD1 = false;
+  let wroteKv = false;
+  let lastError = null;
 
   if (d1) {
     try {
@@ -481,27 +829,332 @@ async function writeCol(env, key, value, options = {}) {
       await d1
         .prepare(
           `INSERT INTO app_state_collections (collection_key, data_json, updated_at)
-           VALUES (?, ?, datetime('now'))
+           VALUES (?, ?, ?)
            ON CONFLICT(collection_key) DO UPDATE SET
              data_json = excluded.data_json,
-             updated_at = datetime('now')`
+             updated_at = excluded.updated_at`
         )
-        .bind(key, serialized)
+        .bind(key, serialized, nowIso)
         .run();
-    } catch {
-      // fallback ke KV
+      wroteD1 = true;
+    } catch (err) {
+      lastError = err;
     }
   }
 
   if (kv) {
-    await kv.put(`col:${key}`, serialized);
-    if (key === "users" || env?.PAC_KV) {
-      await kv.put(`pac_state:${key}`, serialized);
-    }
-    if (!options?.skipVersionBump) {
-      await kv.put("state_version", String(Date.now()));
+    try {
+      await kv.put(`col:${key}`, serialized);
+      if (key === "users" || env?.PAC_KV) {
+        await kv.put(`pac_state:${key}`, serialized);
+      }
+      wroteKv = true;
+    } catch (err) {
+      lastError = lastError || err;
     }
   }
+
+  if (!wroteD1 && !wroteKv) {
+    throw createHttpError(500, lastError?.message || `Gagal menyimpan koleksi "${key}" ke D1 maupun KV.`);
+  }
+
+  if (!options?.skipVersionBump) {
+    return bumpStateVersion(env);
+  }
+  return null;
+}
+
+async function writeMultipleCols(env, entries) {
+  const savedKeys = [];
+  for (const [key, value] of entries) {
+    await writeCol(env, key, value, { skipVersionBump: true });
+    savedKeys.push(key);
+  }
+  if (savedKeys.length === 0) {
+    const meta = await getStateMeta(env);
+    return { ...meta, savedKeys };
+  }
+  const meta = await bumpStateVersion(env);
+  return { ...meta, savedKeys };
+}
+
+function mergeSettings(existing, incoming, options = {}) {
+  const prev = existing && typeof existing === "object" && !Array.isArray(existing) ? existing : {};
+  const next = incoming && typeof incoming === "object" && !Array.isArray(incoming) ? incoming : {};
+  const clearSet = new Set(Array.isArray(options.clearFields) ? options.clearFields.map(String) : []);
+
+  const merged = options.replaceSettings ? {} : { ...prev };
+  for (const [k, v] of Object.entries(next)) {
+    if (v === undefined) continue;
+    if (BRANDING_URL_KEYS.has(k)) {
+      if (v === null || v === "") {
+        if (options.replaceSettings || clearSet.has(k)) {
+          merged[k] = "";
+        } else if (prev[k]) {
+          merged[k] = prev[k];
+        } else {
+          merged[k] = "";
+        }
+        continue;
+      }
+      const safe = sanitizeUrl(v, true);
+      if (safe) {
+        merged[k] = safe;
+      }
+      continue;
+    }
+    merged[k] = v;
+  }
+
+  if (!options.replaceSettings) {
+    for (const bk of PRESERVED_BRANDING_KEYS) {
+      if (clearSet.has(bk)) continue;
+      if ((merged[bk] === undefined || merged[bk] === null || merged[bk] === "") && prev[bk]) {
+        merged[bk] = prev[bk];
+      }
+    }
+  }
+
+  return merged;
+}
+
+function normalizeSpDocRecord(doc, existingDoc = null, options = {}) {
+  const src = doc && typeof doc === "object" ? doc : {};
+  const prev = existingDoc && typeof existingDoc === "object" ? existingDoc : null;
+  const nowIso = new Date().toISOString();
+
+  const resolvedScope = String(
+    options.forceScopeId ||
+      getRecordScopeId(src) ||
+      getRecordScopeId(prev) ||
+      ""
+  ).trim();
+
+  const rawUrl = src.url || src.fileUrl || prev?.url || prev?.fileUrl || "";
+  const safeUrl = sanitizeUrl(rawUrl, false);
+  const rawViewUrl = src.viewUrl || prev?.viewUrl || safeUrl || "";
+  const safeViewUrl = sanitizeUrl(rawViewUrl, false) || safeUrl;
+  const rawDownloadUrl = src.downloadUrl || prev?.downloadUrl || "";
+  const safeDownloadUrl = sanitizeUrl(rawDownloadUrl, false);
+
+  const prevStatus = normalizeSpStatus(prev?.status || prev?.verificationStatus, "PENDING");
+  let nextStatus = normalizeSpStatus(src.status || src.verificationStatus, prevStatus);
+  if (!options.isAdmin) {
+    if (!prev) {
+      nextStatus = "PENDING";
+    } else if (prevStatus !== "VERIFIED" && nextStatus === "VERIFIED") {
+      nextStatus = prevStatus;
+    }
+  }
+
+  const normalized = {
+    ...(prev || {}),
+    ...src,
+    id: String(src.id || prev?.id || `sp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`).trim(),
+    scopeId: resolvedScope,
+    unitId: resolvedScope || src.unitId || prev?.unitId || "",
+    targetUnitId: resolvedScope || src.targetUnitId || prev?.targetUnitId || "",
+    fileId: String(src.fileId ?? prev?.fileId ?? "").trim() || undefined,
+    url: safeUrl,
+    fileUrl: safeUrl,
+    viewUrl: safeViewUrl,
+    downloadUrl: safeDownloadUrl || undefined,
+    mimeType: String(src.mimeType ?? prev?.mimeType ?? "").trim() || undefined,
+    fileName: String(src.fileName ?? prev?.fileName ?? "").trim() || undefined,
+    fileSize: src.fileSize ?? prev?.fileSize,
+    status: nextStatus,
+    verificationStatus: src.verificationStatus || prev?.verificationStatus || nextStatus,
+    createdAt: prev?.createdAt || src.createdAt || nowIso,
+    updatedAt: nowIso,
+  };
+
+  if (src.ranting_id !== undefined || prev?.ranting_id !== undefined) {
+    normalized.ranting_id = resolvedScope || src.ranting_id || prev?.ranting_id;
+  }
+  if (src.unit_id !== undefined || prev?.unit_id !== undefined) {
+    normalized.unit_id = resolvedScope || src.unit_id || prev?.unit_id;
+  }
+
+  return normalized;
+}
+
+function mergeArrayById(existingList, incomingList, normalizer) {
+  const prevArr = Array.isArray(existingList) ? existingList : [];
+  const nextArr = Array.isArray(incomingList) ? incomingList : [];
+  const byId = new Map();
+  const order = [];
+
+  for (const item of prevArr) {
+    if (!item || typeof item !== "object") continue;
+    const id = String(item.id || "").trim();
+    if (id) {
+      byId.set(id, item);
+      order.push(id);
+    }
+  }
+
+  const extras = [];
+  for (const item of nextArr) {
+    if (!item || typeof item !== "object") continue;
+    const id = String(item.id || "").trim();
+    if (id) {
+      const prev = byId.get(id) || null;
+      const merged = normalizer ? normalizer(item, prev) : { ...(prev || {}), ...item };
+      if (!byId.has(id)) order.push(id);
+      byId.set(id, merged);
+    } else {
+      extras.push(normalizer ? normalizer(item, null) : item);
+    }
+  }
+
+  return [...order.map((id) => byId.get(id)).filter(Boolean), ...extras];
+}
+
+function mergeBranchScopedCollection(key, existing, incoming, session, method, options = {}) {
+  const prevArr = Array.isArray(existing) ? existing : [];
+  const nextArr = Array.isArray(incoming) ? incoming : [];
+  const admin = isAdmin(session);
+  const isPatch = method === "PATCH";
+
+  if (admin) {
+    if (key === "spDocs") {
+      if (isPatch) {
+        return mergeArrayById(prevArr, nextArr, (item, prev) =>
+          normalizeSpDocRecord(item, prev, { isAdmin: true })
+        );
+      }
+      if (nextArr.length === 0 && prevArr.length > 0 && !options.allowEmpty) {
+        return prevArr;
+      }
+      const prevById = new Map();
+      for (const p of prevArr) {
+        if (p && p.id) prevById.set(String(p.id), p);
+      }
+      return nextArr
+        .filter((item) => item && typeof item === "object")
+        .map((item) => {
+          const prev = item.id ? prevById.get(String(item.id)) || null : null;
+          return normalizeSpDocRecord(item, prev, { isAdmin: true });
+        });
+    }
+
+    if (isPatch) {
+      return mergeArrayById(prevArr, nextArr);
+    }
+    if (nextArr.length === 0 && prevArr.length > 0 && !options.allowEmpty) {
+      return prevArr;
+    }
+    return nextArr;
+  }
+
+  // Operator Ranting / PK: hanya boleh mengubah data milik scopeId sendiri
+  const scopeId = String(session?.scopeId || "").trim();
+  if (!scopeId) {
+    throw createHttpError(403, "Akses ditolak (403): Akun Ranting/PK belum memiliki scopeId unit.");
+  }
+
+  const recordInScope = (r) =>
+    key === "units" ? scopesMatch(r?.id, scopeId) : scopesMatch(getRecordScopeId(r), scopeId);
+
+  const others = prevArr.filter((r) => !recordInScope(r));
+  const ownExisting = prevArr.filter((r) => recordInScope(r));
+  const ownExistingById = new Map();
+  for (const r of ownExisting) {
+    if (r && r.id) ownExistingById.set(String(r.id), r);
+  }
+
+  const ownIncoming = nextArr
+    .filter((item) => item && typeof item === "object")
+    .filter((item) => {
+      if (key === "units") {
+        const recId = String(item.id || "").trim();
+        return !recId || scopesMatch(recId, scopeId);
+      }
+      const recScope = getRecordScopeId(item);
+      return !recScope || scopesMatch(recScope, scopeId);
+    })
+    .map((item) => {
+      const prev = item.id ? ownExistingById.get(String(item.id)) || null : null;
+      if (key === "spDocs") {
+        return normalizeSpDocRecord(item, prev, {
+          forceScopeId: scopeId,
+          isAdmin: false,
+        });
+      }
+      if (key === "units") {
+        return {
+          ...(prev || {}),
+          ...item,
+          id: prev?.id || scopeId,
+          scopeId: prev?.scopeId || scopeId,
+        };
+      }
+      return {
+        ...(prev || {}),
+        ...item,
+        scopeId,
+        unitId: scopeId,
+        targetUnitId: scopeId,
+      };
+    });
+
+  if (isPatch) {
+    const mergedOwn = mergeArrayById(ownExisting, ownIncoming);
+    return [...others, ...mergedOwn];
+  }
+
+  return [...others, ...ownIncoming];
+}
+
+function mergeNotificationsCollection(existing, incoming, session, method) {
+  const prevArr = Array.isArray(existing) ? existing : [];
+  const nextArr = Array.isArray(incoming) ? incoming : [];
+  if (!isAdmin(session) || method === "PATCH") {
+    const scopedIncoming = nextArr
+      .filter((n) => n && typeof n === "object")
+      .map((n) => {
+        if (isAdmin(session)) return n;
+        const scopeId = String(session?.scopeId || "").trim();
+        return {
+          ...n,
+          id: n.id || `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          scopeId: n.scopeId || scopeId || undefined,
+          targetUnitId: n.targetUnitId || n.unitId || scopeId || undefined,
+          createdAt: n.createdAt || new Date().toISOString(),
+        };
+      });
+    return mergeArrayById(prevArr, scopedIncoming);
+  }
+  return nextArr;
+}
+
+async function mergeUsersWithExisting(existingUsers, incomingUsers) {
+  const prevArr = Array.isArray(existingUsers) ? existingUsers : [];
+  const prevById = new Map();
+  for (const prev of prevArr) {
+    if (prev && prev.id) prevById.set(String(prev.id), prev);
+  }
+  const result = [];
+  for (const u of incomingUsers) {
+    if (!u || typeof u !== "object") continue;
+    const prev = u.id ? prevById.get(String(u.id)) || null : null;
+    const nextUser = { ...(prev || {}), ...u };
+    const incomingPw = typeof u.password === "string" ? u.password.trim() : "";
+    if (incomingPw) {
+      nextUser.passwordHash = await hashPassword(incomingPw);
+      delete nextUser.password;
+      delete nextUser.password_hash;
+    } else if (prev) {
+      const existingHash = getStoredPassword(prev);
+      if (existingHash) {
+        nextUser.passwordHash = existingHash;
+      }
+      delete nextUser.password;
+      delete nextUser.password_hash;
+    }
+    result.push(nextUser);
+  }
+  return result;
 }
 
 async function revokeUserSessions(env, userId) {
@@ -665,20 +1318,30 @@ function filterCollection(key, data, session) {
   }
   if (isAdmin(session)) return data;
 
-  const scopeId = session.scopeId;
+  const scopeId = String(session.scopeId || "").trim();
   if (!scopeId) return [];
   switch (key) {
     case "units":
-      return data.filter((u) => String(u?.id || "") === scopeId);
+      return data.filter((u) => scopesMatch(u?.id, scopeId));
     case "officers":
     case "members":
     case "spDocs":
     case "activities":
-      return data.filter((r) => getRecordScopeId(r) === scopeId);
+      return data.filter((r) => scopesMatch(getRecordScopeId(r), scopeId));
     case "notifications":
-      return data.filter(
-        (n) => n?.targetRole === "all" || n?.targetUnitId === scopeId || n?.targetRole === session.role
-      );
+      return data.filter((n) => {
+        if (!n || typeof n !== "object") return false;
+        const targetRole = String(n.targetRole || "").trim().toLowerCase();
+        if (targetRole === "all") return true;
+        if (targetRole && (targetRole === String(session.role || "").toLowerCase() || targetRole === session.canonicalRole)) {
+          const nUnit = getRecordScopeId(n);
+          if (!nUnit) return true;
+          return scopesMatch(nUnit, scopeId);
+        }
+        const notifScope = getRecordScopeId(n);
+        if (notifScope && scopesMatch(notifScope, scopeId)) return true;
+        return false;
+      });
     default:
       return data;
   }
@@ -701,13 +1364,178 @@ async function buildStatePayload(env, session) {
   return state;
 }
 
+async function handleVerifyEntity(request, env, session, rawType, rawId) {
+  if (!session) {
+    return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
+  }
+  if (!isAdmin(session)) {
+    return json(request, env, { ok: false, error: "Akses ditolak (403): Hanya Admin/Super Admin yang dapat memverifikasi." }, 403);
+  }
+  if (isSessionReadOnly(session)) {
+    return json(request, env, { ok: false, error: "Akses ditolak (403): Akun Anda dalam mode Baca Saja." }, 403);
+  }
+
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== "object") {
+    return json(request, env, { ok: false, error: "Payload verifikasi tidak valid." }, 400);
+  }
+
+  const cleanType = String(rawType || body.type || "sp-docs").trim().toLowerCase();
+  const collectionKey = VERIFICATION_TYPE_MAP[cleanType];
+  if (!collectionKey) {
+    return json(request, env, { ok: false, error: `Tipe verifikasi "${cleanType}" tidak dikenali.` }, 400);
+  }
+
+  const targetId = safeDecodeParam(rawId || body.id || body.docId || body.recordId);
+  if (!targetId) {
+    return json(request, env, { ok: false, error: "ID item verifikasi wajib diisi." }, 400);
+  }
+
+  const parsedAction = parseVerificationAction(body.action || body.status || body.decision);
+  if (!parsedAction) {
+    return json(
+      request,
+      env,
+      { ok: false, error: "Aksi verifikasi tidak valid. Gunakan: approve/verified, reject/rejected, revision, atau pending." },
+      400
+    );
+  }
+
+  const note = String(body.note ?? body.notes ?? body.verifierNote ?? body.reason ?? "").trim();
+  const nowIso = new Date().toISOString();
+
+  const existingList = (await readCol(env, collectionKey)) || [];
+  if (!Array.isArray(existingList)) {
+    return json(request, env, { ok: false, error: `Koleksi "${collectionKey}" tidak valid.` }, 500);
+  }
+
+  const idx = existingList.findIndex((item) => String(item?.id || "") === targetId);
+  if (idx === -1) {
+    return json(request, env, { ok: false, error: `Data ${collectionKey} dengan ID "${targetId}" tidak ditemukan.` }, 404);
+  }
+
+  const currentItem = existingList[idx];
+  const scopeId = getRecordScopeId(currentItem) || (collectionKey === "units" ? String(currentItem?.id || "") : "");
+  const updatedItem =
+    collectionKey === "spDocs"
+      ? normalizeSpDocRecord(
+          {
+            ...currentItem,
+            status: parsedAction.status,
+            verificationStatus: parsedAction.verificationStatus,
+            spStatus: parsedAction.spStatus,
+            needsRevision: parsedAction.needsRevision,
+            verifiedAt: nowIso,
+            verifiedBy: session.fullName || session.username,
+            verifiedById: session.userId,
+            verifierNote: note || currentItem.verifierNote || "",
+            notes: note || currentItem.notes || "",
+            verificationNotes: note || currentItem.verificationNotes || "",
+            updatedAt: nowIso,
+          },
+          currentItem,
+          { isAdmin: true }
+        )
+      : {
+          ...currentItem,
+          verificationStatus: parsedAction.verificationStatus,
+          status: collectionKey === "units" || collectionKey === "activities" ? currentItem.status : parsedAction.status,
+          needsRevision: parsedAction.needsRevision,
+          verifiedAt: nowIso,
+          verifiedBy: session.fullName || session.username,
+          verifiedById: session.userId,
+          verifierNote: note || currentItem.verifierNote || "",
+          notes: note || currentItem.notes || "",
+          updatedAt: nowIso,
+        };
+
+  const nextList = [...existingList];
+  nextList[idx] = updatedItem;
+
+  const existingNotifs = (await readCol(env, "notifications")) || [];
+  const entityLabel =
+    currentItem.spNumber ||
+    currentItem.fileName ||
+    currentItem.fullName ||
+    currentItem.title ||
+    currentItem.name ||
+    targetId;
+  const notifTitle =
+    collectionKey === "spDocs"
+      ? `Status SP: ${parsedAction.label}`
+      : `Verifikasi ${cleanType}: ${parsedAction.label}`;
+  const notifMessage = note
+    ? `${entityLabel} telah ${parsedAction.label.toLowerCase()} oleh ${session.fullName || session.username}. Catatan: ${note}`
+    : `${entityLabel} telah ${parsedAction.label.toLowerCase()} oleh ${session.fullName || session.username}.`;
+
+  const notification = {
+    id: `notif-ver-${collectionKey}-${targetId}-${Date.now()}`,
+    type: "verification",
+    entityType: collectionKey,
+    entityId: targetId,
+    status: parsedAction.verificationStatus,
+    title: notifTitle,
+    message: notifMessage,
+    note,
+    targetRole: scopeId ? "operator_ranting" : "all",
+    targetUnitId: scopeId || undefined,
+    scopeId: scopeId || undefined,
+    unitName: currentItem.unitName || currentItem.name || undefined,
+    actorId: session.userId,
+    actorName: session.fullName || session.username,
+    read: false,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  const nextNotifs = Array.isArray(existingNotifs)
+    ? [notification, ...existingNotifs.slice(0, 199)]
+    : [notification];
+
+  const writeResult = await writeMultipleCols(env, [
+    [collectionKey, nextList],
+    ["notifications", nextNotifs],
+  ]);
+
+  return json(
+    request,
+    env,
+    {
+      ok: true,
+      version: writeResult.version,
+      updatedAt: writeResult.updatedAt,
+      savedKeys: writeResult.savedKeys,
+      type: cleanType,
+      collection: collectionKey,
+      id: targetId,
+      item: updatedItem,
+      notification,
+    },
+    200,
+    {
+      "Cache-Control": "no-store",
+      "X-State-Version": writeResult.version,
+      "X-State-Updated-At": writeResult.updatedAt,
+      ETag: `"v-${writeResult.version}"`,
+    }
+  );
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const pathname = url.pathname;
+    const pathname = normalizePathname(url.pathname);
 
     if (pathname.startsWith("/api/") && request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: buildCorsHeaders(request, env) });
+    }
+
+    if (
+      pathname.startsWith("/api/") &&
+      ["POST", "PUT", "PATCH", "DELETE"].includes(request.method) &&
+      !isOriginAllowedForMutation(request, env)
+    ) {
+      return json(request, env, { ok: false, error: "Origin permintaan tidak diizinkan (403)." }, 403);
     }
 
     try {
@@ -852,6 +1680,9 @@ export default {
         if (!gasUrl || !gasSecret) {
           return json(request, env, { ok: false, error: "GAS_UPLOAD_URL atau GAS_UPLOAD_SECRET belum diatur." }, 503);
         }
+        if (!isAllowedGasUrl(gasUrl)) {
+          return json(request, env, { ok: false, error: "Konfigurasi GAS_UPLOAD_URL tidak valid (wajib HTTPS script.google.com)." }, 503);
+        }
         let form;
         try {
           form = await request.formData();
@@ -879,7 +1710,10 @@ export default {
           "application/pdf": "pdf",
         };
         const ext = extMap[mime];
-        const allowedExt = folder === "sp-docs" ? new Set(["pdf", "jpg", "png", "webp"]) : new Set(["webp", "jpg", "png"]);
+        const allowedExt =
+          folder === "sp-docs"
+            ? new Set(["pdf", "jpg", "png", "webp"])
+            : new Set(["webp", "jpg", "png"]);
         if (!ext || !allowedExt.has(ext)) {
           return json(request, env, { ok: false, error: "Tipe file tidak diizinkan." }, 400);
         }
@@ -892,7 +1726,12 @@ export default {
         for (let i = 0; i < buf.length; i += 0x8000) {
           binary += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
         }
-        const scopePart = isAdmin(session) ? "shared" : slugifyId(session.scopeId || "unit") || "unit";
+        const requestedScope = isAdmin(session) ? slugifyId(form.get("scopeId") || "") : "";
+        const scopePart = isAdmin(session)
+          ? requestedScope || "shared"
+          : slugifyId(session.scopeId || "unit") || "unit";
+        const filename = `${scopePart}-${entityId}-${Date.now()}.${ext}`;
+
         const gasRes = await fetch(gasUrl, {
           method: "POST",
           redirect: "follow",
@@ -902,7 +1741,7 @@ export default {
             folder,
             scopePart,
             entityId,
-            filename: `${scopePart}-${entityId}-${Date.now()}.${ext}`,
+            filename,
             mimeType: mime,
             base64: btoa(binary),
           }),
@@ -911,24 +1750,42 @@ export default {
         if (!gasRes.ok || !gasData?.ok) {
           return json(request, env, { ok: false, error: gasData?.error || "Gagal upload ke Google Drive." }, 502);
         }
+
+        const safeUrl = sanitizeUrl(gasData.url, false);
+        const safeViewUrl = sanitizeUrl(gasData.viewUrl || gasData.url, false);
+        const safeDownloadUrl = sanitizeUrl(gasData.downloadUrl, false);
         return json(request, env, {
           ok: true,
           fileId: gasData.fileId,
-          url: gasData.url,
-          viewUrl: gasData.viewUrl,
-          downloadUrl: gasData.downloadUrl,
+          url: safeUrl,
+          viewUrl: safeViewUrl,
+          downloadUrl: safeDownloadUrl || undefined,
+          name: gasData.name || file.name || filename,
+          mimeType: gasData.mimeType || mime,
+          size: gasData.size ?? file.size,
           folder,
+          scopePart,
+          visibility: gasData.visibility || (folder === "sp-docs" ? "PRIVATE" : "ANYONE_WITH_LINK"),
+          uploadedAt: gasData.uploadedAt || new Date().toISOString(),
         });
       }
 
-      // 4a. State Version (ringan untuk sync lintas browser)
-      if (pathname === "/api/state/version" && request.method === "GET") {
-        const kv = getKv(env);
-        const version = kv ? (await kv.get("state_version")) || "0" : "0";
-        return json(request, env, { ok: true, version }, 200, {
-          "Cache-Control": "no-store",
-          ETag: `"v-${version}"`,
-        });
+      // 4a. State Version (selalu JSON no-store; tidak pernah jatuh ke SPA fallback)
+      if ((pathname === "/api/version" || pathname === "/api/state/version") && request.method === "GET") {
+        const meta = await getStateMeta(env);
+        const etag = `"v-${meta.version}"`;
+        return json(
+          request,
+          env,
+          { ok: true, version: meta.version, updatedAt: meta.updatedAt },
+          200,
+          {
+            "Cache-Control": "no-store",
+            ETag: etag,
+            "X-State-Version": meta.version,
+            "X-State-Updated-At": meta.updatedAt,
+          }
+        );
       }
 
       // 4b. State Layout (Urutan & Nama Tampil)
@@ -938,68 +1795,152 @@ export default {
           return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
         }
         if (request.method === "GET") {
-          const settings = (await readCol(env, "settings")) || {};
-          const slides = (await readCol(env, "slides")) || [];
-          return json(request, env, { ok: true, settings, slides });
+          const [settings, slides, meta] = await Promise.all([
+            readCol(env, "settings"),
+            readCol(env, "slides"),
+            getStateMeta(env),
+          ]);
+          return json(
+            request,
+            env,
+            {
+              ok: true,
+              version: meta.version,
+              updatedAt: meta.updatedAt,
+              settings: settings || {},
+              slides: slides || [],
+            },
+            200,
+            {
+              "Cache-Control": "private, no-cache",
+              ETag: `"v-${meta.version}"`,
+              "X-State-Version": meta.version,
+              "X-State-Updated-At": meta.updatedAt,
+            }
+          );
         }
         if (!isAdmin(session)) {
           return json(request, env, { ok: false, error: "Akses ditolak (403)." }, 403);
+        }
+        if (isSessionReadOnly(session)) {
+          return json(request, env, { ok: false, error: "Akses ditolak (403): Akun Anda dalam mode Baca Saja." }, 403);
         }
         const body = await request.json().catch(() => null);
         if (!body || typeof body !== "object") {
           return json(request, env, { ok: false, error: "Payload tidak valid." }, 400);
         }
         const payload = body.state && typeof body.state === "object" ? body.state : body;
-        if (payload.settings !== undefined) await writeCol(env, "settings", payload.settings);
-        if (payload.slides !== undefined) await writeCol(env, "slides", payload.slides);
-        const kv = getKv(env);
-        const version = kv ? (await kv.get("state_version")) || String(Date.now()) : String(Date.now());
-        return json(request, env, { ok: true, version });
+        const entries = [];
+        if (payload.settings !== undefined && payload.settings && typeof payload.settings === "object") {
+          const existingSettings = (await readCol(env, "settings")) || {};
+          entries.push([
+            "settings",
+            mergeSettings(existingSettings, payload.settings, {
+              replaceSettings: body.replaceSettings === true,
+              clearFields: body.clearFields,
+            }),
+          ]);
+        }
+        if (payload.slides !== undefined) {
+          if (!Array.isArray(payload.slides)) {
+            return json(request, env, { ok: false, error: "Format slides harus berupa array." }, 400);
+          }
+          entries.push(["slides", payload.slides]);
+        }
+        const writeResult = await writeMultipleCols(env, entries);
+        return json(
+          request,
+          env,
+          {
+            ok: true,
+            version: writeResult.version,
+            updatedAt: writeResult.updatedAt,
+            savedKeys: writeResult.savedKeys,
+          },
+          200,
+          {
+            "Cache-Control": "no-store",
+            ETag: `"v-${writeResult.version}"`,
+            "X-State-Version": writeResult.version,
+            "X-State-Updated-At": writeResult.updatedAt,
+          }
+        );
       }
 
-      // 4c. Edge-cached GET /api/state
+      // 4c. Verifikasi satuan & tersinkron (Admin / Super Admin)
+      const spVerifyMatch = pathname.match(/^\/api\/sp-docs\/([^/]+)\/verify$/);
+      if (spVerifyMatch && ["POST", "PATCH", "PUT"].includes(request.method)) {
+        const session = await getSession(request, env);
+        return handleVerifyEntity(request, env, session, "sp-docs", spVerifyMatch[1]);
+      }
+
+      if (pathname === "/api/sp-docs/verify" && ["POST", "PATCH", "PUT"].includes(request.method)) {
+        const session = await getSession(request, env);
+        return handleVerifyEntity(request, env, session, "sp-docs", null);
+      }
+
+      const genericVerifyMatch = pathname.match(/^\/api\/verifications\/([^/]+)\/([^/]+)$/);
+      if (genericVerifyMatch && ["POST", "PATCH", "PUT"].includes(request.method)) {
+        const session = await getSession(request, env);
+        return handleVerifyEntity(request, env, session, genericVerifyMatch[1], genericVerifyMatch[2]);
+      }
+
+      // 4d. Edge-cached GET /api/state (ETag + private, no-cache selaras versi terbaru)
       if (pathname === "/api/state" && request.method === "GET") {
         const session = await getSession(request, env);
-        const kv = getKv(env);
-        const version = kv ? (await kv.get("state_version")) || "0" : "0";
+        const meta = await getStateMeta(env);
         const authScope = !session
           ? "guest"
           : isAdmin(session)
           ? "admin"
-          : `scope:${session.scopeId || "none"}`;
+          : `scope:${slugifyId(session.scopeId) || "none"}`;
 
-        const etag = `"state-${version}-${authScope}"`;
-        if (request.headers.get("If-None-Match") === etag) {
+        const etag = `"state-${meta.version}-${authScope}"`;
+        const cacheControl = "private, no-cache";
+        if (parseEtagMatches(request.headers.get("If-None-Match"), etag)) {
           return new Response(null, {
             status: 304,
-            headers: buildCorsHeaders(request, env, session ? "private, no-cache" : "public, max-age=30, s-maxage=120"),
+            headers: {
+              ...buildCorsHeaders(request, env, cacheControl),
+              ETag: etag,
+              "X-State-Version": meta.version,
+              "X-State-Updated-At": meta.updatedAt,
+            },
           });
         }
 
         const cache = caches.default;
         const cacheKey = new Request(
-          `${url.origin}/__cache/state?v=${encodeURIComponent(version)}&scope=${encodeURIComponent(authScope)}`,
+          `${url.origin}/__cache/state?v=${encodeURIComponent(meta.version)}&scope=${encodeURIComponent(authScope)}`,
           { method: "GET" }
         );
 
         const cached = await cache.match(cacheKey);
         if (cached) {
           const headers = new Headers(cached.headers);
-          const cors = buildCorsHeaders(request, env, session ? "private, no-cache" : "public, max-age=30, s-maxage=120");
+          const cors = buildCorsHeaders(request, env, cacheControl);
           for (const [k, v] of Object.entries(cors)) headers.set(k, v);
           headers.set("ETag", etag);
-          headers.set("X-State-Version", version);
+          headers.set("X-State-Version", meta.version);
+          headers.set("X-State-Updated-At", meta.updatedAt);
           headers.set("X-Cache", "HIT");
           return new Response(cached.body, { status: 200, headers });
         }
 
         const state = await buildStatePayload(env, session);
-        const payload = { ok: true, version, state };
-        const cacheControl = session ? "private, no-cache" : "public, max-age=30, s-maxage=120";
+        const payload = {
+          ok: true,
+          version: meta.version,
+          updatedAt: meta.updatedAt,
+          role: session ? session.canonicalRole : "public",
+          scopeId: session ? session.scopeId || null : null,
+          state,
+        };
         const res = json(request, env, payload, 200, {
           "Cache-Control": cacheControl,
           ETag: etag,
-          "X-State-Version": version,
+          "X-State-Version": meta.version,
+          "X-State-Updated-At": meta.updatedAt,
           "X-Cache": "MISS",
         });
 
@@ -1007,42 +1948,118 @@ export default {
         return res;
       }
 
-      // 5. PUT / POST / PATCH /api/state (Update koleksi & bump state_version)
+      // 5. PUT / POST / PATCH /api/state (Parsial & penuh, aman untuk settings & spDocs)
       if (pathname === "/api/state" && ["PUT", "POST", "PATCH"].includes(request.method)) {
         const session = await getSession(request, env);
         if (!session) {
           return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
         }
         const body = await request.json().catch(() => null);
-        const incoming = body?.state && typeof body.state === "object" ? body.state : body;
-        if (!incoming || typeof incoming !== "object") {
+        const incoming =
+          body?.state && typeof body.state === "object"
+            ? body.state
+            : body?.collections && typeof body.collections === "object"
+            ? body.collections
+            : body;
+        if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) {
           return json(request, env, { ok: false, error: "Payload state tidak valid." }, 400);
         }
 
+        const writeEntries = [];
+        const options = {
+          replaceSettings: body?.replaceSettings === true,
+          clearFields: body?.clearFields,
+          allowEmpty: body?.allowEmpty === true || body?.forceReplace === true,
+        };
+
         for (const key of STATE_KEYS) {
-          if (!(key in incoming)) continue;
+          if (!Object.prototype.hasOwnProperty.call(incoming, key)) continue;
+          const rawValue = incoming[key];
+          if (rawValue === undefined) continue;
+
           const writeCheck = canSessionWriteCollection(session, key);
           if (!writeCheck.ok) {
             return json(request, env, { ok: false, error: writeCheck.error }, 403);
           }
+
+          if (key === "settings") {
+            if (!rawValue || typeof rawValue !== "object" || Array.isArray(rawValue)) {
+              return json(request, env, { ok: false, error: "Format settings harus berupa objek." }, 400);
+            }
+            const existingSettings = (await readCol(env, "settings")) || {};
+            writeEntries.push([key, mergeSettings(existingSettings, rawValue, options)]);
+            continue;
+          }
+
           if (key === "users") {
             const existingUsers = (await readCol(env, "users")) || [];
-            const valid = validateUsersMutationBySession(incoming.users, existingUsers, session);
+            const valid = validateUsersMutationBySession(rawValue, existingUsers, session);
             if (!valid.ok) {
               return json(request, env, { ok: false, error: valid.error }, 403);
             }
+            const mergedUsers = await mergeUsersWithExisting(existingUsers, rawValue);
+            writeEntries.push([key, mergedUsers]);
+            continue;
           }
-          await writeCol(env, key, incoming[key]);
+
+          if (key === "notifications") {
+            if (!Array.isArray(rawValue)) {
+              return json(request, env, { ok: false, error: "Format notifications harus berupa array." }, 400);
+            }
+            const existingNotifs = (await readCol(env, "notifications")) || [];
+            writeEntries.push([key, mergeNotificationsCollection(existingNotifs, rawValue, session, request.method)]);
+            continue;
+          }
+
+          if (BRANCH_SCOPED_KEYS.has(key)) {
+            if (!Array.isArray(rawValue)) {
+              return json(request, env, { ok: false, error: `Format koleksi "${key}" harus berupa array.` }, 400);
+            }
+            const existingCol = (await readCol(env, key)) || [];
+            const mergedCol = mergeBranchScopedCollection(key, existingCol, rawValue, session, request.method, options);
+            writeEntries.push([key, mergedCol]);
+            continue;
+          }
+
+          if (key === "weights") {
+            if (!rawValue || typeof rawValue !== "object" || Array.isArray(rawValue)) {
+              return json(request, env, { ok: false, error: "Format weights harus berupa objek." }, 400);
+            }
+            const existingWeights = (await readCol(env, "weights")) || {};
+            writeEntries.push([key, request.method === "PATCH" ? { ...existingWeights, ...rawValue } : rawValue]);
+            continue;
+          }
+
+          if (!Array.isArray(rawValue)) {
+            return json(request, env, { ok: false, error: `Format koleksi "${key}" harus berupa array.` }, 400);
+          }
+          writeEntries.push([key, rawValue]);
         }
 
-        const kv = getKv(env);
-        const version = kv ? (await kv.get("state_version")) || String(Date.now()) : String(Date.now());
-        return json(request, env, { ok: true, version });
+        const writeResult = await writeMultipleCols(env, writeEntries);
+        return json(
+          request,
+          env,
+          {
+            ok: true,
+            version: writeResult.version,
+            updatedAt: writeResult.updatedAt,
+            savedKeys: writeResult.savedKeys,
+          },
+          200,
+          {
+            "Cache-Control": "no-store",
+            ETag: `"v-${writeResult.version}"`,
+            "X-State-Version": writeResult.version,
+            "X-State-Updated-At": writeResult.updatedAt,
+          }
+        );
       }
 
       return json(request, env, { ok: false, error: "Endpoint tidak ditemukan." }, 404);
     } catch (err) {
-      return json(request, env, { ok: false, error: err?.message || "Terjadi kesalahan server." }, 500);
+      const status = Number(err?.status) || 500;
+      return json(request, env, { ok: false, error: err?.message || "Terjadi kesalahan server." }, status);
     }
   },
 };
