@@ -198,7 +198,7 @@ function validateUsersMutationBySession(incomingUsers, existingUsers, session) {
   return { ok: true };
 }
 
-function buildCorsHeaders(request, env) {
+function buildCorsHeaders(request, env, cacheControl = "no-store") {
   const reqUrl = new URL(request.url);
   const origin = request.headers.get("Origin") || "";
   const allowedOrigin = env?.ALLOWED_ORIGIN || reqUrl.origin;
@@ -206,18 +206,19 @@ function buildCorsHeaders(request, env) {
     "Content-Type": "application/json; charset=utf-8",
     "Access-Control-Allow-Origin": origin && (origin === allowedOrigin || origin === reqUrl.origin) ? origin : reqUrl.origin,
     "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With, X-Admin-Reset-Token, If-None-Match",
     "Access-Control-Allow-Credentials": "true",
     "Vary": "Origin",
-    "Cache-Control": "no-store",
+    "Cache-Control": cacheControl,
   };
 }
 
-function json(request, env, data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: buildCorsHeaders(request, env),
-  });
+function json(request, env, data, status = 200, extraHeaders = {}) {
+  const headers = {
+    ...buildCorsHeaders(request, env, extraHeaders["Cache-Control"] || "no-store"),
+    ...extraHeaders,
+  };
+  return new Response(JSON.stringify(data), { status, headers });
 }
 
 function bytesToHex(bytes) {
@@ -414,66 +415,6 @@ function getRecordScopeId(record) {
   return String(record.unitId || record.ranting_id || record.unit_id || record.targetUnitId || "").trim();
 }
 
-function normalizeSpDoc(doc) {
-  if (!doc || typeof doc !== "object") return doc;
-  const uid = getRecordScopeId(doc);
-  return {
-    ...doc,
-    unitId: uid,
-    ranting_id: uid,
-    unit_id: uid,
-    unitName: doc.unitName || doc.unit_name || "",
-    spNumber: doc.spNumber || doc.nomor_sp || "",
-    validFrom: doc.validFrom || doc.issueDate || doc.tanggal_terbit || doc.legalizationDate || "",
-    validUntil: doc.validUntil || doc.expiryDate || doc.berlaku_hingga || "",
-    legalizationDate: doc.legalizationDate || doc.issueDate || doc.tanggal_terbit || "",
-    fileUrl: doc.fileUrl || doc.file_url || "",
-    fileName: doc.fileName || doc.file_name || "",
-    verificationNotes: doc.verificationNotes || doc.verification_notes || "",
-  };
-}
-
-function mapD1OfficerRow(row) {
-  if (!row || typeof row !== "object") return row;
-  const uid = String(row.unitId || row.unit_id || row.ranting_id || "").trim();
-  const photo = row.photoUrl || row.photo_url || row.avatar || "";
-  const bio = row.bio || row.description || "";
-  const order = row.orderIndex ?? row.order_index ?? row.displayOrder ?? 1;
-  return {
-    ...row,
-    id: String(row.id || ""),
-    fullName: row.fullName || row.full_name || "",
-    nia: row.nia || "",
-    position: row.position || "Pengurus",
-    department: row.department || "Pengurus Harian",
-    organization: row.organization || "IPNU",
-    phone: row.phone || "",
-    email: row.email || "",
-    photoUrl: photo,
-    avatar: photo,
-    period: row.period || "",
-    status: row.status || "Aktif",
-    unitId: uid || undefined,
-    unitName: row.unitName || row.unit_name || undefined,
-    orderIndex: Number(order) || 1,
-    displayOrder: Number(order) || 1,
-    bio,
-    description: bio,
-  };
-}
-
-function matchesUnit(record, unit) {
-  if (!record || !unit) return false;
-  const rId = getRecordScopeId(record);
-  const uId = String(unit.id || "").trim();
-  if (rId && uId && (rId.toLowerCase() === uId.toLowerCase() || slugifyId(rId) === slugifyId(uId))) {
-    return true;
-  }
-  const rName = String(record.unitName || record.unit_name || record.organizer || "").trim().toLowerCase();
-  const uName = String(unit.name || "").trim().toLowerCase();
-  return !!rName && !!uName && (rName === uName || slugifyId(rName) === slugifyId(uName));
-}
-
 async function ensureD1Tables(env) {
   const d1 = getD1(env);
   if (!d1) return;
@@ -482,28 +423,6 @@ async function ensureD1Tables(env) {
       `CREATE TABLE IF NOT EXISTS app_state_collections (
         collection_key TEXT PRIMARY KEY,
         data_json TEXT NOT NULL,
-        updated_at TEXT DEFAULT (datetime('now'))
-      )`
-    )
-    .run();
-  await d1
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS pac_officers (
-        id TEXT PRIMARY KEY,
-        full_name TEXT NOT NULL,
-        nia TEXT,
-        position TEXT NOT NULL,
-        department TEXT,
-        organization TEXT NOT NULL,
-        phone TEXT,
-        email TEXT,
-        photo_url TEXT,
-        period TEXT,
-        status TEXT DEFAULT 'Aktif',
-        unit_id TEXT,
-        unit_name TEXT,
-        order_index INTEGER DEFAULT 1,
-        bio TEXT,
         updated_at TEXT DEFAULT (datetime('now'))
       )`
     )
@@ -529,7 +448,7 @@ async function readCol(env, key) {
         .first();
       if (row?.data_json) return JSON.parse(row.data_json);
     } catch {
-      // ignore if table absent
+      // fallback ke KV
     }
   }
   const kv = getKv(env);
@@ -546,36 +465,14 @@ async function readCol(env, key) {
   return null;
 }
 
-async function writeCol(env, key, value) {
+async function writeCol(env, key, value, options = {}) {
   const serialized = JSON.stringify(value);
   const kv = getKv(env);
-  if (kv) {
-    await kv.put(`col:${key}`, serialized);
-    if (key === "users" || env?.PAC_KV) {
-      await kv.put(`pac_state:${key}`, serialized);
-    }
-    await kv.put("state_version", String(Date.now()));
-  }
   const d1 = getD1(env);
+
   if (d1) {
     try {
-      await d1
-        .prepare("INSERT OR REPLACE INTO records (id, payload) VALUES (?, ?)")
-        .bind(key, serialized)
-        .run();
-    } catch {
-      // optional backup table
-    }
-    try {
-      await d1
-        .prepare(
-          `CREATE TABLE IF NOT EXISTS app_state_collections (
-            collection_key TEXT PRIMARY KEY,
-            data_json TEXT NOT NULL,
-            updated_at TEXT DEFAULT (datetime('now'))
-          )`
-        )
-        .run();
+      await ensureD1Tables(env);
       await d1
         .prepare(
           `INSERT INTO app_state_collections (collection_key, data_json, updated_at)
@@ -587,7 +484,17 @@ async function writeCol(env, key, value) {
         .bind(key, serialized)
         .run();
     } catch {
-      // KV already saved
+      // fallback ke KV
+    }
+  }
+
+  if (kv) {
+    await kv.put(`col:${key}`, serialized);
+    if (key === "users" || env?.PAC_KV) {
+      await kv.put(`pac_state:${key}`, serialized);
+    }
+    if (!options?.skipVersionBump) {
+      await kv.put("state_version", String(Date.now()));
     }
   }
 }
@@ -609,11 +516,11 @@ async function revokeUserSessions(env, userId) {
             if (kv) await kv.delete(`session:${row.token}`);
           }
         } catch {
-          // ignore malformed row
+          // ignore
         }
       }
     } catch {
-      // ignore if sessions table unavailable
+      // ignore
     }
   }
 }
@@ -772,6 +679,23 @@ function filterCollection(key, data, session) {
   }
 }
 
+async function buildStatePayload(env, session) {
+  const keysToRead = STATE_KEYS.filter((key) => {
+    if (ADMIN_ONLY_KEYS.has(key) && !isAdmin(session)) return false;
+    return true;
+  });
+  const entries = await Promise.all(
+    keysToRead.map(async (key) => {
+      const raw = await readCol(env, key);
+      const filtered = filterCollection(key, raw, session);
+      return [key, filtered === undefined ? [] : filtered];
+    })
+  );
+  const state = {};
+  for (const [k, v] of entries) state[k] = v;
+  return state;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -790,81 +714,67 @@ export default {
         } catch {
           return json(request, env, { ok: false, error: "Format permintaan tidak valid." }, 400);
         }
-        try {
-          const cleanUser = normalizeLoginIdentifier(body?.username || body?.email);
-          const password = String(body?.password ?? "");
-          if (!cleanUser || !password) {
-            return json(request, env, { ok: false, error: "Username dan password wajib diisi." }, 400);
-          }
-          const users = await readCol(env, "users");
-          if (!Array.isArray(users) || users.length === 0) {
-            return json(request, env, { ok: false, error: "Data akun belum tersedia di server." }, 401);
-          }
-          const idx = users.findIndex((u) => matchesUserRecord(u, cleanUser));
-          if (idx === -1) {
-            return json(request, env, { ok: false, error: "Username atau password salah." }, 401);
-          }
-          const user = users[idx];
-          if (isUserAccountDisabled(user)) {
-            return json(request, env, { ok: false, error: "Akun sedang dinonaktifkan." }, 403);
-          }
-          const storedPw = getStoredPassword(user);
-          if (!(await verifyPassword(password, storedPw))) {
-            return json(request, env, { ok: false, error: "Username atau password salah." }, 401);
-          }
-          const updatedUser = {
-            ...user,
-            lastLogin: new Date().toISOString().replace("T", " ").substring(0, 16),
-          };
-          if (needsPasswordRehash(storedPw) || user.password || user.password_hash) {
-            updatedUser.passwordHash = await hashPassword(password);
-            delete updatedUser.password;
-            delete updatedUser.password_hash;
-          }
-          const nextUsers = [...users];
-          nextUsers[idx] = updatedUser;
-          await writeCol(env, "users", nextUsers);
-
-          const session = await createSession(env, updatedUser);
-          return withSessionCookie(
-            request,
-            json(request, env, {
-              ok: true,
-              token: session.token,
-              expiresAt: session.expiresAt,
-              user: toSafeUser(updatedUser),
-              role: session.canonicalRole,
-              scopeId: session.scopeId,
-            }),
-            session.token
-          );
-        } catch (err) {
-          return json(request, env, { ok: false, error: err?.message || "Gagal login." }, 500);
+        const cleanUser = normalizeLoginIdentifier(body?.username || body?.email);
+        const password = String(body?.password ?? "");
+        if (!cleanUser || !password) {
+          return json(request, env, { ok: false, error: "Username dan password wajib diisi." }, 400);
         }
+        const users = await readCol(env, "users");
+        if (!Array.isArray(users) || users.length === 0) {
+          return json(request, env, { ok: false, error: "Data akun belum tersedia di server." }, 401);
+        }
+        const idx = users.findIndex((u) => matchesUserRecord(u, cleanUser));
+        if (idx === -1) {
+          return json(request, env, { ok: false, error: "Username atau password salah." }, 401);
+        }
+        const user = users[idx];
+        if (isUserAccountDisabled(user)) {
+          return json(request, env, { ok: false, error: "Akun sedang dinonaktifkan." }, 403);
+        }
+        const storedPw = getStoredPassword(user);
+        if (!(await verifyPassword(password, storedPw))) {
+          return json(request, env, { ok: false, error: "Username atau password salah." }, 401);
+        }
+        const updatedUser = {
+          ...user,
+          lastLogin: new Date().toISOString().replace("T", " ").substring(0, 16),
+        };
+        if (needsPasswordRehash(storedPw) || user.password || user.password_hash) {
+          updatedUser.passwordHash = await hashPassword(password);
+          delete updatedUser.password;
+          delete updatedUser.password_hash;
+        }
+        const nextUsers = [...users];
+        nextUsers[idx] = updatedUser;
+        await writeCol(env, "users", nextUsers, { skipVersionBump: true });
+
+        const session = await createSession(env, updatedUser);
+        return withSessionCookie(
+          request,
+          json(request, env, {
+            ok: true,
+            token: session.token,
+            expiresAt: session.expiresAt,
+            user: toSafeUser(updatedUser),
+            role: session.canonicalRole,
+            scopeId: session.scopeId,
+          }),
+          session.token
+        );
       }
 
       // 1b. Auth: Secret-protected server-side super_admin password reset
       if (pathname === "/api/auth/admin-reset-password" && request.method === "POST") {
         const configuredToken = String(env?.ADMIN_RESET_TOKEN || "").trim();
         if (!configuredToken) {
-          return json(
-            request,
-            env,
-            { ok: false, error: "Endpoint reset password dinonaktifkan (ADMIN_RESET_TOKEN belum diatur)." },
-            503
-          );
+          return json(request, env, { ok: false, error: "ADMIN_RESET_TOKEN belum diatur." }, 503);
         }
         const customHeader = request.headers.get("X-Admin-Reset-Token") || "";
         const providedToken = customHeader.trim() || extractBearer(request) || "";
         if (!providedToken || !timingSafeEqualStr(providedToken, configuredToken)) {
           return json(request, env, { ok: false, error: "Token otorisasi tidak valid." }, 401);
         }
-        let body;
-        try {
-          body = await request.json();
-        } catch {
-          return json(request, env, { ok: false, error: "Format permintaan tidak valid." }, 400);
-        }
+        const body = await request.json().catch(() => null);
         const newPassword = String(body?.newPassword ?? "");
         if (newPassword.length < 6) {
           return json(request, env, { ok: false, error: "Password baru minimal 6 karakter." }, 400);
@@ -883,10 +793,7 @@ export default {
           return json(request, env, { ok: false, error: "Akun super_admin tidak ditemukan." }, 404);
         }
         const nextUsers = [...users];
-        nextUsers[idx] = {
-          ...nextUsers[idx],
-          passwordHash: await hashPassword(newPassword),
-        };
+        nextUsers[idx] = { ...nextUsers[idx], passwordHash: await hashPassword(newPassword) };
         delete nextUsers[idx].password;
         delete nextUsers[idx].password_hash;
         await writeCol(env, "users", nextUsers);
@@ -928,35 +835,27 @@ export default {
         await destroySession(token, env);
         return withClearSessionCookie(request, json(request, env, { ok: true }));
       }
-    // Media: Upload ke Google Drive via Google Apps Script
+
+      // 3b. Media: Upload ke Google Drive via Google Apps Script
       if (pathname === "/api/media/upload" && request.method === "POST") {
         const session = await getSession(request, env);
         if (!session) {
           return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
         }
-
         const gasUrl = String(env?.GAS_UPLOAD_URL || "").trim();
         const gasSecret = String(env?.GAS_UPLOAD_SECRET || "").trim();
         if (!gasUrl || !gasSecret) {
-          return json(
-            request,
-            env,
-            { ok: false, error: "GAS_UPLOAD_URL atau GAS_UPLOAD_SECRET belum diatur." },
-            503
-          );
+          return json(request, env, { ok: false, error: "GAS_UPLOAD_URL atau GAS_UPLOAD_SECRET belum diatur." }, 503);
         }
-
         let form;
         try {
           form = await request.formData();
         } catch {
           return json(request, env, { ok: false, error: "Format multipart/form-data tidak valid." }, 400);
         }
-
         const file = form.get("file");
         const folder = String(form.get("folder") || "gallery").trim().toLowerCase();
         const entityId = slugifyId(form.get("entityId") || "item") || "item";
-
         const allowedFolders = new Set(["avatars", "news", "gallery", "sp-docs"]);
         if (!allowedFolders.has(folder)) {
           return json(request, env, { ok: false, error: "Folder media tidak valid." }, 400);
@@ -967,7 +866,6 @@ export default {
         if (!file || typeof file.arrayBuffer !== "function") {
           return json(request, env, { ok: false, error: "File wajib dikirim (field: file)." }, 400);
         }
-
         const mime = String(file.type || "").toLowerCase();
         const extMap = {
           "image/webp": "webp",
@@ -976,33 +874,23 @@ export default {
           "application/pdf": "pdf",
         };
         const ext = extMap[mime];
-        const allowedExt =
-          folder === "sp-docs"
-            ? new Set(["pdf", "jpg", "png", "webp"])
-            : new Set(["webp", "jpg", "png"]);
+        const allowedExt = folder === "sp-docs" ? new Set(["pdf", "jpg", "png", "webp"]) : new Set(["webp", "jpg", "png"]);
         if (!ext || !allowedExt.has(ext)) {
           return json(request, env, { ok: false, error: "Tipe file tidak diizinkan." }, 400);
         }
-
         const maxBytes = folder === "sp-docs" ? 5 * 1024 * 1024 : 2 * 1024 * 1024;
         if (file.size > maxBytes) {
           return json(request, env, { ok: false, error: "Ukuran file melebihi batas." }, 413);
         }
-
         const buf = new Uint8Array(await file.arrayBuffer());
         let binary = "";
-        const chunkSize = 0x8000;
-        for (let i = 0; i < buf.length; i += chunkSize) {
-          binary += String.fromCharCode.apply(null, buf.subarray(i, i + chunkSize));
+        for (let i = 0; i < buf.length; i += 0x8000) {
+          binary += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
         }
-        const base64 = btoa(binary);
-
-        const scopePart = isAdmin(session)
-          ? "shared"
-          : slugifyId(session.scopeId || "unit") || "unit";
-
+        const scopePart = isAdmin(session) ? "shared" : slugifyId(session.scopeId || "unit") || "unit";
         const gasRes = await fetch(gasUrl, {
           method: "POST",
+          redirect: "follow",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             secret: gasSecret,
@@ -1011,39 +899,59 @@ export default {
             entityId,
             filename: `${scopePart}-${entityId}-${Date.now()}.${ext}`,
             mimeType: mime,
-            base64,
+            base64: btoa(binary),
           }),
         });
-
-        const rawText = await gasRes.text();
-        let gasData = null;
-        try {
-          gasData = JSON.parse(rawText);
-        } catch {
-          gasData = null;
-        }
-
+        const gasData = await gasRes.json().catch(() => null);
         if (!gasRes.ok || !gasData?.ok) {
-          return json(
-            request,
-            env,
-            {
-              ok: false,
-              error: gasData?.error || "Gagal menyimpan file ke Google Drive (respons GAS tidak valid).",
-            },
-            502
-          );
+          return json(request, env, { ok: false, error: gasData?.error || "Gagal upload ke Google Drive." }, 502);
         }
-
         return json(request, env, {
           ok: true,
           fileId: gasData.fileId,
           url: gasData.url,
+          viewUrl: gasData.viewUrl,
           downloadUrl: gasData.downloadUrl,
           folder,
         });
       }
-      // 4. State: Edge-cached GET /api/state (invalidated via KV state_version)
+
+      // 4a. State Version (ringan untuk sync lintas browser)
+      if (pathname === "/api/state/version" && request.method === "GET") {
+        const kv = getKv(env);
+        const version = kv ? (await kv.get("state_version")) || "0" : "0";
+        return json(request, env, { ok: true, version }, 200, {
+          "Cache-Control": "no-store",
+          ETag: `"v-${version}"`,
+        });
+      }
+
+      // 4b. State Layout (Urutan & Nama Tampil)
+      if (pathname === "/api/state/layout" && (request.method === "GET" || request.method === "PUT")) {
+        const session = await getSession(request, env);
+        if (!session) {
+          return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
+        }
+        if (request.method === "GET") {
+          const settings = (await readCol(env, "settings")) || {};
+          const slides = (await readCol(env, "slides")) || [];
+          return json(request, env, { ok: true, settings, slides });
+        }
+        if (!isAdmin(session)) {
+          return json(request, env, { ok: false, error: "Akses ditolak (403)." }, 403);
+        }
+        const body = await request.json().catch(() => null);
+        if (!body || typeof body !== "object") {
+          return json(request, env, { ok: false, error: "Payload tidak valid." }, 400);
+        }
+        if (body.settings !== undefined) await writeCol(env, "settings", body.settings);
+        if (body.slides !== undefined) await writeCol(env, "slides", body.slides);
+        const kv = getKv(env);
+        const version = kv ? (await kv.get("state_version")) || String(Date.now()) : String(Date.now());
+        return json(request, env, { ok: true, version });
+      }
+
+      // 4c. Edge-cached GET /api/state
       if (pathname === "/api/state" && request.method === "GET") {
         const session = await getSession(request, env);
         const kv = getKv(env);
@@ -1054,6 +962,14 @@ export default {
           ? "admin"
           : `scope:${session.scopeId || "none"}`;
 
+        const etag = `"state-${version}-${authScope}"`;
+        if (request.headers.get("If-None-Match") === etag) {
+          return new Response(null, {
+            status: 304,
+            headers: buildCorsHeaders(request, env, session ? "private, no-cache" : "public, max-age=30, s-maxage=120"),
+          });
+        }
+
         const cache = caches.default;
         const cacheKey = new Request(
           `${url.origin}/__cache/state?v=${encodeURIComponent(version)}&scope=${encodeURIComponent(authScope)}`,
@@ -1063,56 +979,59 @@ export default {
         const cached = await cache.match(cacheKey);
         if (cached) {
           const headers = new Headers(cached.headers);
-          const cors = buildCorsHeaders(request, env);
-          for (const [k, v] of Object.entries(cors)) {
-            if (k !== "Cache-Control") headers.set(k, v);
-          }
-          headers.set("Cache-Control", session ? "private, max-age=15" : "public, max-age=60, s-maxage=300");
-          headers.set("X-Cache", "HIT");
+          const cors = buildCorsHeaders(request, env, session ? "private, no-cache" : "public, max-age=30, s-maxage=120");
+          for (const [k, v] of Object.entries(cors)) headers.set(k, v);
+          headers.set("ETag", etag);
           headers.set("X-State-Version", version);
-          return new Response(cached.body, { status: cached.status, headers });
+          headers.set("X-Cache", "HIT");
+          return new Response(cached.body, { status: 200, headers });
         }
 
-        const state = {};
-        for (const key of STATE_KEYS) {
-          if (!session && (key === "users" || key === "logs" || key === "members" || key === "spDocs" || key === "notifications")) {
-            continue;
-          }
-          if (session && !isAdmin(session) && (key === "users" || key === "logs")) {
-            continue;
-          }
-          const raw = await readCol(env, key);
-          const filtered = filterCollection(key, raw, session);
-          if (filtered !== undefined) {
-            state[key] = filtered;
-          }
-        }
-
-        const baseHeaders = buildCorsHeaders(request, env);
-        baseHeaders["Cache-Control"] = session
-          ? "private, max-age=15"
-          : "public, max-age=60, s-maxage=300";
-        baseHeaders["X-Cache"] = "MISS";
-        baseHeaders["X-State-Version"] = version;
-
-        const response = new Response(JSON.stringify({ ok: true, version, state }), {
-          status: 200,
-          headers: baseHeaders,
+        const state = await buildStatePayload(env, session);
+        const payload = { ok: true, version, state };
+        const cacheControl = session ? "private, no-cache" : "public, max-age=30, s-maxage=120";
+        const res = json(request, env, payload, 200, {
+          "Cache-Control": cacheControl,
+          ETag: etag,
+          "X-State-Version": version,
+          "X-Cache": "MISS",
         });
 
+        await cache.put(cacheKey, res.clone());
+        return res;
+      }
+
+      // 5. PUT /api/state (Update koleksi & bump state_version)
+      if (pathname === "/api/state" && request.method === "PUT") {
+        const session = await getSession(request, env);
         if (!session) {
-          const cacheable = new Response(response.clone().body, {
-            status: 200,
-            headers: {
-              "Content-Type": "application/json; charset=utf-8",
-              "Cache-Control": "public, max-age=60, s-maxage=300",
-              "X-State-Version": version,
-            },
-          });
-          await cache.put(cacheKey, cacheable);
+          return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
+        }
+        const body = await request.json().catch(() => null);
+        const incoming = body?.state && typeof body.state === "object" ? body.state : body;
+        if (!incoming || typeof incoming !== "object") {
+          return json(request, env, { ok: false, error: "Payload state tidak valid." }, 400);
         }
 
-        return response;
+        for (const key of STATE_KEYS) {
+          if (!(key in incoming)) continue;
+          const writeCheck = canSessionWriteCollection(session, key);
+          if (!writeCheck.ok) {
+            return json(request, env, { ok: false, error: writeCheck.error }, 403);
+          }
+          if (key === "users") {
+            const existingUsers = (await readCol(env, "users")) || [];
+            const valid = validateUsersMutationBySession(incoming.users, existingUsers, session);
+            if (!valid.ok) {
+              return json(request, env, { ok: false, error: valid.error }, 403);
+            }
+          }
+          await writeCol(env, key, incoming[key]);
+        }
+
+        const kv = getKv(env);
+        const version = kv ? (await kv.get("state_version")) || String(Date.now()) : String(Date.now());
+        return json(request, env, { ok: true, version });
       }
 
       return json(request, env, { ok: false, error: "Endpoint tidak ditemukan." }, 404);
