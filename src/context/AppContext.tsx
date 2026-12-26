@@ -51,10 +51,14 @@ import {
   sortByDisplayOrder,
 } from '../utils/rbac';
 import {
+  clearLocalTombstones,
+  clearVersionedSyncCache,
   fetchVersionWithEtag,
+  filterLocallyTombstoned,
   mapSpStatusToVerifyAction,
   normalizeSpStatusFromServer,
   readVersionedSyncCache,
+  recordLocalTombstones,
   stripBase64Assets,
   writeVersionedSyncCache,
 } from '../lib/syncClient';
@@ -259,6 +263,23 @@ function clearPublicCache(): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(PUBLIC_CACHE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function removeIdFromPublicCache(collection: string, id: string): void {
+  if (typeof window === 'undefined' || !collection || !id) return;
+  try {
+    const raw = window.localStorage.getItem(PUBLIC_CACHE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, any>;
+    if (!parsed || typeof parsed !== 'object') return;
+    if (Array.isArray(parsed[collection])) {
+      parsed[collection] = parsed[collection].filter((item: any) => String(item?.id || '') !== String(id));
+      parsed.savedAt = Date.now();
+      window.localStorage.setItem(PUBLIC_CACHE_KEY, JSON.stringify(parsed));
+    }
   } catch {
     // Ignore storage errors
   }
@@ -533,11 +554,41 @@ function normalizeAlumni(a: Alumni): Alumni {
   };
 }
 
+function normalizeSettings(raw: Partial<WebsiteSettings> | undefined | null): WebsiteSettings {
+  const merged: WebsiteSettings = {
+    ...INITIAL_SETTINGS,
+    ...(raw && typeof raw === 'object' ? raw : {}),
+  };
+  const resolvedLogo =
+    String(
+      raw?.navLogoUrl ||
+        raw?.navbarLogoUrl ||
+        raw?.logoUrl ||
+        raw?.brandLogoUrl ||
+        merged.navLogoUrl ||
+        merged.navbarLogoUrl ||
+        merged.logoUrl ||
+        merged.brandLogoUrl ||
+        ''
+    ).trim();
+  if (resolvedLogo) {
+    merged.navLogoUrl = resolvedLogo;
+    merged.navbarLogoUrl = resolvedLogo;
+    merged.logoUrl = resolvedLogo;
+    merged.brandLogoUrl = resolvedLogo;
+  }
+  const resolvedTitle = String(merged.siteTitle || merged.siteName || INITIAL_SETTINGS.siteName).trim();
+  merged.siteTitle = resolvedTitle;
+  merged.siteName = resolvedTitle;
+  return merged;
+}
+
 function normalizeSpDocument(doc: SpDocument): SpDocument {
   const anyDoc = doc as any;
   const uid = getRecordUnitKey(anyDoc);
   const rawUrl = doc.fileUrl || anyDoc.url || anyDoc.file_url || '';
   const rawViewUrl = doc.viewUrl || anyDoc.view_url || rawUrl;
+  const rawFileId = String(doc.fileId || anyDoc.driveFileId || '').trim();
   const normalizedStatus = normalizeSpStatusFromServer(
     anyDoc.spStatus || (anyDoc.needsRevision ? 'PERLU_REVISI' : anyDoc.verificationStatus || doc.status),
     doc.status || 'MENUNGGU_VERIFIKASI'
@@ -549,14 +600,21 @@ function normalizeSpDocument(doc: SpDocument): SpDocument {
     ranting_id: uid,
     unit_id: uid,
     unitName: doc.unitName || anyDoc.unit_name || '',
-    spNumber: doc.spNumber || anyDoc.nomor_sp || '',
+    spNumber: doc.spNumber || anyDoc.nomor_sp || anyDoc.docNumber || '',
     validFrom: doc.validFrom || doc.issueDate || anyDoc.tanggal_terbit || doc.legalizationDate || '',
     validUntil: doc.validUntil || doc.expiryDate || anyDoc.berlaku_hingga || '',
     legalizationDate: doc.legalizationDate || doc.issueDate || anyDoc.tanggal_terbit || '',
+    fileId: rawFileId || undefined,
+    driveFileId: rawFileId || undefined,
+    url: rawUrl,
     fileUrl: rawUrl,
     viewUrl: rawViewUrl,
+    downloadUrl: doc.downloadUrl || anyDoc.downloadUrl || undefined,
+    mimeType: doc.mimeType || anyDoc.mimeType || undefined,
     fileName: doc.fileName || anyDoc.file_name || '',
-    verificationNotes: doc.verificationNotes || anyDoc.verifierNote || anyDoc.verification_notes || '',
+    uploadedAt: doc.uploadedAt || anyDoc.uploadedAt || doc.submittedAt || undefined,
+    verificationNotes:
+      doc.verificationNotes || anyDoc.verificationNote || anyDoc.verifierNote || anyDoc.verification_notes || '',
   };
 }
 
@@ -567,40 +625,42 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }
   const cached = initialCacheRef.current;
 
-  const [settings, setSettings] = useState<WebsiteSettings>(() =>
-    cached?.settings ? { ...INITIAL_SETTINGS, ...cached.settings } : INITIAL_SETTINGS
-  );
+  const [settings, setSettings] = useState<WebsiteSettings>(() => normalizeSettings(cached?.settings));
   const [slides, setSlides] = useState<HeroSlide[]>(() =>
-    Array.isArray(cached?.slides) && cached.slides.length > 0 ? cached.slides : INITIAL_SLIDES
+    Array.isArray(cached?.slides) && cached.slides.length > 0
+      ? filterLocallyTombstoned('slides', cached.slides)
+      : filterLocallyTombstoned('slides', INITIAL_SLIDES)
   );
   const [units, setUnits] = useState<UnitOrganization[]>(() =>
     Array.isArray(cached?.units) && cached.units.length > 0
-      ? sortByDisplayOrder(cached.units)
-      : INITIAL_UNITS
+      ? sortByDisplayOrder(filterLocallyTombstoned('units', cached.units))
+      : filterLocallyTombstoned('units', INITIAL_UNITS)
   );
   const [officers, setOfficers] = useState<Officer[]>(() =>
     Array.isArray(cached?.officers) && cached.officers.length > 0
-      ? sortByDisplayOrder(cached.officers.map(normalizeOfficer))
-      : INITIAL_OFFICERS.map(normalizeOfficer)
+      ? sortByDisplayOrder(filterLocallyTombstoned('officers', cached.officers).map(normalizeOfficer))
+      : filterLocallyTombstoned('officers', INITIAL_OFFICERS).map(normalizeOfficer)
   );
-  const [members, setMembers] = useState<Member[]>(() => INITIAL_MEMBERS.map(normalizeMember));
+  const [members, setMembers] = useState<Member[]>(() =>
+    filterLocallyTombstoned('members', INITIAL_MEMBERS).map(normalizeMember)
+  );
   const [supervisors, setSupervisors] = useState<Supervisor[]>(() =>
     Array.isArray(cached?.supervisors) && cached.supervisors.length > 0
-      ? cached.supervisors.map(normalizeSupervisor)
-      : INITIAL_SUPERVISORS.map(normalizeSupervisor)
+      ? filterLocallyTombstoned('supervisors', cached.supervisors).map(normalizeSupervisor)
+      : filterLocallyTombstoned('supervisors', INITIAL_SUPERVISORS).map(normalizeSupervisor)
   );
   const [alumni, setAlumni] = useState<Alumni[]>(() =>
     Array.isArray(cached?.alumni) && cached.alumni.length > 0
-      ? cached.alumni.map(normalizeAlumni)
-      : INITIAL_ALUMNI.map(normalizeAlumni)
+      ? filterLocallyTombstoned('alumni', cached.alumni).map(normalizeAlumni)
+      : filterLocallyTombstoned('alumni', INITIAL_ALUMNI).map(normalizeAlumni)
   );
   const [spDocuments, setSpDocuments] = useState<SpDocument[]>(() =>
-    INITIAL_SP_DOCUMENTS.map(normalizeSpDocument)
+    filterLocallyTombstoned('spDocs', INITIAL_SP_DOCUMENTS).map(normalizeSpDocument)
   );
   const [activities, setActivities] = useState<Activity[]>(() =>
     Array.isArray(cached?.activities) && cached.activities.length > 0
-      ? cached.activities.map(normalizeActivity)
-      : INITIAL_ACTIVITIES.map(normalizeActivity)
+      ? filterLocallyTombstoned('activities', cached.activities).map(normalizeActivity)
+      : filterLocallyTombstoned('activities', INITIAL_ACTIVITIES).map(normalizeActivity)
   );
   const [users, setUsers] = useState<UserAccount[]>(INITIAL_USERS);
   const [logs, setLogs] = useState<ActivityLog[]>(INITIAL_LOGS);
@@ -646,68 +706,83 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const applyRemoteCollections = (cols: Record<string, any>, isAuthed = Boolean(currentUserRef.current)) => {
     const remote = lastRemoteRef.current;
+    const sanitizedForCache: Record<string, any> = {};
+
     if (cols.settings && typeof cols.settings === 'object') {
-      const next = { ...INITIAL_SETTINGS, ...cols.settings };
+      const next = normalizeSettings(cols.settings);
       remote.settings = next;
+      sanitizedForCache.settings = next;
       setSettings(next);
     }
     if (Array.isArray(cols.slides)) {
-      remote.slides = cols.slides;
-      setSlides(cols.slides);
+      const next = filterLocallyTombstoned('slides', cols.slides);
+      remote.slides = next;
+      sanitizedForCache.slides = next;
+      setSlides(next);
     }
     if (Array.isArray(cols.units)) {
-      const next = sortByDisplayOrder(cols.units as UnitOrganization[]);
+      const next = sortByDisplayOrder(filterLocallyTombstoned('units', cols.units as UnitOrganization[]));
       remote.units = next;
+      sanitizedForCache.units = next;
       setUnits(next);
     }
     if (Array.isArray(cols.officers)) {
-      const next = sortByDisplayOrder((cols.officers as Officer[]).map(normalizeOfficer));
+      const next = sortByDisplayOrder(
+        filterLocallyTombstoned('officers', cols.officers as Officer[]).map(normalizeOfficer)
+      );
       remote.officers = next;
+      sanitizedForCache.officers = next;
       setOfficers(next);
     }
     if (Array.isArray(cols.members) && (isAuthed || cols.members.length > 0)) {
-      const next = (cols.members as Member[]).map(normalizeMember);
+      const next = filterLocallyTombstoned('members', cols.members as Member[]).map(normalizeMember);
       remote.members = next;
       setMembers(next);
     }
     if (Array.isArray(cols.supervisors)) {
-      const next = (cols.supervisors as Supervisor[]).map(normalizeSupervisor);
+      const next = filterLocallyTombstoned('supervisors', cols.supervisors as Supervisor[]).map(normalizeSupervisor);
       remote.supervisors = next;
+      sanitizedForCache.supervisors = next;
       setSupervisors(next);
     }
     if (Array.isArray(cols.alumni)) {
-      const next = (cols.alumni as Alumni[]).map(normalizeAlumni);
+      const next = filterLocallyTombstoned('alumni', cols.alumni as Alumni[]).map(normalizeAlumni);
       remote.alumni = next;
+      sanitizedForCache.alumni = next;
       setAlumni(next);
     }
     if (Array.isArray(cols.spDocs) && (isAuthed || cols.spDocs.length > 0)) {
-      const next = (cols.spDocs as SpDocument[]).map(normalizeSpDocument);
+      const next = filterLocallyTombstoned('spDocs', cols.spDocs as SpDocument[]).map(normalizeSpDocument);
       remote.spDocs = next;
       setSpDocuments(next);
     }
     if (Array.isArray(cols.activities)) {
-      const next = (cols.activities as Activity[]).map(normalizeActivity);
+      const next = filterLocallyTombstoned('activities', cols.activities as Activity[]).map(normalizeActivity);
       remote.activities = next;
+      sanitizedForCache.activities = next;
       setActivities(next);
     }
     if (Array.isArray(cols.users)) {
-      remote.users = cols.users;
-      setUsers(cols.users);
+      const next = filterLocallyTombstoned('users', cols.users);
+      remote.users = next;
+      setUsers(next);
     }
     if (Array.isArray(cols.logs)) {
       remote.logs = cols.logs;
       setLogs(cols.logs);
     }
     if (Array.isArray(cols.notifications) && (isAuthed || cols.notifications.length > 0)) {
-      remote.notifications = cols.notifications;
-      setNotifications(cols.notifications);
+      const next = filterLocallyTombstoned('notifications', cols.notifications);
+      remote.notifications = next;
+      setNotifications(next);
     }
     if (cols.weights && typeof cols.weights === 'object') {
       remote.weights = cols.weights;
+      sanitizedForCache.weights = cols.weights;
       setWeights(cols.weights);
     }
 
-    writePublicCache(cols);
+    writePublicCache(sanitizedForCache);
     hasInitializedFromApi.current = true;
     hasRemoteLoadedRef.current = true;
     lastRemoteFetchAtRef.current = Date.now();
@@ -1184,70 +1259,164 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!syncChannel) return;
     const handleChannelMessage = (event: MessageEvent) => {
       const msg = event.data;
-      if (!msg || msg.type !== 'COLLECTION_UPDATE') return;
-      const { key, data } = msg;
+      if (!msg) return;
       const remote = lastRemoteRef.current;
+
+      if (msg.type === 'COLLECTION_DELETE') {
+        const colKey = String(msg.key || '');
+        const delId = String(msg.id || '');
+        if (!colKey || !delId) return;
+        recordLocalTombstones(colKey, [delId]);
+        removeIdFromPublicCache(colKey, delId);
+        const stripId = <T extends { id: string }>(arr: T[]) => arr.filter((x) => x.id !== delId);
+        switch (colKey) {
+          case 'slides':
+            setSlides((prev) => {
+              const next = stripId(prev);
+              remote.slides = next;
+              return next;
+            });
+            break;
+          case 'units':
+            setUnits((prev) => {
+              const next = stripId(prev);
+              remote.units = next;
+              return next;
+            });
+            break;
+          case 'officers':
+            setOfficers((prev) => {
+              const next = stripId(prev);
+              remote.officers = next;
+              return next;
+            });
+            break;
+          case 'members':
+            setMembers((prev) => {
+              const next = stripId(prev);
+              remote.members = next;
+              return next;
+            });
+            break;
+          case 'supervisors':
+            setSupervisors((prev) => {
+              const next = stripId(prev);
+              remote.supervisors = next;
+              return next;
+            });
+            break;
+          case 'alumni':
+            setAlumni((prev) => {
+              const next = stripId(prev);
+              remote.alumni = next;
+              return next;
+            });
+            break;
+          case 'spDocs':
+            setSpDocuments((prev) => {
+              const next = stripId(prev);
+              remote.spDocs = next;
+              return next;
+            });
+            break;
+          case 'activities':
+            setActivities((prev) => {
+              const next = stripId(prev);
+              remote.activities = next;
+              return next;
+            });
+            break;
+          case 'users':
+            setUsers((prev) => {
+              const next = stripId(prev);
+              remote.users = next;
+              return next;
+            });
+            break;
+          case 'notifications':
+            setNotifications((prev) => {
+              const next = stripId(prev);
+              remote.notifications = next;
+              return next;
+            });
+            break;
+        }
+        return;
+      }
+
+      if (msg.type !== 'COLLECTION_UPDATE') return;
+      const { key, data } = msg;
       switch (key) {
-        case 'settings':
-          remote.settings = data;
-          setSettings(data);
+        case 'settings': {
+          const next = normalizeSettings(data);
+          remote.settings = next;
+          setSettings(next);
           break;
-        case 'slides':
-          remote.slides = data;
-          setSlides(data);
+        }
+        case 'slides': {
+          const next = filterLocallyTombstoned('slides', data);
+          remote.slides = next;
+          setSlides(next);
           break;
-        case 'units':
-          remote.units = data;
-          setUnits(data);
+        }
+        case 'units': {
+          const next = filterLocallyTombstoned('units', data);
+          remote.units = next;
+          setUnits(next);
           break;
+        }
         case 'officers': {
-          const next = (data as Officer[]).map(normalizeOfficer);
+          const next = filterLocallyTombstoned('officers', (data as Officer[])).map(normalizeOfficer);
           remote.officers = next;
           setOfficers(next);
           break;
         }
         case 'members': {
-          const next = (data as Member[]).map(normalizeMember);
+          const next = filterLocallyTombstoned('members', (data as Member[])).map(normalizeMember);
           remote.members = next;
           setMembers(next);
           break;
         }
         case 'supervisors': {
-          const next = (data as Supervisor[]).map(normalizeSupervisor);
+          const next = filterLocallyTombstoned('supervisors', (data as Supervisor[])).map(normalizeSupervisor);
           remote.supervisors = next;
           setSupervisors(next);
           break;
         }
         case 'alumni': {
-          const next = (data as Alumni[]).map(normalizeAlumni);
+          const next = filterLocallyTombstoned('alumni', (data as Alumni[])).map(normalizeAlumni);
           remote.alumni = next;
           setAlumni(next);
           break;
         }
         case 'spDocs': {
-          const next = (data as SpDocument[]).map(normalizeSpDocument);
+          const next = filterLocallyTombstoned('spDocs', (data as SpDocument[])).map(normalizeSpDocument);
           remote.spDocs = next;
           setSpDocuments(next);
           break;
         }
         case 'activities': {
-          const next = (data as Activity[]).map(normalizeActivity);
+          const next = filterLocallyTombstoned('activities', (data as Activity[])).map(normalizeActivity);
           remote.activities = next;
           setActivities(next);
           break;
         }
-        case 'users':
-          remote.users = data;
-          setUsers(data);
+        case 'users': {
+          const next = filterLocallyTombstoned('users', data);
+          remote.users = next;
+          setUsers(next);
           break;
+        }
         case 'logs':
           remote.logs = data;
           setLogs(data);
           break;
-        case 'notifications':
-          remote.notifications = data;
-          setNotifications(data);
+        case 'notifications': {
+          const next = filterLocallyTombstoned('notifications', data);
+          remote.notifications = next;
+          setNotifications(next);
           break;
+        }
         case 'weights':
           remote.weights = data;
           setWeights(data);
@@ -1687,6 +1856,77 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
+  const deleteRecordFromServer = (
+    collection: string,
+    id: string,
+    nextFilteredList: unknown,
+    rollbackFn?: () => void
+  ): void => {
+    const cleanId = String(id || '').trim();
+    if (!cleanId) return;
+
+    // Batalkan PATCH tertunda untuk koleksi ini agar tidak menimpa/menghidupkan ulang item yang dihapus
+    const queuedTimer = persistTimers.get(collection);
+    if (queuedTimer !== undefined) {
+      window.clearTimeout(queuedTimer);
+      persistTimers.delete(collection);
+    }
+    pendingPersists.delete(collection);
+
+    // Tandai referensi lokal & hapus dari cache publik segera
+    lastRemoteRef.current[collection] = nextFilteredList;
+    recordLocalTombstones(collection, [cleanId]);
+    removeIdFromPublicCache(collection, cleanId);
+
+    try {
+      syncChannel?.postMessage({ type: 'COLLECTION_DELETE', key: collection, id: cleanId });
+    } catch {
+      // ignore BroadcastChannel errors
+    }
+
+    if (!currentUserRef.current && !activeServerSessionToken) return;
+
+    setSyncStatus('syncing');
+    void (async () => {
+      try {
+        let res = await fetchWithAuth(
+          `/api/collections/${encodeURIComponent(collection)}/${encodeURIComponent(cleanId)}`,
+          { method: 'DELETE' }
+        );
+        if (res.status === 404 || res.status === 405) {
+          res = await fetchWithAuth('/api/state/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ collection, id: cleanId }),
+          });
+        }
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok || payload?.ok === false) {
+          setSyncStatus('error');
+          if (rollbackFn) rollbackFn();
+          showToast(
+            payload?.error || `Gagal menghapus data ${collection} di server (HTTP ${res.status}).`,
+            'error'
+          );
+          return;
+        }
+        const nextVer = String(payload?.version || res.headers.get('X-State-Version') || '').trim();
+        const nextUpd = String(
+          payload?.updatedAt || res.headers.get('X-State-Updated-At') || new Date().toISOString()
+        ).trim();
+        if (nextVer) {
+          commitVersion(nextVer, { stateEtag: '', updatedAt: nextUpd });
+        }
+        setLastSyncedAt(nextUpd);
+        setSyncStatus('synced');
+      } catch {
+        setSyncStatus('error');
+        if (rollbackFn) rollbackFn();
+        showToast(`Koneksi terputus saat menghapus ${collection} di server.`, 'error');
+      }
+    })();
+  };
+
   // Settings & CMS (with bidirectional sync to PAC Officers when slider or historicalLeaders are edited)
   const updateSettings = (newSettings: Partial<WebsiteSettings>) => {
     if (!ensureMutationAllowed('edit', 'settings')) return;
@@ -1696,6 +1936,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         merged.historyText = newSettings.history;
       } else if (newSettings.historyText !== undefined && newSettings.history === undefined) {
         merged.history = newSettings.historyText;
+      }
+      const incomingNavLogo =
+        newSettings.navLogoUrl ??
+        newSettings.navbarLogoUrl ??
+        newSettings.logoUrl ??
+        newSettings.brandLogoUrl;
+      if (incomingNavLogo !== undefined) {
+        merged.navLogoUrl = incomingNavLogo;
+        merged.navbarLogoUrl = incomingNavLogo;
+        merged.logoUrl = incomingNavLogo;
+        merged.brandLogoUrl = incomingNavLogo;
+      }
+      const incomingTitle = newSettings.siteTitle ?? newSettings.siteName;
+      if (incomingTitle !== undefined) {
+        merged.siteTitle = incomingTitle;
+        merged.siteName = incomingTitle;
       }
       return merged;
     });
@@ -1883,7 +2139,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const deleteSlide = (id: string) => {
     if (!ensureMutationAllowed('delete', 'settings')) return;
-    setSlides((prev) => prev.filter((s) => s.id !== id));
+    const prevSnapshot = slides;
+    const nextSlides = prevSnapshot.filter((s) => s.id !== id);
+    setSlides(nextSlides);
+    deleteRecordFromServer('slides', id, nextSlides, () => setSlides(prevSnapshot));
     logActivity('Hapus Slide Banner', `ID: ${id}`);
     showToast('Slide banner berhasil dihapus', 'info');
   };
@@ -2008,8 +2267,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const deleteUnit = (id: string) => {
     if (!ensureMutationAllowed('delete', 'branches')) return;
-    const target = units.find((u) => u.id === id);
-    setUnits((prev) => prev.filter((u) => u.id !== id));
+    const prevSnapshot = units;
+    const target = prevSnapshot.find((u) => u.id === id);
+    const nextUnits = prevSnapshot.filter((u) => u.id !== id);
+    setUnits(nextUnits);
+    deleteRecordFromServer('units', id, nextUnits, () => setUnits(prevSnapshot));
     logActivity('Hapus Ranting/PK', target ? target.name : id);
     showToast('Ranting/Komisariat berhasil dihapus', 'info');
   };
@@ -2193,9 +2455,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const deleteOfficer = (id: string) => {
     if (!ensureMutationAllowed('delete', 'pac-officers')) return;
-    const target = officers.find((o) => o.id === id);
-    setOfficers((prev) => prev.filter((o) => o.id !== id));
-    fetch(`/api/officers/${encodeURIComponent(id)}`, { method: 'DELETE', headers: getAuthHeaders() }).catch(() => {});
+    const prevSnapshot = officers;
+    const target = prevSnapshot.find((o) => o.id === id);
+    const nextOfficers = prevSnapshot.filter((o) => o.id !== id);
+    setOfficers(nextOfficers);
+    deleteRecordFromServer('officers', id, nextOfficers, () => setOfficers(prevSnapshot));
     if (target) {
       if (!target.unitId) {
         syncPacOfficerToSettings(target, true);
@@ -2322,8 +2586,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const deleteMember = (id: string) => {
     if (!ensureMutationAllowed('delete', 'members')) return;
-    const target = members.find((m) => m.id === id);
-    setMembers((prev) => prev.filter((m) => m.id !== id));
+    const prevSnapshot = members;
+    const target = prevSnapshot.find((m) => m.id === id);
+    const nextMembers = prevSnapshot.filter((m) => m.id !== id);
+    setMembers(nextMembers);
+    deleteRecordFromServer('members', id, nextMembers, () => setMembers(prevSnapshot));
     if (target) {
       setUnits((prev) =>
         prev.map((u) =>
@@ -2481,8 +2748,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const deleteSpDocument = (id: string) => {
     if (!ensureMutationAllowed('delete', 'sp')) return;
-    setSpDocuments((prev) => prev.filter((s) => s.id !== id));
-    logActivity('Hapus Dokumen SP', `ID: ${id}`);
+    const prevSnapshot = spDocuments;
+    const target = prevSnapshot.find((s) => s.id === id);
+    const nextDocs = prevSnapshot.filter((s) => s.id !== id);
+    setSpDocuments(nextDocs);
+    deleteRecordFromServer('spDocs', id, nextDocs, () => setSpDocuments(prevSnapshot));
+    logActivity('Hapus Dokumen SP', target ? `${target.unitName} (${target.spNumber})` : `ID: ${id}`);
     showToast('Dokumen SP berhasil dihapus', 'info');
   };
 
@@ -2553,8 +2824,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const deleteActivity = (id: string) => {
     if (!ensureMutationAllowed('delete', 'activities')) return;
-    const target = activities.find((a) => a.id === id);
-    setActivities((prev) => prev.filter((a) => a.id !== id));
+    const prevSnapshot = activities;
+    const target = prevSnapshot.find((a) => a.id === id);
+    const nextActs = prevSnapshot.filter((a) => a.id !== id);
+    setActivities(nextActs);
+    deleteRecordFromServer('activities', id, nextActs, () => setActivities(prevSnapshot));
     if (target?.unitId) {
       setUnits((prev) =>
         prev.map((u) =>
@@ -2613,7 +2887,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
   const deleteSupervisor = (id: string) => {
     if (!ensureMutationAllowed('delete', 'supervisors')) return;
-    setSupervisors((prev) => prev.filter((s) => s.id !== id));
+    const prevSnapshot = supervisors;
+    const nextList = prevSnapshot.filter((s) => s.id !== id);
+    setSupervisors(nextList);
+    deleteRecordFromServer('supervisors', id, nextList, () => setSupervisors(prevSnapshot));
     showToast('Data Dewan Pelindung berhasil dihapus', 'info');
   };
 
@@ -2657,7 +2934,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
   const deleteAlumni = (id: string) => {
     if (!ensureMutationAllowed('delete', 'supervisors')) return;
-    setAlumni((prev) => prev.filter((a) => a.id !== id));
+    const prevSnapshot = alumni;
+    const nextList = prevSnapshot.filter((a) => a.id !== id);
+    setAlumni(nextList);
+    deleteRecordFromServer('alumni', id, nextList, () => setAlumni(prevSnapshot));
     showToast('Data Dewan Pembina berhasil dihapus', 'info');
   };
 
@@ -2748,12 +3028,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const deleteUser = (id: string) => {
     if (!ensureMutationAllowed('delete', 'user-management')) return;
-    const target = users.find((u) => u.id === id);
+    const prevSnapshot = users;
+    const target = prevSnapshot.find((u) => u.id === id);
     if (target?.role === 'super_admin' && !isSuperAdmin(currentUser)) {
       showToast('Hanya Super Admin yang dapat menghapus akun Super Admin', 'error');
       return;
     }
-    setUsers((prev) => prev.filter((u) => u.id !== id));
+    const nextUsers = prevSnapshot.filter((u) => u.id !== id);
+    setUsers(nextUsers);
+    deleteRecordFromServer('users', id, nextUsers, () => setUsers(prevSnapshot));
     showToast('Akun pengguna berhasil dihapus', 'info');
   };
 
@@ -2802,7 +3085,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     showToast('Semua notifikasi ditandai telah dibaca', 'info');
   };
   const deleteNotification = (id: string) => {
-    setNotifications((prev) => prev.filter((n) => n.id !== id));
+    const prevSnapshot = notifications;
+    const nextList = prevSnapshot.filter((n) => n.id !== id);
+    setNotifications(nextList);
+    deleteRecordFromServer('notifications', id, nextList, () => setNotifications(prevSnapshot));
     showToast('Notifikasi dihapus', 'info');
   };
   const clearAllNotifications = () => {
@@ -2813,6 +3099,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   // Reset via Backend API / Pages Functions (KV & D1)
   const resetDatabase = () => {
     clearPublicCache();
+    clearLocalTombstones();
+    void clearVersionedSyncCache();
     setSessionHint(false);
     for (const [key, timerId] of persistTimers.entries()) {
       window.clearTimeout(timerId);

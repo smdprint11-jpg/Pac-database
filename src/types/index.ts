@@ -230,13 +230,17 @@ export interface SpDocument {
   secretaryName?: string;
   status: SpStatus;
   fileUrl?: string; // Link Drive / viewUrl
+  url?: string;
   fileId?: string;
+  driveFileId?: string;
   viewUrl?: string;
   downloadUrl?: string;
   mimeType?: string;
   fileName?: string;
   fileSize?: string;
+  uploadedAt?: string;
   verificationNotes?: string;
+  verificationNote?: string;
   verifiedBy?: string;
   verifiedAt?: string;
   submittedAt: string;
@@ -335,7 +339,10 @@ export interface WebsiteSettings {
   organizationName?: string;
   organization: string;
   logoUrl?: string;
+  navLogoUrl?: string;
   navbarLogoUrl?: string;
+  brandLogoUrl?: string;
+  logoDownloadUrl?: string;
   navbarBrandTitle?: string;
   navbarBrandSubtitle?: string;
   faviconUrl?: string;

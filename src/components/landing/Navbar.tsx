@@ -6,6 +6,7 @@ import {
   LOCAL_FALLBACK_IMAGES,
   resolveImageUrl,
 } from '../../utils/rbac';
+import { appendVersionQuery } from '../../lib/syncClient';
 
 export type PublicPageKey =
   | 'home'
@@ -28,7 +29,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   activePublicPage = 'home',
   onChangePublicPage,
 }) => {
-  const { settings, currentUser } = useApp();
+  const { settings, currentUser, stateVersion } = useApp();
   const [isScrolled, setIsScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
@@ -90,7 +91,12 @@ export const Navbar: React.FC<NavbarProps> = ({
     }
   };
 
-  const appLogo = settings.navbarLogoUrl || settings.logoUrl;
+  const appLogo =
+    settings.navLogoUrl ||
+    settings.navbarLogoUrl ||
+    settings.logoUrl ||
+    settings.brandLogoUrl ||
+    '';
   const navLabels = settings.navMenuLabels || {};
   const allowedSectionOrder = ['pengurus', 'rantingPk', 'kegiatan', 'galeri'];
   const configuredOrder: string[] = [];
@@ -200,7 +206,11 @@ export const Navbar: React.FC<NavbarProps> = ({
             {appLogo ? (
               <span className="w-9 h-9 rounded-xl glass-icon p-1 shrink-0">
                 <img
-                  src={resolveImageUrl(appLogo, LOCAL_FALLBACK_IMAGES.logo)}
+                  key={`${appLogo}-${stateVersion}`}
+                  src={appendVersionQuery(
+                    resolveImageUrl(appLogo, LOCAL_FALLBACK_IMAGES.logo),
+                    stateVersion
+                  )}
                   alt={brandTitle}
                   onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.logo)}
                   className="w-full h-full object-contain rounded-lg"

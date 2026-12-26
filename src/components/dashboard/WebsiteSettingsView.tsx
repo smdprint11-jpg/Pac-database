@@ -59,7 +59,12 @@ export const WebsiteSettingsView: React.FC = () => {
 
   // Logo, Navigasi, Breadcrumb & Nama Menu Manajemen Form
   const [logoForm, setLogoForm] = useState({
-    navbarLogoUrl: settings.navbarLogoUrl || settings.logoUrl || '',
+    navbarLogoUrl:
+      settings.navLogoUrl ||
+      settings.navbarLogoUrl ||
+      settings.logoUrl ||
+      settings.brandLogoUrl ||
+      '',
     navbarBrandTitle: settings.navbarBrandTitle || settings.siteName || 'PELAJAR NU DUKUN',
     navbarBrandSubtitle: settings.navbarBrandSubtitle || settings.organization || 'PAC IPNU IPPNU DUKUN',
     navMenuLabels: {
@@ -245,10 +250,36 @@ export const WebsiteSettingsView: React.FC = () => {
   const [newNavLink, setNewNavLink] = useState({ label: '', url: '' });
 
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
+  const [isUploadingModalMedia, setIsUploadingModalMedia] = useState(false);
 
   const pacPhotoInputRef = useRef<HTMLInputElement>(null);
   const galleryPhotoInputRef = useRef<HTMLInputElement>(null);
   const heroSlidePhotoInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const remoteLogo =
+      settings.navLogoUrl ||
+      settings.navbarLogoUrl ||
+      settings.logoUrl ||
+      settings.brandLogoUrl ||
+      '';
+    setLogoForm((prev) => ({
+      ...prev,
+      navbarLogoUrl: remoteLogo,
+      navbarBrandTitle: settings.navbarBrandTitle || settings.siteName || prev.navbarBrandTitle,
+      navbarBrandSubtitle:
+        settings.navbarBrandSubtitle || settings.organization || prev.navbarBrandSubtitle,
+    }));
+  }, [
+    settings.navLogoUrl,
+    settings.navbarLogoUrl,
+    settings.logoUrl,
+    settings.brandLogoUrl,
+    settings.navbarBrandTitle,
+    settings.siteName,
+    settings.navbarBrandSubtitle,
+    settings.organization,
+  ]);
 
   // Handlers for Content
   const handleSaveContent = (e: React.FormEvent) => {
@@ -468,9 +499,12 @@ export const WebsiteSettingsView: React.FC = () => {
     if (!file) return;
     if (file.size > 2 * 1024 * 1024) {
       showToast('Ukuran logo maksimal 2MB', 'warning');
+      e.target.value = '';
       return;
     }
     try {
+      setIsUploadingModalMedia(true);
+      showToast('Mengunggah logo navigasi ke Google Drive...', 'info');
       const uploaded = await uploadMediaFile({
         file,
         folder: 'avatars',
@@ -480,24 +514,31 @@ export const WebsiteSettingsView: React.FC = () => {
       const safeLogoUrl = uploaded.url || uploaded.viewUrl;
       setLogoForm((prev) => ({ ...prev, navbarLogoUrl: safeLogoUrl }));
       updateSettings({
+        navLogoUrl: safeLogoUrl,
         navbarLogoUrl: safeLogoUrl,
         logoUrl: safeLogoUrl,
+        brandLogoUrl: safeLogoUrl,
         ...(uploaded.fileId ? { logoFileId: uploaded.fileId } : {}),
         ...(uploaded.viewUrl ? { logoViewUrl: uploaded.viewUrl } : {}),
+        ...(uploaded.downloadUrl ? { logoDownloadUrl: uploaded.downloadUrl } : {}),
       } as Partial<WebsiteSettings>);
       showToast('Logo berhasil diunggah ke Google Drive & disinkronkan', 'success');
     } catch (err: any) {
       showToast(err?.message || 'Gagal mengunggah logo ke Google Drive.', 'error');
     } finally {
+      setIsUploadingModalMedia(false);
       e.target.value = '';
     }
   };
 
   const handleSaveLogoSettings = (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanedLogo = logoForm.navbarLogoUrl.trim();
     updateSettings({
-      navbarLogoUrl: logoForm.navbarLogoUrl,
-      logoUrl: logoForm.navbarLogoUrl,
+      navLogoUrl: cleanedLogo,
+      navbarLogoUrl: cleanedLogo,
+      logoUrl: cleanedLogo,
+      brandLogoUrl: cleanedLogo,
       navbarBrandTitle: logoForm.navbarBrandTitle,
       navbarBrandSubtitle: logoForm.navbarBrandSubtitle,
       siteName: logoForm.navbarBrandTitle,
@@ -2751,26 +2792,39 @@ export const WebsiteSettingsView: React.FC = () => {
               <input
                 type="file"
                 ref={pacPhotoInputRef}
+                disabled={isUploadingModalMedia}
                 accept="image/*"
-                onChange={(e) => {
+                onChange={async (e) => {
                   const file = e.target.files?.[0];
-                  if (file) {
-                    const reader = new FileReader();
-                    reader.onloadend = () => {
-                      setPacSlideForm((prev) => ({ ...prev, photo: reader.result as string }));
-                    };
-                    reader.readAsDataURL(file);
+                  e.target.value = '';
+                  if (!file) return;
+                  try {
+                    setIsUploadingModalMedia(true);
+                    showToast('Mengunggah foto pengurus ke Google Drive...', 'info');
+                    const uploaded = await uploadMediaFile({
+                      file,
+                      folder: 'avatars',
+                      entityId: selectedPacSlide?.id || 'pac-slide',
+                      fetchWithAuth,
+                    });
+                    setPacSlideForm((prev) => ({ ...prev, photo: uploaded.url || uploaded.viewUrl }));
+                    showToast('Foto pengurus berhasil diunggah ke Google Drive', 'success');
+                  } catch (err: any) {
+                    showToast(err?.message || 'Gagal mengunggah foto pengurus', 'error');
+                  } finally {
+                    setIsUploadingModalMedia(false);
                   }
                 }}
                 className="hidden"
               />
               <button
                 type="button"
+                disabled={isUploadingModalMedia}
                 onClick={() => pacPhotoInputRef.current?.click()}
-                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
                 <Upload className="w-3.5 h-3.5" />
-                <span>Upload Foto Pengurus</span>
+                <span>{isUploadingModalMedia ? 'Mengunggah...' : 'Upload Foto Pengurus'}</span>
               </button>
               <input
                 type="url"
@@ -2881,26 +2935,39 @@ export const WebsiteSettingsView: React.FC = () => {
               <input
                 type="file"
                 ref={galleryPhotoInputRef}
+                disabled={isUploadingModalMedia}
                 accept="image/*"
-                onChange={(e) => {
+                onChange={async (e) => {
                   const file = e.target.files?.[0];
-                  if (file) {
-                    const reader = new FileReader();
-                    reader.onloadend = () => {
-                      setGalleryForm((prev) => ({ ...prev, imageUrl: reader.result as string }));
-                    };
-                    reader.readAsDataURL(file);
+                  e.target.value = '';
+                  if (!file) return;
+                  try {
+                    setIsUploadingModalMedia(true);
+                    showToast('Mengunggah foto galeri ke Google Drive...', 'info');
+                    const uploaded = await uploadMediaFile({
+                      file,
+                      folder: 'gallery',
+                      entityId: selectedGalleryItem?.id || 'gallery-item',
+                      fetchWithAuth,
+                    });
+                    setGalleryForm((prev) => ({ ...prev, imageUrl: uploaded.url || uploaded.viewUrl }));
+                    showToast('Foto kegiatan berhasil diunggah ke Google Drive', 'success');
+                  } catch (err: any) {
+                    showToast(err?.message || 'Gagal mengunggah foto galeri', 'error');
+                  } finally {
+                    setIsUploadingModalMedia(false);
                   }
                 }}
                 className="hidden"
               />
               <button
                 type="button"
+                disabled={isUploadingModalMedia}
                 onClick={() => galleryPhotoInputRef.current?.click()}
-                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
                 <Upload className="w-3.5 h-3.5" />
-                <span>Upload Foto Kegiatan</span>
+                <span>{isUploadingModalMedia ? 'Mengunggah...' : 'Upload Foto Kegiatan'}</span>
               </button>
               <input
                 type="url"
@@ -2999,26 +3066,39 @@ export const WebsiteSettingsView: React.FC = () => {
               <input
                 type="file"
                 ref={heroSlidePhotoInputRef}
+                disabled={isUploadingModalMedia}
                 accept="image/*"
-                onChange={(e) => {
+                onChange={async (e) => {
                   const file = e.target.files?.[0];
-                  if (file) {
-                    const reader = new FileReader();
-                    reader.onloadend = () => {
-                      setSlideForm((prev) => ({ ...prev, imageUrl: reader.result as string }));
-                    };
-                    reader.readAsDataURL(file);
+                  e.target.value = '';
+                  if (!file) return;
+                  try {
+                    setIsUploadingModalMedia(true);
+                    showToast('Mengunggah gambar latar hero ke Google Drive...', 'info');
+                    const uploaded = await uploadMediaFile({
+                      file,
+                      folder: 'news',
+                      entityId: selectedSlide?.id || 'hero-slide',
+                      fetchWithAuth,
+                    });
+                    setSlideForm((prev) => ({ ...prev, imageUrl: uploaded.url || uploaded.viewUrl }));
+                    showToast('Gambar latar hero berhasil diunggah ke Google Drive', 'success');
+                  } catch (err: any) {
+                    showToast(err?.message || 'Gagal mengunggah gambar latar hero', 'error');
+                  } finally {
+                    setIsUploadingModalMedia(false);
                   }
                 }}
                 className="hidden"
               />
               <button
                 type="button"
+                disabled={isUploadingModalMedia}
                 onClick={() => heroSlidePhotoInputRef.current?.click()}
-                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
                 <Upload className="w-3.5 h-3.5" />
-                <span>Upload Gambar Latar</span>
+                <span>{isUploadingModalMedia ? 'Mengunggah...' : 'Upload Gambar Latar'}</span>
               </button>
               <input
                 type="url"

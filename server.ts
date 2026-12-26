@@ -88,14 +88,54 @@ const KNOWN_STATE_KEYS = [
 const PRESERVED_BRANDING_KEYS = [
   'logo',
   'logoUrl',
+  'navLogoUrl',
   'navbarLogoUrl',
+  'brandLogoUrl',
   'logoFileId',
   'logoViewUrl',
   'logoDownloadUrl',
   'siteLogo',
   'brandLogo',
   'faviconUrl',
+  'siteTitle',
+  'siteName',
 ];
+
+const PRIMARY_NAV_LOGO_KEYS = ['navLogoUrl', 'navbarLogoUrl', 'logoUrl', 'brandLogoUrl'];
+const META_TOMBSTONES_KEY = '__meta_tombstones';
+const TOMBSTONE_TTL_MS = 1000 * 60 * 60 * 24 * 30;
+const MAX_TOMBSTONES_PER_COLLECTION = 500;
+
+const COLLECTION_ROUTE_MAP: Record<string, string> = {
+  settings: 'settings',
+  slides: 'slides',
+  units: 'units',
+  ranting: 'units',
+  pk: 'units',
+  officers: 'officers',
+  pengurus: 'officers',
+  members: 'members',
+  anggota: 'members',
+  supervisors: 'supervisors',
+  alumni: 'alumni',
+  spdocs: 'spDocs',
+  'sp-docs': 'spDocs',
+  sp: 'spDocs',
+  activities: 'activities',
+  kegiatan: 'activities',
+  berita: 'activities',
+  news: 'activities',
+  users: 'users',
+  notifications: 'notifications',
+  weights: 'weights',
+};
+
+function resolveCollectionKeyServer(rawCollection: string): string | null {
+  const clean = String(rawCollection || '').trim();
+  if (!clean) return null;
+  if (KNOWN_STATE_KEYS.includes(clean)) return clean;
+  return COLLECTION_ROUTE_MAP[clean.toLowerCase()] || null;
+}
 
 const VERIFY_TYPE_MAP: Record<string, string> = {
   sp: 'spDocs',
@@ -137,7 +177,102 @@ function mergeSettingsServer(existing: any, incoming: any): any {
       merged[key] = prev[key];
     }
   }
+  const incomingNavLogo = PRIMARY_NAV_LOGO_KEYS
+    .map((k) => (typeof next[k] === 'string' ? next[k].trim() : ''))
+    .find(Boolean);
+  const resolvedNavLogo =
+    incomingNavLogo ||
+    PRIMARY_NAV_LOGO_KEYS
+      .map((k) => (typeof merged[k] === 'string' ? merged[k].trim() : ''))
+      .find(Boolean);
+  if (resolvedNavLogo) {
+    for (const k of PRIMARY_NAV_LOGO_KEYS) {
+      if (!merged[k] || incomingNavLogo) {
+        merged[k] = resolvedNavLogo;
+      }
+    }
+  }
+  if (typeof merged.siteTitle === 'string' && merged.siteTitle.trim() && !merged.siteName) {
+    merged.siteName = merged.siteTitle.trim();
+  } else if (typeof merged.siteName === 'string' && merged.siteName.trim() && !merged.siteTitle) {
+    merged.siteTitle = merged.siteName.trim();
+  }
   return merged;
+}
+
+function sanitizeTombstonesServer(rawMap: unknown): Record<string, Record<string, string>> {
+  const out: Record<string, Record<string, string>> = {};
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return out;
+  const now = Date.now();
+  for (const [colKey, bucket] of Object.entries(rawMap as Record<string, unknown>)) {
+    if (!bucket || typeof bucket !== 'object' || Array.isArray(bucket)) continue;
+    const entries: Array<[string, string, number]> = [];
+    for (const [id, deletedAt] of Object.entries(bucket as Record<string, unknown>)) {
+      const cleanId = String(id || '').trim();
+      if (!cleanId) continue;
+      const ts = deletedAt ? Date.parse(String(deletedAt)) : now;
+      if (Number.isFinite(ts) && now - ts > TOMBSTONE_TTL_MS) continue;
+      entries.push([
+        cleanId,
+        typeof deletedAt === 'string' && deletedAt ? deletedAt : new Date(now).toISOString(),
+        Number.isFinite(ts) ? ts : now,
+      ]);
+    }
+    entries.sort((a, b) => b[2] - a[2]);
+    const trimmed = entries.slice(0, MAX_TOMBSTONES_PER_COLLECTION);
+    if (trimmed.length > 0) {
+      out[colKey] = {};
+      for (const [cleanId, iso] of trimmed) {
+        out[colKey][cleanId] = iso;
+      }
+    }
+  }
+  return out;
+}
+
+async function readTombstonesServer(): Promise<Record<string, Record<string, string>>> {
+  const row = await getCollectionByKey(META_TOMBSTONES_KEY);
+  if (!row?.dataJson) return {};
+  try {
+    return sanitizeTombstonesServer(JSON.parse(row.dataJson));
+  } catch {
+    return {};
+  }
+}
+
+async function addTombstonesServer(additions: Record<string, string[]>) {
+  const current = await readTombstonesServer();
+  const nowIso = new Date().toISOString();
+  let changed = false;
+  for (const [colKey, ids] of Object.entries(additions)) {
+    if (!Array.isArray(ids) || ids.length === 0) continue;
+    if (!current[colKey]) current[colKey] = {};
+    for (const rawId of ids) {
+      const cleanId = String(rawId || '').trim();
+      if (!cleanId) continue;
+      current[colKey][cleanId] = nowIso;
+      changed = true;
+    }
+  }
+  if (!changed) return current;
+  const sanitized = sanitizeTombstonesServer(current);
+  await upsertCollection(META_TOMBSTONES_KEY, sanitized);
+  return sanitized;
+}
+
+function filterOutTombstonesServer<T>(
+  collectionKey: string,
+  list: T,
+  tombstones: Record<string, Record<string, string>>
+): T {
+  if (!Array.isArray(list)) return list;
+  const bucket = tombstones[collectionKey];
+  if (!bucket) return list;
+  return list.filter((item: any) => {
+    if (!item || typeof item !== 'object') return true;
+    const id = String(item.id || '').trim();
+    return !id || !Object.prototype.hasOwnProperty.call(bucket, id);
+  }) as unknown as T;
 }
 
 function parseVerifyActionServer(raw: unknown) {
@@ -1335,6 +1470,7 @@ async function startServer() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          action: 'upload_media',
           secret: gasSecret,
           folder,
           scopePart,
@@ -1380,6 +1516,7 @@ async function startServer() {
       return res.json({
         ok: true,
         fileId,
+        driveFileId: fileId,
         url: safeUrl,
         viewUrl: safeViewUrl,
         downloadUrl: safeDownloadUrl,
@@ -1443,10 +1580,32 @@ async function startServer() {
         return res.status(401).json({ error: 'Autentikasi diperlukan (401)' });
       }
 
+      if (bodyObj?.deletedIds && typeof bodyObj.deletedIds === 'object' && !Array.isArray(bodyObj.deletedIds) && session) {
+        const additions: Record<string, string[]> = {};
+        for (const [rawCol, rawIds] of Object.entries(bodyObj.deletedIds as Record<string, unknown>)) {
+          const colKey = resolveCollectionKeyServer(rawCol);
+          if (!colKey || colKey === 'settings' || colKey === 'weights') continue;
+          const writeCheck = canSessionWriteCollection(session, colKey);
+          if (!writeCheck.ok || session.permissions?.canDelete === false) {
+            return res.status(403).json({ error: writeCheck.error || 'Akses hapus ditolak (403).' });
+          }
+          const ids = (Array.isArray(rawIds) ? rawIds : [rawIds])
+            .map((x) => String(x || '').trim())
+            .filter(Boolean);
+          if (ids.length > 0) additions[colKey] = ids;
+        }
+        if (Object.keys(additions).length > 0) {
+          await addTombstonesServer(additions);
+        }
+      }
+
+      const tombstones = await readTombstonesServer();
+
       const savePair = async (key: string, val: unknown): Promise<{ ok: boolean; status?: number; error?: string }> => {
-        if (key === 'currentUser') return { ok: true };
+        if (key === 'currentUser' || key === META_TOMBSTONES_KEY) return { ok: true };
+        const cleanVal = Array.isArray(val) ? filterOutTombstonesServer(key, val, tombstones) : val;
         if (isInitialBootstrap) {
-          const finalVal = key === 'users' ? hashIncomingUsers(val, []) : val;
+          const finalVal = key === 'users' ? hashIncomingUsers(cleanVal, []) : cleanVal;
           await upsertCollection(key, finalVal);
           if (key === 'officers') await syncOfficersArrayToRelational(finalVal);
           return { ok: true };
@@ -1468,7 +1627,7 @@ async function startServer() {
           };
         }
         if (key === 'users') {
-          const userCheck = validateUsersMutationBySession(val, existingUsers, session);
+          const userCheck = validateUsersMutationBySession(cleanVal, existingUsers, session);
           if (!userCheck.ok) {
             return {
               ok: false,
@@ -1476,13 +1635,13 @@ async function startServer() {
               error: userCheck.error || 'Akses ditolak (403)',
             };
           }
-          await upsertCollection('users', hashIncomingUsers(val, existingUsers));
+          await upsertCollection('users', hashIncomingUsers(cleanVal, existingUsers));
           return { ok: true };
         }
         if (!isAdminSession(session) && BRANCH_SCOPED_KEYS.has(key)) {
           const existingRow = await getCollectionByKey(key);
-          const existingVal = existingRow?.dataJson ? JSON.parse(existingRow.dataJson) : [];
-          const scoped = mergeBranchScopedCollection(key, existingVal, val, session);
+          const existingVal = existingRow?.dataJson ? filterOutTombstonesServer(key, JSON.parse(existingRow.dataJson), tombstones) : [];
+          const scoped = mergeBranchScopedCollection(key, existingVal, cleanVal, session);
           if (!scoped.ok) return { ok: false, status: 403, error: scoped.error };
           await upsertCollection(key, scoped.merged);
           if (key === 'officers') await syncOfficersArrayToRelational(scoped.merged);
@@ -1491,14 +1650,14 @@ async function startServer() {
         if (!isAdminSession(session)) {
           return { ok: false, status: 403, error: 'Akses ditolak (403)' };
         }
-        if (key === 'settings' && val && typeof val === 'object' && !Array.isArray(val)) {
+        if (key === 'settings' && cleanVal && typeof cleanVal === 'object' && !Array.isArray(cleanVal)) {
           const existingRow = await getCollectionByKey('settings');
           const existingSettings = existingRow?.dataJson ? JSON.parse(existingRow.dataJson) : {};
-          await upsertCollection('settings', mergeSettingsServer(existingSettings, val));
+          await upsertCollection('settings', mergeSettingsServer(existingSettings, cleanVal));
           return { ok: true };
         }
-        await upsertCollection(key, val);
-        if (key === 'officers') await syncOfficersArrayToRelational(val);
+        await upsertCollection(key, cleanVal);
+        if (key === 'officers') await syncOfficersArrayToRelational(cleanVal);
         return { ok: true };
       };
 
@@ -1547,6 +1706,150 @@ async function startServer() {
   app.post('/api/state', (req, res) => handleStateWrite(req, res, false));
   app.put('/api/state', (req, res) => handleStateWrite(req, res, true));
   app.patch('/api/state', (req, res) => handleStateWrite(req, res, true));
+
+  const executeDeleteCollectionItemsServer = async (
+    session: ServerSession,
+    deletionsMap: Record<string, unknown[]>
+  ) => {
+    const cleanedMap: Record<string, string[]> = {};
+    for (const [rawCol, rawIds] of Object.entries(deletionsMap)) {
+      const colKey = resolveCollectionKeyServer(rawCol);
+      if (!colKey || colKey === 'settings' || colKey === 'weights') {
+        throw Object.assign(new Error(`Koleksi "${rawCol}" tidak mendukung penghapusan per item.`), { status: 400 });
+      }
+      const writeCheck = canSessionWriteCollection(session, colKey);
+      if (!writeCheck.ok || (!isSuperAdminSession(session) && session.permissions?.canDelete === false)) {
+        throw Object.assign(new Error(writeCheck.error || 'Akses ditolak (403): Izin hapus dibatasi.'), { status: 403 });
+      }
+      const idList = Array.from(
+        new Set(
+          (Array.isArray(rawIds) ? rawIds : [rawIds])
+            .map((id) => String(id || '').trim())
+            .filter(Boolean)
+        )
+      );
+      if (idList.length > 0) cleanedMap[colKey] = idList;
+    }
+
+    const colKeys = Object.keys(cleanedMap);
+    if (colKeys.length === 0) {
+      throw Object.assign(new Error('Minimal satu collection dan id harus diisi.'), { status: 400 });
+    }
+
+    const admin = isAdminSession(session);
+    const scopeId = String(session.scopeId || '').trim();
+    const deletedSummary: Array<{ collection: string; id: string }> = [];
+
+    for (const colKey of colKeys) {
+      const targetSet = new Set(cleanedMap[colKey]);
+      const row = await getCollectionByKey(colKey);
+      const arr = row?.dataJson ? JSON.parse(row.dataJson) : [];
+      const list = Array.isArray(arr) ? arr : [];
+
+      for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        const itemId = String(item.id || '').trim();
+        if (!itemId || !targetSet.has(itemId)) continue;
+        if (colKey === 'users' && !isSuperAdminSession(session) && normalizeCanonicalRole(item.role) === 'super_admin') {
+          throw Object.assign(new Error('Akses ditolak (403): Akun Super Admin tidak dapat dihapus.'), { status: 403 });
+        }
+        if (BRANCH_SCOPED_KEYS.has(colKey) && !admin) {
+          if (!scopeId) {
+            throw Object.assign(new Error('Akses ditolak (403): Akun belum memiliki scopeId.'), { status: 403 });
+          }
+          const recScope = colKey === 'units' ? String(item.id || '').trim() : getRecordScopeId(item);
+          if (slugifyId(recScope) !== slugifyId(scopeId)) {
+            throw Object.assign(new Error(`Akses ditolak (403): Tidak berhak menghapus data ${colKey} unit lain.`), { status: 403 });
+          }
+        }
+      }
+
+      const nextList = list.filter((item: any) => {
+        if (!item || typeof item !== 'object') return true;
+        const itemId = String(item.id || '').trim();
+        return !itemId || !targetSet.has(itemId);
+      });
+      await upsertCollection(colKey, nextList);
+      for (const id of targetSet) {
+        deletedSummary.push({ collection: colKey, id });
+        if (colKey === 'officers') {
+          await deleteOfficerFromSql(id);
+        }
+      }
+    }
+
+    await addTombstonesServer(cleanedMap);
+    invalidatePublicStateCache();
+    return { deleted: deletedSummary, savedKeys: colKeys };
+  };
+
+  app.delete('/api/collections/:collection/:id', async (req, res) => {
+    const session = getSessionFromReq(req);
+    if (!session) return res.status(401).json({ ok: false, error: 'Autentikasi diperlukan (401).' });
+    try {
+      const result = await executeDeleteCollectionItemsServer(session, {
+        [req.params.collection]: [req.params.id],
+      });
+      const nextVersion = String(stateRevision);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('ETag', `"v-${nextVersion}"`);
+      res.setHeader('X-State-Version', nextVersion);
+      res.setHeader('X-State-Updated-At', stateUpdatedAt);
+      res.json({
+        ok: true,
+        version: nextVersion,
+        updatedAt: stateUpdatedAt,
+        deleted: result.deleted,
+        savedKeys: result.savedKeys,
+      });
+    } catch (error: any) {
+      res.status(error?.status || 500).json({ ok: false, error: error?.message || 'Gagal menghapus data.' });
+    }
+  });
+
+  app.post('/api/state/delete', async (req, res) => {
+    const session = getSessionFromReq(req);
+    if (!session) return res.status(401).json({ ok: false, error: 'Autentikasi diperlukan (401).' });
+    try {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const deletionsMap: Record<string, unknown[]> = {};
+      if (body.deletedIds && typeof body.deletedIds === 'object' && !Array.isArray(body.deletedIds)) {
+        for (const [k, v] of Object.entries(body.deletedIds)) {
+          deletionsMap[k] = Array.isArray(v) ? v : [v];
+        }
+      }
+      if (Array.isArray(body.deletions)) {
+        for (const entry of body.deletions) {
+          if (!entry || typeof entry !== 'object') continue;
+          const c = String(entry.collection || '').trim();
+          const id = String(entry.id || '').trim();
+          if (!c || !id) continue;
+          if (!deletionsMap[c]) deletionsMap[c] = [];
+          deletionsMap[c].push(id);
+        }
+      }
+      if (body.collection && (body.id || Array.isArray(body.ids))) {
+        const c = String(body.collection).trim();
+        const ids = Array.isArray(body.ids) ? body.ids : [body.id];
+        deletionsMap[c] = [...(deletionsMap[c] || []), ...ids];
+      }
+      const result = await executeDeleteCollectionItemsServer(session, deletionsMap);
+      const nextVersion = String(stateRevision);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('ETag', `"v-${nextVersion}"`);
+      res.setHeader('X-State-Version', nextVersion);
+      res.setHeader('X-State-Updated-At', stateUpdatedAt);
+      res.json({
+        ok: true,
+        version: nextVersion,
+        updatedAt: stateUpdatedAt,
+        deleted: result.deleted,
+        savedKeys: result.savedKeys,
+      });
+    } catch (error: any) {
+      res.status(error?.status || 500).json({ ok: false, error: error?.message || 'Gagal menghapus data.' });
+    }
+  });
 
   // Admin single-item synchronized verification endpoints (mirrors worker.js)
   const handleVerifyRequest = async (
@@ -1719,17 +2022,19 @@ async function startServer() {
         return;
       }
 
-      const [rows, allSqlOfficers] = await Promise.all([
+      const [rows, allSqlOfficers, tombstones] = await Promise.all([
         getAllCollections(),
         includeSqlOfficers ? getAllOfficersFromSql() : Promise.resolve([]),
+        readTombstonesServer(),
       ]);
 
       const collections: Record<string, unknown> = {};
       for (const row of rows) {
-        if (row.collectionKey === 'currentUser') continue;
+        if (row.collectionKey === 'currentUser' || row.collectionKey === META_TOMBSTONES_KEY) continue;
         try {
           const parsed = JSON.parse(row.dataJson);
-          const filtered = filterCollectionBySession(row.collectionKey, parsed, session);
+          const cleanParsed = filterOutTombstonesServer(row.collectionKey, parsed, tombstones);
+          const filtered = filterCollectionBySession(row.collectionKey, cleanParsed, session);
           if (filtered !== undefined) {
             collections[row.collectionKey] = filtered;
           }
@@ -1743,7 +2048,12 @@ async function startServer() {
         : isAdminSession(session)
         ? 'admin'
         : `scope:${slugifyId(session.scopeId) || 'none'}`;
-      const authEtag = `"state-${version}-${authScope}"`;
+      const settingsHash = crypto
+        .createHash('sha1')
+        .update(JSON.stringify(collections.settings || {}))
+        .digest('hex')
+        .slice(0, 8);
+      const authEtag = `"state-${version}-${authScope}-${settingsHash}"`;
       if (session && parseEtagMatch(req.headers['if-none-match'] as string | undefined, authEtag)) {
         res.setHeader('Cache-Control', 'private, no-cache');
         res.setHeader('ETag', authEtag);

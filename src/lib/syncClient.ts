@@ -22,12 +22,104 @@ export interface VersionCheckResult {
 }
 
 export const SYNC_CACHE_STORAGE_KEY = 'pac_nu_sync_cache_v2';
+export const LOCAL_TOMBSTONES_STORAGE_KEY = 'pac_nu_local_tombstones_v1';
 const SYNC_DB_NAME = 'pac_nu_sync_db';
 const SYNC_DB_STORE = 'cache';
 const DEFAULT_BASE64_WARN_THRESHOLD = 16 * 1024;
+const LOCAL_TOMBSTONE_TTL_MS = 1000 * 60 * 60 * 24 * 30;
+const MAX_LOCAL_TOMBSTONES_PER_COL = 300;
 
 function isDataImageUri(value: string): boolean {
   return /^data:image\/[a-z0-9+.-]+;base64,/i.test(value.trim());
+}
+
+export function appendVersionQuery(rawUrl: string | undefined | null, version?: string | number | null): string {
+  const url = String(rawUrl || '').trim();
+  if (!url) return '';
+  if (url.startsWith('data:') || url.startsWith('blob:') || url.startsWith('javascript:')) {
+    return url;
+  }
+  const cleanVer = String(version || '').trim();
+  if (!cleanVer || cleanVer === '0') return url;
+  try {
+    const isAbsolute = /^https?:\/\//i.test(url);
+    const parsed = new URL(url, isAbsolute ? undefined : 'https://local.invalid');
+    parsed.searchParams.set('v', cleanVer);
+    return isAbsolute ? parsed.toString() : `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    const sep = url.includes('?') ? '&' : '?';
+    return `${url}${sep}v=${encodeURIComponent(cleanVer)}`;
+  }
+}
+
+export function readLocalTombstones(): Record<string, Record<string, number>> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(LOCAL_TOMBSTONES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, Record<string, number>>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const now = Date.now();
+    const cleaned: Record<string, Record<string, number>> = {};
+    for (const [col, bucket] of Object.entries(parsed)) {
+      if (!bucket || typeof bucket !== 'object' || Array.isArray(bucket)) continue;
+      const entries = Object.entries(bucket)
+        .filter(([id, ts]) => Boolean(id) && typeof ts === 'number' && now - ts <= LOCAL_TOMBSTONE_TTL_MS)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, MAX_LOCAL_TOMBSTONES_PER_COL);
+      if (entries.length > 0) {
+        cleaned[col] = Object.fromEntries(entries);
+      }
+    }
+    return cleaned;
+  } catch {
+    return {};
+  }
+}
+
+export function recordLocalTombstones(collection: string, ids: string[]): void {
+  if (typeof window === 'undefined' || !collection || !Array.isArray(ids) || ids.length === 0) return;
+  try {
+    const current = readLocalTombstones();
+    const now = Date.now();
+    const bucket = { ...(current[collection] || {}) };
+    for (const rawId of ids) {
+      const cleanId = String(rawId || '').trim();
+      if (cleanId) bucket[cleanId] = now;
+    }
+    current[collection] = bucket;
+    window.localStorage.setItem(LOCAL_TOMBSTONES_STORAGE_KEY, JSON.stringify(current));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function isLocallyTombstoned(collection: string, id?: string | null): boolean {
+  const cleanId = String(id || '').trim();
+  if (!collection || !cleanId) return false;
+  const current = readLocalTombstones();
+  return Boolean(current[collection]?.[cleanId]);
+}
+
+export function filterLocallyTombstoned<T>(collection: string, list: T): T {
+  if (!Array.isArray(list) || !collection) return list;
+  const current = readLocalTombstones();
+  const bucket = current[collection];
+  if (!bucket) return list;
+  return list.filter((item: any) => {
+    if (!item || typeof item !== 'object') return true;
+    const id = String(item.id || '').trim();
+    return !id || !Object.prototype.hasOwnProperty.call(bucket, id);
+  }) as unknown as T;
+}
+
+export function clearLocalTombstones(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(LOCAL_TOMBSTONES_STORAGE_KEY);
+  } catch {
+    // Ignore errors
+  }
 }
 
 export function stripBase64Assets<T>(
@@ -286,6 +378,56 @@ export async function fetchVersionWithEtag(params: {
   }
 
   return null;
+}
+
+export async function fetchStateIfChanged<TState = Record<string, unknown>>(params: {
+  currentEtag?: string;
+  headers?: Record<string, string>;
+  forceNoStore?: boolean;
+}): Promise<{
+  notModified: boolean;
+  version: string;
+  etag: string;
+  updatedAt: string;
+  state: TState | null;
+} | null> {
+  const requestHeaders: Record<string, string> = {
+    Accept: 'application/json',
+    ...(params.headers || {}),
+  };
+  if (!params.forceNoStore && params.currentEtag) {
+    requestHeaders['If-None-Match'] = params.currentEtag;
+  }
+
+  const res = await fetch('/api/state', {
+    method: 'GET',
+    credentials: 'include',
+    cache: params.forceNoStore ? 'no-store' : 'no-cache',
+    headers: requestHeaders,
+  });
+
+  if (res.status === 304) {
+    return {
+      notModified: true,
+      version: String(res.headers.get('X-State-Version') || ''),
+      etag: String(res.headers.get('ETag') || params.currentEtag || ''),
+      updatedAt: String(res.headers.get('X-State-Updated-At') || ''),
+      state: null,
+    };
+  }
+
+  if (!res.ok) return null;
+  const payload = await res.json().catch(() => null);
+  const state = (payload?.collections || payload?.state || null) as TState | null;
+  if (!state) return null;
+
+  return {
+    notModified: false,
+    version: String(payload?.version || res.headers.get('X-State-Version') || ''),
+    etag: String(res.headers.get('ETag') || ''),
+    updatedAt: String(payload?.updatedAt || res.headers.get('X-State-Updated-At') || ''),
+    state,
+  };
 }
 
 export function normalizeSpStatusFromServer(rawStatus: unknown, fallback = 'MENUNGGU_VERIFIKASI'): string {

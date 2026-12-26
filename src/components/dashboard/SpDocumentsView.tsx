@@ -4,6 +4,8 @@ import { Modal } from '../common/Modal';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { SpDocument, SpStatus, OrganizationType } from '../../types';
 import {
+  canUserCreate,
+  canUserDelete,
   getRecordUnitKey,
   getUserScopeId,
   isAdminRole,
@@ -34,6 +36,7 @@ import {
   ShieldCheck,
   Calendar,
   User,
+  Trash2,
 } from 'lucide-react';
 
 export const SpDocumentsView: React.FC = () => {
@@ -70,6 +73,11 @@ export const SpDocumentsView: React.FC = () => {
   const [verifyNotes, setVerifyNotes] = useState('');
   const [verifyStatusAction, setVerifyStatusAction] = useState<SpStatus>('AKTIF');
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [pendingUploadFile, setPendingUploadFile] = useState<File | null>(null);
+  const [uploadFileError, setUploadFileError] = useState<string | null>(null);
+
+  const canCreateSp = canUserCreate(currentUser);
+  const canDeleteSp = canUserDelete(currentUser);
 
   // Upload form state
   const [uploadForm, setUploadForm] = useState({
@@ -81,7 +89,7 @@ export const SpDocumentsView: React.FC = () => {
     legalizationDate: new Date().toISOString().split('T')[0],
     leaderName: '',
     secretaryName: '',
-    fileName: 'SK_PENGESAHAN_PENGURUS.pdf',
+    fileName: '',
     fileUrl: '',
     fileId: '',
     viewUrl: '',
@@ -123,6 +131,8 @@ export const SpDocumentsView: React.FC = () => {
     const currentUnit = isBranchUser
       ? units.find((u) => u.id === targetUnitId)
       : units[0];
+    setPendingUploadFile(null);
+    setUploadFileError(null);
     setUploadForm({
       spNumber: `SP/${Math.floor(100 + Math.random() * 900)}/PC-IPNU/2026`,
       unitId: currentUnit?.id || '',
@@ -132,7 +142,7 @@ export const SpDocumentsView: React.FC = () => {
       legalizationDate: new Date().toISOString().split('T')[0],
       leaderName: currentUnit?.leaderIpnu || '',
       secretaryName: '',
-      fileName: `SP_${currentUnit?.name?.replace(/\s+/g, '_') || 'DOKUMEN'}.pdf`,
+      fileName: '',
       fileUrl: '',
       fileId: '',
       viewUrl: '',
@@ -143,8 +153,10 @@ export const SpDocumentsView: React.FC = () => {
     setIsUploadModalOpen(true);
   };
 
-  const handleSubmitUpload = (e: React.FormEvent) => {
+  const handleSubmitUpload = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isUploadingDoc) return;
+
     const forcedUnitId = isBranchUser ? targetUnitId : uploadForm.unitId;
     const assignedUnit = units.find((u) => u.id === forcedUnitId);
     if (!assignedUnit) {
@@ -152,27 +164,75 @@ export const SpDocumentsView: React.FC = () => {
       return;
     }
 
+    let resolvedForm = { ...uploadForm };
+    const hasUploadedAttachment = Boolean(
+      resolvedForm.fileUrl || resolvedForm.viewUrl || resolvedForm.fileId || resolvedForm.downloadUrl
+    );
+
+    if (!hasUploadedAttachment && pendingUploadFile) {
+      try {
+        setIsUploadingDoc(true);
+        setUploadFileError(null);
+        const uploaded = await uploadMediaFile({
+          file: pendingUploadFile,
+          folder: 'sp-docs',
+          entityId: resolvedForm.spNumber || assignedUnit.id || 'sp',
+          fetchWithAuth,
+        });
+        resolvedForm = {
+          ...resolvedForm,
+          fileName: uploaded.name,
+          fileUrl: uploaded.url || uploaded.viewUrl,
+          fileId: uploaded.fileId,
+          viewUrl: uploaded.viewUrl || uploaded.url,
+          downloadUrl: uploaded.downloadUrl,
+          mimeType: uploaded.mimeType,
+          fileSize: formatFileSize(uploaded.size),
+        };
+        setUploadForm(resolvedForm);
+        setPendingUploadFile(null);
+      } catch (err: any) {
+        const msg = err?.message || 'Gagal mengunggah dokumen SP ke Google Drive';
+        setUploadFileError(msg);
+        showToast(msg, 'error');
+        setIsUploadingDoc(false);
+        return;
+      } finally {
+        setIsUploadingDoc(false);
+      }
+    }
+
+    if (!resolvedForm.fileUrl && !resolvedForm.viewUrl && !resolvedForm.fileId) {
+      showToast('Silakan unggah berkas PDF/Scan SP terlebih dahulu sebelum menyimpan.', 'error');
+      return;
+    }
+
     addSpDocument({
-      spNumber: uploadForm.spNumber,
+      spNumber: resolvedForm.spNumber,
       unitId: assignedUnit.id,
       unitName: assignedUnit.name,
       unitType: assignedUnit.type,
-      organization: uploadForm.organization,
-      validFrom: uploadForm.validFrom,
-      validUntil: uploadForm.validUntil,
-      legalizationDate: uploadForm.legalizationDate,
-      leaderName: uploadForm.leaderName,
-      secretaryName: uploadForm.secretaryName,
-      fileUrl: uploadForm.fileUrl,
-      fileId: (uploadForm as any).fileId || undefined,
-      viewUrl: (uploadForm as any).viewUrl || uploadForm.fileUrl,
-      downloadUrl: (uploadForm as any).downloadUrl || undefined,
-      mimeType: (uploadForm as any).mimeType || undefined,
-      fileName: uploadForm.fileName,
-      fileSize: (uploadForm as any).fileSize || '-',
+      organization: resolvedForm.organization,
+      validFrom: resolvedForm.validFrom,
+      validUntil: resolvedForm.validUntil,
+      legalizationDate: resolvedForm.legalizationDate,
+      leaderName: resolvedForm.leaderName,
+      secretaryName: resolvedForm.secretaryName,
+      url: resolvedForm.viewUrl || resolvedForm.fileUrl,
+      fileUrl: resolvedForm.fileUrl || resolvedForm.viewUrl,
+      fileId: resolvedForm.fileId || undefined,
+      driveFileId: resolvedForm.fileId || undefined,
+      viewUrl: resolvedForm.viewUrl || resolvedForm.fileUrl,
+      downloadUrl: resolvedForm.downloadUrl || undefined,
+      mimeType: resolvedForm.mimeType || undefined,
+      fileName: resolvedForm.fileName || `SP_${assignedUnit.name.replace(/\s+/g, '_')}.pdf`,
+      fileSize: resolvedForm.fileSize || '-',
+      uploadedAt: new Date().toISOString(),
       status: isAdmin ? 'AKTIF' : 'MENUNGGU_VERIFIKASI',
     });
 
+    setPendingUploadFile(null);
+    setUploadFileError(null);
     setIsUploadModalOpen(false);
   };
 
@@ -197,13 +257,15 @@ export const SpDocumentsView: React.FC = () => {
           </p>
         </div>
 
-        <button
-          onClick={handleOpenUpload}
-          className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition self-start sm:self-auto cursor-pointer"
-        >
-          <Upload className="w-4 h-4" />
-          <span>Upload Pengajuan SP</span>
-        </button>
+        {canCreateSp && (
+          <button
+            onClick={handleOpenUpload}
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition self-start sm:self-auto cursor-pointer"
+          >
+            <Upload className="w-4 h-4" />
+            <span>Upload Pengajuan SP</span>
+          </button>
+        )}
       </div>
 
       {/* Filter and Search */}
@@ -312,26 +374,39 @@ export const SpDocumentsView: React.FC = () => {
               <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
                 <button
                   onClick={() => setSelectedSp(doc)}
-                  className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5 transition"
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5 transition cursor-pointer"
                 >
                   <Eye className="w-3.5 h-3.5 text-slate-500" />
                   <span>Lihat Berkas</span>
                 </button>
 
-                {isAdmin && (
-                  <button
-                    onClick={() => {
-                      setSelectedSp(doc);
-                      setVerifyStatusAction(doc.status === 'AKTIF' ? 'DITOLAK' : 'AKTIF');
-                      setVerifyNotes(doc.verificationNotes || '');
-                      setIsVerifyModalOpen(true);
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 shadow-xs transition"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>Verifikasi</span>
-                  </button>
-                )}
+                <div className="flex items-center gap-1.5">
+                  {isAdmin && (
+                    <button
+                      onClick={() => {
+                        setSelectedSp(doc);
+                        setVerifyStatusAction(doc.status === 'AKTIF' ? 'DITOLAK' : 'AKTIF');
+                        setVerifyNotes(doc.verificationNotes || doc.verificationNote || '');
+                        setIsVerifyModalOpen(true);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 shadow-xs transition cursor-pointer"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>Verifikasi</span>
+                    </button>
+                  )}
+                  {(isAdmin || isDocInUserScope(doc)) && canDeleteSp && (
+                    <button
+                      type="button"
+                      onClick={() => setDeleteId(doc.id)}
+                      className="p-1.5 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 transition cursor-pointer"
+                      title="Hapus Dokumen SP"
+                      aria-label={`Hapus SP ${doc.spNumber}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           );
@@ -444,16 +519,28 @@ export const SpDocumentsView: React.FC = () => {
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              File Lampiran Dokumen (Format PDF/Scan Berita Acara)
+              File Lampiran Dokumen (Wajib PDF/Scan Berita Acara) *
             </label>
             <label className="border-2 border-dashed border-emerald-300 hover:border-emerald-500 p-4 rounded-2xl text-center bg-emerald-50/40 cursor-pointer transition block">
               <Upload className="w-6 h-6 text-emerald-600 mx-auto mb-1" />
               <div className="text-xs font-bold text-slate-800">
-                {isUploadingDoc ? 'Mengunggah berkas ke Google Drive (Privat)...' : uploadForm.fileName}
+                {isUploadingDoc
+                  ? 'Mengunggah berkas ke Google Drive (Privat)...'
+                  : uploadForm.fileName || 'Belum ada berkas dipilih (Klik untuk pilih file)'}
               </div>
-              <span className="text-[11px] text-slate-500 block">
+              <span className="text-[11px] text-slate-500 block mt-0.5">
                 Klik untuk unggah (.pdf, .png, .jpg, .webp • maks 5 MB) ke folder sp-docs privat
               </span>
+              {uploadForm.fileUrl || uploadForm.viewUrl || uploadForm.fileId ? (
+                <span className="inline-flex items-center gap-1 mt-2 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                  <CheckCircle2 className="w-3 h-3" />
+                  Tersimpan di Google Drive ({uploadForm.fileSize || 'Siap'})
+                </span>
+              ) : uploadFileError ? (
+                <span className="inline-block mt-2 px-2.5 py-0.5 rounded-full bg-red-100 text-red-700 text-[10px] font-semibold">
+                  {uploadFileError}
+                </span>
+              ) : null}
               <input
                 type="file"
                 disabled={isUploadingDoc}
@@ -462,6 +549,8 @@ export const SpDocumentsView: React.FC = () => {
                   const file = e.target.files?.[0];
                   e.target.value = '';
                   if (!file) return;
+                  setPendingUploadFile(file);
+                  setUploadFileError(null);
                   try {
                     setIsUploadingDoc(true);
                     showToast('Mengunggah dokumen SP ke Google Drive (privat)...', 'info');
@@ -474,16 +563,19 @@ export const SpDocumentsView: React.FC = () => {
                     setUploadForm((prev) => ({
                       ...prev,
                       fileName: uploaded.name,
-                      fileUrl: uploaded.viewUrl,
+                      fileUrl: uploaded.url || uploaded.viewUrl,
                       fileId: uploaded.fileId,
-                      viewUrl: uploaded.viewUrl,
+                      viewUrl: uploaded.viewUrl || uploaded.url,
                       downloadUrl: uploaded.downloadUrl,
                       mimeType: uploaded.mimeType,
                       fileSize: formatFileSize(uploaded.size),
                     }));
+                    setPendingUploadFile(null);
                     showToast(`Berkas ${uploaded.name} berhasil disimpan di Google Drive`, 'success');
                   } catch (err: any) {
-                    showToast(err?.message || 'Gagal mengunggah dokumen SP ke Google Drive', 'error');
+                    const msg = err?.message || 'Gagal mengunggah dokumen SP ke Google Drive';
+                    setUploadFileError(msg);
+                    showToast(msg, 'error');
                   } finally {
                     setIsUploadingDoc(false);
                   }
@@ -497,16 +589,16 @@ export const SpDocumentsView: React.FC = () => {
             <button
               type="button"
               onClick={() => setIsUploadModalOpen(false)}
-              className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
             >
               Batal
             </button>
             <button
               type="submit"
               disabled={isUploadingDoc}
-              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs"
+              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs cursor-pointer"
             >
-              Simpan & Ajukan SP
+              {isUploadingDoc ? 'Mengunggah...' : 'Simpan & Ajukan SP'}
             </button>
           </div>
         </form>
@@ -554,9 +646,16 @@ export const SpDocumentsView: React.FC = () => {
                 <span className="text-xs text-slate-500">{selectedSp.fileSize || '-'} • Dokumen Terarsip</span>
               </div>
               {(() => {
+                const rawDocUrl =
+                  selectedSp.url ||
+                  selectedSp.viewUrl ||
+                  selectedSp.fileUrl ||
+                  selectedSp.downloadUrl ||
+                  '';
+                const rawFileId = selectedSp.fileId || selectedSp.driveFileId || '';
                 const safeView =
-                  getSafeDriveViewUrl(selectedSp.viewUrl || selectedSp.fileUrl, selectedSp.fileId) ||
-                  (isSafeFileUrl(selectedSp.fileUrl) ? selectedSp.fileUrl : null);
+                  getSafeDriveViewUrl(rawDocUrl, rawFileId) ||
+                  (isSafeFileUrl(rawDocUrl) ? rawDocUrl : null);
                 return safeView ? (
                   <a
                     href={safeView}
@@ -642,6 +741,23 @@ export const SpDocumentsView: React.FC = () => {
           </div>
         </Modal>
       )}
+      {/* Delete Confirmation Modal */}
+      <ConfirmModal
+        isOpen={!!deleteId}
+        onClose={() => setDeleteId(null)}
+        onConfirm={() => {
+          if (deleteId) {
+            deleteSpDocument(deleteId);
+            if (selectedSp?.id === deleteId) {
+              setSelectedSp(null);
+            }
+            setDeleteId(null);
+          }
+        }}
+        title="Hapus Dokumen Surat Pengesahan"
+        message="Yakin ingin menghapus pengajuan/dokumen SP ini secara permanen di semua perangkat?"
+        confirmText="Ya, Hapus SP"
+      />
     </div>
   );
 };

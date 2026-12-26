@@ -12,7 +12,9 @@ import {
   isUserReadOnly,
   LOCAL_FALLBACK_IMAGES,
   handleImageError,
+  resolveImageUrl,
 } from '../../utils/rbac';
+import { appendVersionQuery } from '../../lib/syncClient';
 
 const AdminOverview = lazy(() =>
   import('./AdminOverview').then((m) => ({ default: m.AdminOverview }))
@@ -462,20 +464,32 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
             </button>
 
             <div className="lg:hidden shrink-0">
-              {settings.navbarLogoUrl || settings.logoUrl ? (
-                <div className="glass-icon w-9 h-9 rounded-xl p-1">
-                  <img
-                    src={settings.navbarLogoUrl || settings.logoUrl}
-                    alt={settings.siteName || 'Logo'}
-                    onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.logo)}
-                    className="w-full h-full object-contain relative z-10"
-                  />
-                </div>
-              ) : (
-                <div className="glass-icon-emerald w-9 h-9 rounded-xl font-bold text-xs">
-                  <span>NU</span>
-                </div>
-              )}
+              {(() => {
+                const headerLogo =
+                  settings.navLogoUrl ||
+                  settings.navbarLogoUrl ||
+                  settings.logoUrl ||
+                  settings.brandLogoUrl ||
+                  '';
+                return headerLogo ? (
+                  <div className="glass-icon w-9 h-9 rounded-xl p-1">
+                    <img
+                      key={`${headerLogo}-${stateVersion}`}
+                      src={appendVersionQuery(
+                        resolveImageUrl(headerLogo, LOCAL_FALLBACK_IMAGES.logo),
+                        stateVersion
+                      )}
+                      alt={settings.siteName || 'Logo'}
+                      onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.logo)}
+                      className="w-full h-full object-contain relative z-10"
+                    />
+                  </div>
+                ) : (
+                  <div className="glass-icon-emerald w-9 h-9 rounded-xl font-bold text-xs">
+                    <span>NU</span>
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="min-w-0">

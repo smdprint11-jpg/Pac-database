@@ -35,32 +35,25 @@ const HERO_PANORAMA_IMAGE =
 
 const HERO_LANDMARK_SCENES = [
   {
-    id: 'panorama',
-    label: 'Panorama Dukun',
-    objectPosition: '50% 60%',
-    scale: 1,
-    activeScale: 1.03,
-  },
-  {
     id: 'tugu-dukun',
-    label: 'Tugu Wil-Kec Dukun',
-    objectPosition: '13% 56%',
-    scale: 1.08,
-    activeScale: 1.15,
+    label: 'Sambutan Wil-Kec Dukun',
+    objectPosition: '14% 56%',
+    scale: 1.12,
+    activeScale: 1.18,
   },
   {
     id: 'mwc-nu-dukun',
-    label: 'Gedung MWC NU Dukun',
+    label: 'Profil MWC NU Dukun',
     objectPosition: '46% 58%',
-    scale: 1.08,
-    activeScale: 1.15,
+    scale: 1.12,
+    activeScale: 1.18,
   },
   {
-    id: 'gedung-nu',
-    label: 'Gedung Modern NU',
+    id: 'pusat-layanan',
+    label: 'Pusat Layanan & Kegiatan',
     objectPosition: '82% 52%',
-    scale: 1.08,
-    activeScale: 1.15,
+    scale: 1.12,
+    activeScale: 1.18,
   },
 ] as const;
 
@@ -69,6 +62,9 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
   const [currentIdx, setCurrentIdx] = useState(0);
   const [sceneIdx, setSceneIdx] = useState(0);
   const [isHeroHovered, setIsHeroHovered] = useState(false);
+  const [isPageHidden, setIsPageHidden] = useState(
+    () => typeof document !== 'undefined' && document.hidden
+  );
   const prefersReduced = useReducedMotion();
 
   const layout = settings.landingLayout || {};
@@ -175,14 +171,22 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
     return list.slice(0, 7);
   }, [activities, settings.activityGallery, slides]);
 
-  // Reliable auto-play slideshow (default 5000ms)
+  useEffect(() => {
+    const handleVisibility = () => {
+      setIsPageHidden(document.hidden);
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, []);
+
+  // Reliable auto-play slideshow (default 6000ms, paused on hover or background tab)
   const heroAutoPlayMs =
     typeof layout.heroAutoPlayMs === 'number' && Number.isFinite(layout.heroAutoPlayMs)
       ? layout.heroAutoPlayMs
-      : 5000;
+      : 6000;
 
   useEffect(() => {
-    if (heroAutoPlayMs <= 0 || isHeroHovered) return;
+    if (heroAutoPlayMs <= 0 || isHeroHovered || isPageHidden) return;
     const timer = window.setInterval(() => {
       setSceneIdx((prev) => (prev + 1) % HERO_LANDMARK_SCENES.length);
       if (heroSlides.length > 1) {
@@ -190,7 +194,7 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
       }
     }, heroAutoPlayMs);
     return () => window.clearInterval(timer);
-  }, [heroAutoPlayMs, heroSlides.length, isHeroHovered]);
+  }, [heroAutoPlayMs, heroSlides.length, isHeroHovered, isPageHidden]);
 
   useEffect(() => {
     if (currentIdx >= heroSlides.length) setCurrentIdx(0);
@@ -254,8 +258,8 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
         <div className="relative w-full aspect-[2912/1440] bg-[#8CCCE8] overflow-hidden">
           {HERO_LANDMARK_SCENES.map((scene, idx) => {
             const isActive = idx === sceneIdx;
-            const mobileBaseScale = idx === 0 ? 1 : 1.08;
-            const mobileActiveScale = idx === 0 ? 1.02 : 1.14;
+            const mobileBaseScale = scene.scale;
+            const mobileActiveScale = scene.activeScale;
             const scaleVal = prefersReduced
               ? mobileBaseScale
               : isActive
@@ -335,20 +339,44 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
             className="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[#0E3F2C]/85 via-[#0E3F2C]/25 to-transparent pointer-events-none z-[3]"
           />
 
-          {/* Minimal centered dot indicators */}
-          <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#0A3122]/45 border border-white/25">
-            {HERO_LANDMARK_SCENES.map((scene, i) => (
-              <button
-                key={`mobile-dot-${scene.id}`}
-                type="button"
-                onClick={() => handleSelectScene(i)}
-                className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
-                  i === sceneIdx ? 'w-5 bg-white' : 'w-1.5 bg-white/50 hover:bg-white/80'
-                }`}
-                aria-label={scene.label}
-                title={scene.label}
-              />
-            ))}
+          {/* Minimal centered prev/dots/next controls */}
+          <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                handleSelectScene(
+                  (sceneIdx - 1 + HERO_LANDMARK_SCENES.length) % HERO_LANDMARK_SCENES.length
+                )
+              }
+              className="w-7 h-7 rounded-full bg-[#0A3122]/55 border border-white/25 text-white flex items-center justify-center cursor-pointer"
+              aria-label="Slide hero sebelumnya"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#0A3122]/45 border border-white/25">
+              {HERO_LANDMARK_SCENES.map((scene, i) => (
+                <button
+                  key={`mobile-dot-${scene.id}`}
+                  type="button"
+                  onClick={() => handleSelectScene(i)}
+                  className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
+                    i === sceneIdx ? 'w-5 bg-white' : 'w-1.5 bg-white/50 hover:bg-white/80'
+                  }`}
+                  aria-label={scene.label}
+                  title={scene.label}
+                />
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                handleSelectScene((sceneIdx + 1) % HERO_LANDMARK_SCENES.length)
+              }
+              className="w-7 h-7 rounded-full bg-[#0A3122]/55 border border-white/25 text-white flex items-center justify-center cursor-pointer"
+              aria-label="Slide hero berikutnya"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
 
