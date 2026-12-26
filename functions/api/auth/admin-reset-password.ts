@@ -1,32 +1,23 @@
 import type { PagesContext } from '../_types';
 import {
+  buildClearSessionCookie,
   buildCorsHeaders,
   hashPasswordPbkdf2,
+  isAdminResetDisabled,
   jsonResponse,
   matchesUserRecord,
   normalizeCanonicalRole,
   normalizeLoginIdentifier,
   readCollection,
   revokeUserSessions,
-  timingSafeEqualStr,
+  timingSafeCompareSecret,
+  withSetCookieHeader,
   writeCollection,
 } from '../_auth';
 
+// Token reset HANYA diterima dari header X-Admin-Reset-Token (tidak dari query URL atau Bearer).
 function extractResetToken(request: Request): string {
-  const custom = String(request.headers.get('X-Admin-Reset-Token') || '').trim();
-  if (custom) return custom;
-  const auth = String(request.headers.get('Authorization') || '').trim();
-  if (auth.toLowerCase().startsWith('bearer ')) {
-    const bearer = auth.slice(7).trim();
-    if (bearer) return bearer;
-  }
-  try {
-    const queryToken = String(new URL(request.url).searchParams.get('token') || '').trim();
-    if (queryToken) return queryToken;
-  } catch {
-    // ignore malformed url
-  }
-  return '';
+  return String(request.headers.get('X-Admin-Reset-Token') || '').trim();
 }
 
 function renderRecoveryPage(): Response {
@@ -57,6 +48,8 @@ function renderRecoveryPage(): Response {
     <h1>Reset Password Admin</h1>
     <p class="sub">Formulir pemulihan akun <strong>super_admin</strong> tanpa perlu curl atau PowerShell.</p>
     <form id="resetForm" autocomplete="off">
+      <label for="resetToken">Token Reset Darurat (X-Admin-Reset-Token)</label>
+      <input id="resetToken" type="password" required autocomplete="off" placeholder="Tempel ADMIN_RESET_TOKEN" />
       <label for="username">Username</label>
       <input id="username" type="text" value="adminsuper" />
       <label for="newPassword">Password Baru (minimal 6 karakter)</label>
@@ -69,18 +62,14 @@ function renderRecoveryPage(): Response {
   </main>
   <script>
     (function () {
-      const params = new URLSearchParams(window.location.search);
-      const resetToken = (params.get("token") || "").trim();
-      if (params.has("token") && window.history && window.history.replaceState) {
-        window.history.replaceState(null, "", window.location.pathname);
-      }
       const form = document.getElementById("resetForm");
       const btn = document.getElementById("submitBtn");
       const msg = document.getElementById("statusMsg");
       function show(text, ok) { msg.textContent = text; msg.className = "msg " + (ok ? "ok" : "err"); }
       form.addEventListener("submit", async function (e) {
         e.preventDefault();
-        if (!resetToken) { show("Token tidak tersedia.", false); return; }
+        const resetToken = (document.getElementById("resetToken").value || "").trim();
+        if (!resetToken) { show("Token X-Admin-Reset-Token wajib diisi.", false); return; }
         const username = (document.getElementById("username").value || "").trim() || "adminsuper";
         const newPassword = document.getElementById("newPassword").value || "";
         const confirmPassword = document.getElementById("confirmPassword").value || "";
@@ -130,15 +119,32 @@ export async function onRequestOptions(context: PagesContext) {
 
 export async function onRequestGet(context: PagesContext) {
   const { request, env } = context;
+  if (isAdminResetDisabled(env)) {
+    return jsonResponse(
+      request,
+      { ok: false, code: 'ADMIN_RESET_DISABLED', error: 'Endpoint reset password darurat sedang dinonaktifkan (DISABLE_ADMIN_RESET=true).' },
+      403,
+      env
+    );
+  }
+  const reqUrl = new URL(request.url);
+  if (reqUrl.searchParams.has('token')) {
+    return jsonResponse(
+      request,
+      { ok: false, error: 'Token reset dilarang dikirim melalui query URL. Gunakan header X-Admin-Reset-Token.' },
+      400,
+      env
+    );
+  }
   const configuredToken = String(env?.ADMIN_RESET_TOKEN || '').trim();
   const providedToken = extractResetToken(request);
-  if (!configuredToken || !providedToken || !timingSafeEqualStr(providedToken, configuredToken)) {
+  if (!configuredToken || !providedToken || !(await timingSafeCompareSecret(providedToken, configuredToken))) {
     const headers = new Headers(buildCorsHeaders(request, env));
     headers.set('Allow', 'POST');
     return new Response(
       JSON.stringify({
         ok: false,
-        error: 'Method Not Allowed (405). Endpoint /api/auth/admin-reset-password khusus metode POST.',
+        error: 'Method Not Allowed (405). Endpoint /api/auth/admin-reset-password khusus metode POST dengan header X-Admin-Reset-Token.',
       }),
       { status: 405, headers }
     );
@@ -148,6 +154,23 @@ export async function onRequestGet(context: PagesContext) {
 
 export async function onRequestPost(context: PagesContext) {
   const { request, env } = context;
+  if (isAdminResetDisabled(env)) {
+    return jsonResponse(
+      request,
+      { ok: false, code: 'ADMIN_RESET_DISABLED', error: 'Endpoint reset password darurat sedang dinonaktifkan (DISABLE_ADMIN_RESET=true).' },
+      403,
+      env
+    );
+  }
+  const reqUrl = new URL(request.url);
+  if (reqUrl.searchParams.has('token')) {
+    return jsonResponse(
+      request,
+      { ok: false, error: 'Token reset dilarang dikirim melalui query URL. Gunakan header X-Admin-Reset-Token.' },
+      400,
+      env
+    );
+  }
   const configuredToken = String(env?.ADMIN_RESET_TOKEN || '').trim();
   if (!configuredToken) {
     return jsonResponse(
@@ -159,7 +182,7 @@ export async function onRequestPost(context: PagesContext) {
   }
 
   const providedToken = extractResetToken(request);
-  if (!providedToken || !timingSafeEqualStr(providedToken, configuredToken)) {
+  if (!providedToken || !(await timingSafeCompareSecret(providedToken, configuredToken))) {
     return jsonResponse(request, { ok: false, error: 'Token otorisasi tidak valid.' }, 401, env);
   }
 
@@ -227,20 +250,23 @@ export async function onRequestPost(context: PagesContext) {
     await writeCollection(env, 'users', nextUsers);
     await revokeUserSessions(env, String(createdUser.id));
 
-    return jsonResponse(
-      request,
-      {
-        ok: true,
-        created: true,
-        id: createdUser.id,
-        username: createdUser.username,
-        role: createdUser.role,
-        removedDuplicateIds: [],
-        updatedAt: createdUser.passwordUpdatedAt,
-        message: `Akun super_admin "${createdUser.username}" berhasil dibuat dan disimpan.`,
-      },
-      200,
-      env
+    return withSetCookieHeader(
+      jsonResponse(
+        request,
+        {
+          ok: true,
+          created: true,
+          id: createdUser.id,
+          username: createdUser.username,
+          role: createdUser.role,
+          removedDuplicateIds: [],
+          updatedAt: createdUser.passwordUpdatedAt,
+          message: `Akun super_admin "${createdUser.username}" berhasil dibuat dan disimpan.`,
+        },
+        200,
+        env
+      ),
+      buildClearSessionCookie(request, env)
     );
   }
 
@@ -337,22 +363,25 @@ export async function onRequestPost(context: PagesContext) {
     await revokeUserSessions(env, dupId);
   }
 
-  return jsonResponse(
-    request,
-    {
-      ok: true,
-      created: false,
-      id: updatedUser.id,
-      username: updatedUser.username,
-      role: updatedUser.role,
-      removedDuplicateIds,
-      updatedAt: updatedUser.passwordUpdatedAt,
-      message:
-        removedDuplicateIds.length > 0
-          ? `Password admin berhasil direset, ${removedDuplicateIds.length} record duplikat digabung/dihapus, dan sesi lama telah dicabut.`
-          : 'Password admin berhasil direset dan sesi lama telah dicabut.',
-    },
-    200,
-    env
+  return withSetCookieHeader(
+    jsonResponse(
+      request,
+      {
+        ok: true,
+        created: false,
+        id: updatedUser.id,
+        username: updatedUser.username,
+        role: updatedUser.role,
+        removedDuplicateIds,
+        updatedAt: updatedUser.passwordUpdatedAt,
+        message:
+          removedDuplicateIds.length > 0
+            ? `Password admin berhasil direset, ${removedDuplicateIds.length} record duplikat digabung/dihapus, dan sesi lama telah dicabut.`
+            : 'Password admin berhasil direset dan sesi lama telah dicabut.',
+      },
+      200,
+      env
+    ),
+    buildClearSessionCookie(request, env)
   );
 }

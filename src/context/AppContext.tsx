@@ -232,6 +232,7 @@ const syncChannel =
 
 // In-memory server session token (never stored in localStorage or shared KV)
 let activeServerSessionToken: string | null = null;
+let activeServerStateVersion = '';
 let hasActiveFirebaseSession = false;
 
 const PUBLIC_CACHE_KEY = 'pac_nu_public_cache_v1';
@@ -403,8 +404,14 @@ async function sendCollectionPersist(
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
+    if (activeServerStateVersion) {
+      headers['If-Match'] = `W/"ver-${activeServerStateVersion}"`;
+    }
     const scan = stripBase64Assets(data, { strip: false, logWarnings: true });
-    const body = JSON.stringify({ [key]: scan.cleanedState });
+    const body = JSON.stringify({
+      [key]: scan.cleanedState,
+      ...(activeServerStateVersion ? { expectedVersion: activeServerStateVersion } : {}),
+    });
     const useKeepalive = keepalive && body.length < 60_000;
     const res = await fetch('/api/state', {
       method: 'PATCH',
@@ -419,6 +426,8 @@ async function sendCollectionPersist(
         errBody?.error ||
         (res.status === 401
           ? 'Sesi berakhir. Silakan login kembali agar perubahan tersimpan.'
+          : res.status === 409
+          ? 'Konflik versi data: data di server lebih baru. Memuat ulang versi terbaru.'
           : res.status === 413
           ? 'Media terlalu besar untuk database. Unggah file ke Google Drive.'
           : `Gagal menyinkronkan data (${key}, HTTP ${res.status}).`);
@@ -700,6 +709,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const commitVersion = (ver?: string | null, opts?: { versionEtag?: string; stateEtag?: string; updatedAt?: string }) => {
     const clean = String(ver || '').trim();
     if (clean) {
+      activeServerStateVersion = clean;
       stateVersionRef.current = clean;
       versionEtagRef.current = opts?.versionEtag ?? `"v-${clean}"`;
       setStateVersion(clean);
@@ -958,14 +968,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setSyncStatus('syncing');
     try {
       const scan = stripBase64Assets(data, { strip: false, logWarnings: true });
+      const patchHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (stateVersionRef.current) {
+        patchHeaders['If-Match'] = `W/"ver-${stateVersionRef.current}"`;
+      }
       const res = await fetchWithAuth('/api/state', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ [key]: scan.cleanedState }),
+        headers: patchHeaders,
+        body: JSON.stringify({
+          [key]: scan.cleanedState,
+          ...(stateVersionRef.current ? { expectedVersion: stateVersionRef.current } : {}),
+        }),
       });
       const payload = await res.json().catch(() => null);
       if (!res.ok || !payload?.ok) {
-        setSyncStatus('error');
+        setSyncStatus(res.status === 409 ? 'conflict' : 'error');
+        if (res.status === 409) {
+          void refreshStateFromServer(true);
+        }
         return { ok: false, error: payload?.error || `Gagal menyimpan ${key} (HTTP ${res.status}).` };
       }
       const nextVer = String(payload.version || res.headers.get('X-State-Version') || '').trim();
@@ -3169,14 +3189,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       showToast('Hanya Super Admin yang dapat mengubah sandi Super Admin', 'error');
       return;
     }
-    setUsers((prev) =>
-      prev.map((u) => (u.id === userId ? { ...u, password: newPassword } : u))
-    );
-    if (currentUser?.id === userId) {
-      setCurrentUser((prev) => (prev ? { ...prev, password: newPassword } : null));
-    }
-    logActivity('Ubah Kata Sandi', `User ID: ${userId}`, 'Kata sandi pengguna berhasil diperbarui');
-    showToast('Kata sandi pengguna berhasil diubah', 'success');
+    void updateUser(userId, { password: newPassword }).then((res) => {
+      if (res.ok) {
+        logActivity('Ubah Kata Sandi', `User ID: ${userId}`, 'Kata sandi pengguna berhasil diperbarui');
+      }
+    });
   };
 
   // Weights

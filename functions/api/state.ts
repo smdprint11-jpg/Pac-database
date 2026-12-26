@@ -12,6 +12,8 @@ import {
   isAdminSession,
   jsonResponse,
   mergeBranchScopedCollection,
+  mergeUsersForGenericSync,
+  parseExpectedVersionFromRequest,
   readCollection,
   validateUsersMutationBySession,
   writeCollection,
@@ -267,7 +269,25 @@ export async function onRequestPost(context: PagesContext) {
       data?: unknown;
       collections?: Record<string, unknown>;
       state?: Record<string, unknown>;
+      expectedVersion?: string | number;
+      baseVersion?: string | number;
+      version?: string | number;
     };
+    const expectedVersion = parseExpectedVersionFromRequest(request, body);
+    const currentVersion = await getCacheVersion(env);
+    if (expectedVersion && currentVersion && expectedVersion !== String(currentVersion)) {
+      return jsonResponse(
+        request,
+        {
+          ok: false,
+          code: 'STATE_VERSION_CONFLICT',
+          error: 'Konflik versi data: data di server lebih baru. Muat ulang / sinkronkan data sebelum menyimpan.',
+          serverVersion: currentVersion,
+        },
+        409,
+        env
+      );
+    }
     const batchCollections =
       body.collections && typeof body.collections === 'object'
         ? body.collections
@@ -335,12 +355,30 @@ export async function onRequestPost(context: PagesContext) {
       }
 
       if (key === 'users') {
-        const userGuard = validateUsersMutationBySession(val, existingUsers, session);
+        if (!Array.isArray(val)) {
+          return { ok: false, status: 400, error: 'Format koleksi users tidak valid.' };
+        }
+        const merged = mergeUsersForGenericSync(existingUsers, val);
+        const userGuard = validateUsersMutationBySession(merged.users, existingUsers, session);
         if (!userGuard.ok) {
           return { ok: false, status: 403, error: userGuard.error };
         }
-        const hashedUsers = await hashIncomingUsers(val, existingUsers);
-        await writeCollection(env, 'users', hashedUsers);
+        const prevIds = new Set(
+          (Array.isArray(existingUsers) ? existingUsers : []).map((u: any) => String(u?.id || '').trim())
+        );
+        const existingOnlyNew = merged.users.filter((u: any) => !prevIds.has(String(u?.id || '').trim()));
+        const hashedNew = existingOnlyNew.length > 0 ? await hashIncomingUsers(existingOnlyNew, []) : [];
+        const hashedNewById = new Map(hashedNew.map((u: any) => [String(u?.id || '').trim(), u]));
+        const finalUsers = merged.users.map((u: any) => {
+          const uid = String(u?.id || '').trim();
+          const replacement = hashedNewById.get(uid);
+          if (replacement) return replacement;
+          const copy = { ...u };
+          delete copy.password;
+          delete copy.password_hash;
+          return copy;
+        });
+        await writeCollection(env, 'users', finalUsers);
         return { ok: true };
       }
 

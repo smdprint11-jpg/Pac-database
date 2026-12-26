@@ -473,6 +473,171 @@ function normalizeAccountUsername(value: unknown): string {
   return String(value ?? '').trim().replace(/^@+/, '').toLowerCase();
 }
 
+function isValidPbkdf2HashServer(stored: unknown): boolean {
+  const s = String(stored || '').trim();
+  if (!s.startsWith('pbkdf2$')) return false;
+  const parts = s.split('$');
+  return parts.length === 3 || parts.length === 4;
+}
+
+function deduplicateUsersServer(rawUsers: unknown): {
+  users: any[];
+  removedIds: string[];
+  changed: boolean;
+} {
+  const list = Array.isArray(rawUsers) ? rawUsers : [];
+  if (list.length === 0) return { users: [], removedIds: [], changed: false };
+  const metaKeys = [
+    'fullName', 'email', 'phone', 'avatar', 'scopeId', 'targetUnitId',
+    'targetUnitName', 'targetUnitType', 'unitPenugasan', 'createdAt',
+    'lastLogin', 'allowedTabs', 'restrictedTabs', 'permissions', 'accessNotes',
+  ];
+  const score = (u: any) => {
+    let s = 0;
+    if (String(u?.id || '').trim() === 'user-superadmin') s += 1000;
+    if (normalizeCanonicalRole(u?.role) === 'super_admin') s += 200;
+    if (u?.isActive !== false) s += 100;
+    if (isValidPbkdf2HashServer(u?.passwordHash)) s += 50;
+    return s;
+  };
+  const groups = new Map<string, any[]>();
+  const orderedKeys: string[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const raw = list[i];
+    if (!raw || typeof raw !== 'object') continue;
+    const uname = normalizeAccountUsername(raw.username);
+    const idKey = String(raw.id || '').trim();
+    const k = uname ? `u:${uname}` : idKey ? `id:${idKey}` : `idx:${i}`;
+    if (!groups.has(k)) {
+      groups.set(k, []);
+      orderedKeys.push(k);
+    }
+    groups.get(k)!.push(raw);
+  }
+  const out: any[] = [];
+  const seenIds = new Set<string>();
+  const removedIds: string[] = [];
+  let changed = false;
+  for (const k of orderedKeys) {
+    const entries = groups.get(k)!;
+    if (entries.length > 1) changed = true;
+    const sorted = [...entries].sort((a, b) => {
+      const d = score(b) - score(a);
+      if (d !== 0) return d;
+      return (Date.parse(b?.updatedAt || '') || 0) - (Date.parse(a?.updatedAt || '') || 0);
+    });
+    const primary: any = { ...sorted[0] };
+    const normU = normalizeAccountUsername(primary.username);
+    if (normU && primary.username !== normU) {
+      primary.username = normU;
+      changed = true;
+    }
+    for (let j = 1; j < sorted.length; j++) {
+      const dup = sorted[j];
+      const dupId = String(dup?.id || '').trim();
+      if (dupId && dupId !== String(primary.id || '').trim()) removedIds.push(dupId);
+      for (const mk of metaKeys) {
+        const curEmpty =
+          primary[mk] === undefined ||
+          primary[mk] === null ||
+          (typeof primary[mk] === 'string' && primary[mk].trim() === '');
+        const dupHas =
+          dup[mk] !== undefined &&
+          dup[mk] !== null &&
+          (typeof dup[mk] !== 'string' || dup[mk].trim() !== '');
+        if (curEmpty && dupHas) primary[mk] = dup[mk];
+      }
+      if (!isValidPbkdf2HashServer(primary.passwordHash) && isValidPbkdf2HashServer(dup.passwordHash)) {
+        primary.passwordHash = dup.passwordHash;
+      }
+      if (normalizeCanonicalRole(dup.role) === 'super_admin') primary.role = 'super_admin';
+    }
+    if (isValidPbkdf2HashServer(primary.passwordHash)) {
+      if ('password' in primary) { delete primary.password; changed = true; }
+      if ('password_hash' in primary) { delete primary.password_hash; changed = true; }
+    }
+    const fid = String(primary.id || '').trim();
+    if (fid && seenIds.has(fid)) {
+      removedIds.push(fid);
+      changed = true;
+      continue;
+    }
+    if (fid) seenIds.add(fid);
+    out.push(primary);
+  }
+  if (out.length !== list.length) changed = true;
+  return { users: out, removedIds: Array.from(new Set(removedIds)), changed };
+}
+
+function parseExpectedVersionServer(req: express.Request, body: any): string {
+  const fromBody = body?.expectedVersion ?? body?.baseVersion ?? body?.version ?? null;
+  const fromHeader = String(req.headers['if-match'] || '');
+  const raw =
+    fromBody !== null && fromBody !== undefined && String(fromBody).trim() !== ''
+      ? String(fromBody).trim()
+      : fromHeader.trim();
+  if (!raw || raw === '*') return '';
+  const cleaned = raw.replace(/^W\//i, '').replace(/^"+|"+$/g, '');
+  const m = cleaned.match(/^(?:ver|state)-(\d+)(?:-.*)?$/i);
+  if (m) return m[1];
+  return /^\d+$/.test(cleaned) ? cleaned : '';
+}
+
+function mergeUsersForGenericSyncServer(existingUsers: unknown, incomingUsers: unknown) {
+  const prevList = Array.isArray(existingUsers) ? existingUsers : [];
+  const nextList = Array.isArray(incomingUsers) ? incomingUsers : [];
+  const prevById = new Map<string, any>();
+  const prevByUname = new Map<string, any>();
+  const mergedById = new Map<string, any>();
+  for (const prev of prevList) {
+    if (!prev || typeof prev !== 'object') continue;
+    const pid = String(prev.id || '').trim();
+    const pu = normalizeAccountUsername(prev.username);
+    if (pid) { prevById.set(pid, prev); mergedById.set(pid, { ...prev }); }
+    if (pu) prevByUname.set(pu, prev);
+  }
+  const skippedStaleIds: string[] = [];
+  for (const inc of nextList) {
+    if (!inc || typeof inc !== 'object') continue;
+    const incId = String(inc.id || '').trim();
+    const incUname = normalizeAccountUsername(inc.username);
+    const existing = (incId && prevById.get(incId)) || (incUname && prevByUname.get(incUname)) || null;
+    if (existing) {
+      const existingId = String(existing.id || '').trim();
+      const prevTs = Date.parse(existing.updatedAt || existing.passwordUpdatedAt || '') || 0;
+      const incTs = Date.parse(inc.updatedAt || '') || 0;
+      if (prevTs > 0 && incTs > 0 && incTs < prevTs) {
+        skippedStaleIds.push(existingId);
+        continue;
+      }
+      const safePatch: any = { ...inc };
+      delete safePatch.password;
+      delete safePatch.passwordHash;
+      delete safePatch.password_hash;
+      delete safePatch.role;
+      delete safePatch.isActive;
+      delete safePatch.id;
+      if (incUname) safePatch.username = incUname;
+      mergedById.set(existingId, {
+        ...existing,
+        ...safePatch,
+        id: existingId,
+        role: existing.role,
+        isActive: existing.isActive,
+        passwordHash: existing.passwordHash,
+      });
+    } else if (incId) {
+      const safeNew: any = { ...inc };
+      delete safeNew.passwordHash;
+      delete safeNew.password_hash;
+      if (incUname) safeNew.username = incUname;
+      mergedById.set(incId, safeNew);
+    }
+  }
+  const deduped = deduplicateUsersServer(Array.from(mergedById.values()));
+  return { users: deduped.users, removedDuplicateIds: deduped.removedIds, skippedStaleIds };
+}
+
 function isBranchUserRoleServer(role: string): boolean {
   const clean = String(role || '').trim().toLowerCase();
   return clean === 'operator_ranting' || clean === 'user_ranting' || clean === 'user_pk';
@@ -1253,6 +1418,20 @@ async function startServer() {
 
   // Secret-protected server-side super_admin password reset endpoint
   app.post('/api/auth/admin-reset-password', async (req, res) => {
+    const disableFlag = String(process.env.DISABLE_ADMIN_RESET || '').trim().toLowerCase();
+    if (disableFlag === 'true' || disableFlag === '1' || disableFlag === 'yes') {
+      return res.status(403).json({
+        ok: false,
+        code: 'ADMIN_RESET_DISABLED',
+        error: 'Endpoint reset password darurat sedang dinonaktifkan (DISABLE_ADMIN_RESET=true).',
+      });
+    }
+    if (req.query && Object.prototype.hasOwnProperty.call(req.query, 'token')) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Token reset dilarang dikirim melalui query URL. Gunakan header X-Admin-Reset-Token.',
+      });
+    }
     const configuredToken = String(process.env.ADMIN_RESET_TOKEN || '').trim();
     if (!configuredToken) {
       return res.status(503).json({
@@ -1260,8 +1439,7 @@ async function startServer() {
         error: 'Endpoint reset password dinonaktifkan (ADMIN_RESET_TOKEN belum diatur).',
       });
     }
-    const customHeader = String(req.headers['x-admin-reset-token'] || '').trim();
-    const providedToken = customHeader || extractBearer(req) || '';
+    const providedToken = String(req.headers['x-admin-reset-token'] || '').trim();
     if (!providedToken || !timingSafeEqualStr(providedToken, configuredToken)) {
       return res.status(401).json({ ok: false, error: 'Token otorisasi tidak valid.' });
     }
@@ -2042,6 +2220,16 @@ async function startServer() {
   ) => {
     try {
       const bodyObj = req.body && typeof req.body === 'object' ? req.body : {};
+      const expectedVersion = parseExpectedVersionServer(req, bodyObj);
+      if (expectedVersion && expectedVersion !== String(stateRevision)) {
+        return res.status(409).json({
+          ok: false,
+          code: 'STATE_VERSION_CONFLICT',
+          error: 'Konflik versi data: data di server lebih baru. Muat ulang / sinkronkan data sebelum menyimpan.',
+          serverVersion: String(stateRevision),
+          serverUpdatedAt: stateUpdatedAt,
+        });
+      }
       const { collectionKey, data, collections, state } = bodyObj;
       let batchCollections: Record<string, unknown> | null =
         collections && typeof collections === 'object'
@@ -2129,7 +2317,11 @@ async function startServer() {
           };
         }
         if (key === 'users') {
-          const userCheck = validateUsersMutationBySession(cleanVal, existingUsers, session);
+          if (!Array.isArray(cleanVal)) {
+            return { ok: false, status: 400, error: 'Format koleksi users tidak valid.' };
+          }
+          const merged = mergeUsersForGenericSyncServer(existingUsers, cleanVal);
+          const userCheck = validateUsersMutationBySession(merged.users, existingUsers, session);
           if (!userCheck.ok) {
             return {
               ok: false,
@@ -2137,7 +2329,20 @@ async function startServer() {
               error: userCheck.error || 'Akses ditolak (403)',
             };
           }
-          await upsertCollection('users', hashIncomingUsers(cleanVal, existingUsers));
+          const prevIds = new Set(existingUsers.map((u: any) => String(u?.id || '').trim()));
+          const onlyNew = merged.users.filter((u: any) => !prevIds.has(String(u?.id || '').trim()));
+          const hashedNew = onlyNew.length > 0 ? hashIncomingUsers(onlyNew, []) : [];
+          const hashedNewById = new Map(hashedNew.map((u: any) => [String(u?.id || '').trim(), u]));
+          const finalUsers = merged.users.map((u: any) => {
+            const uid = String(u?.id || '').trim();
+            const rep = hashedNewById.get(uid);
+            if (rep) return rep;
+            const copy = { ...u };
+            delete copy.password;
+            delete copy.password_hash;
+            return copy;
+          });
+          await upsertCollection('users', finalUsers);
           return { ok: true };
         }
         if (!isAdminSession(session) && BRANCH_SCOPED_KEYS.has(key)) {

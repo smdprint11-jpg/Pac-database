@@ -232,6 +232,213 @@ function normalizeAccountUsername(value) {
   return String(value ?? "").trim().replace(/^@+/, "").toLowerCase();
 }
 
+function isValidPbkdf2Hash(stored) {
+  const s = String(stored || "").trim();
+  if (!s.startsWith("pbkdf2$")) return false;
+  const parts = s.split("$");
+  return parts.length === 3 || parts.length === 4;
+}
+
+function deduplicateUsersCollection(rawUsers) {
+  const list = Array.isArray(rawUsers) ? rawUsers : [];
+  if (list.length === 0) return { users: [], removedIds: [], changed: false };
+
+  const metaKeys = [
+    "fullName",
+    "email",
+    "phone",
+    "avatar",
+    "scopeId",
+    "targetUnitId",
+    "targetUnitName",
+    "targetUnitType",
+    "unitPenugasan",
+    "createdAt",
+    "lastLogin",
+    "allowedTabs",
+    "restrictedTabs",
+    "permissions",
+    "accessNotes",
+  ];
+
+  const pickScore = (u) => {
+    let score = 0;
+    if (String(u?.id || "").trim() === "user-superadmin") score += 1000;
+    if (normalizeCanonicalRole(u?.role) === "super_admin") score += 200;
+    if (u?.isActive !== false) score += 100;
+    if (isValidPbkdf2Hash(u?.passwordHash)) score += 50;
+    return score;
+  };
+
+  const groups = new Map();
+  const orderedKeys = [];
+  for (let i = 0; i < list.length; i++) {
+    const raw = list[i];
+    if (!raw || typeof raw !== "object") continue;
+    const normUname = normalizeAccountUsername(raw.username);
+    const idKey = String(raw.id || "").trim();
+    const key = normUname ? `u:${normUname}` : idKey ? `id:${idKey}` : `idx:${i}`;
+    if (!groups.has(key)) {
+      groups.set(key, []);
+      orderedKeys.push(key);
+    }
+    groups.get(key).push({ raw, index: i });
+  }
+
+  const out = [];
+  const seenIds = new Set();
+  const removedIds = [];
+  let changed = false;
+
+  for (const key of orderedKeys) {
+    const entries = groups.get(key);
+    if (entries.length > 1) changed = true;
+    const sorted = [...entries].sort((a, b) => {
+      const diff = pickScore(b.raw) - pickScore(a.raw);
+      if (diff !== 0) return diff;
+      const tA = Date.parse(a.raw?.updatedAt || a.raw?.passwordUpdatedAt || "") || 0;
+      const tB = Date.parse(b.raw?.updatedAt || b.raw?.passwordUpdatedAt || "") || 0;
+      return tB - tA;
+    });
+
+    const primary = { ...sorted[0].raw };
+    const normUname = normalizeAccountUsername(primary.username);
+    if (normUname && primary.username !== normUname) {
+      primary.username = normUname;
+      changed = true;
+    }
+
+    for (let j = 1; j < sorted.length; j++) {
+      const dup = sorted[j].raw;
+      const dupId = String(dup?.id || "").trim();
+      if (dupId && dupId !== String(primary.id || "").trim()) {
+        removedIds.push(dupId);
+      }
+      for (const mk of metaKeys) {
+        const curEmpty =
+          primary[mk] === undefined ||
+          primary[mk] === null ||
+          (typeof primary[mk] === "string" && primary[mk].trim() === "");
+        const dupHas =
+          dup[mk] !== undefined &&
+          dup[mk] !== null &&
+          (typeof dup[mk] !== "string" || dup[mk].trim() !== "");
+        if (curEmpty && dupHas) primary[mk] = dup[mk];
+      }
+      if (!isValidPbkdf2Hash(primary.passwordHash) && isValidPbkdf2Hash(dup.passwordHash)) {
+        primary.passwordHash = dup.passwordHash;
+      }
+      if (normalizeCanonicalRole(dup.role) === "super_admin") {
+        primary.role = "super_admin";
+      }
+    }
+
+    if (isValidPbkdf2Hash(primary.passwordHash)) {
+      if ("password" in primary) {
+        delete primary.password;
+        changed = true;
+      }
+      if ("password_hash" in primary) {
+        delete primary.password_hash;
+        changed = true;
+      }
+    }
+
+    const finalId = String(primary.id || "").trim();
+    if (finalId && seenIds.has(finalId)) {
+      removedIds.push(finalId);
+      changed = true;
+      continue;
+    }
+    if (finalId) seenIds.add(finalId);
+    out.push(primary);
+  }
+
+  if (out.length !== list.length) changed = true;
+  return { users: out, removedIds: Array.from(new Set(removedIds)), changed };
+}
+
+function parseExpectedVersionFromRequest(request, body) {
+  const fromBody =
+    body?.expectedVersion ?? body?.baseVersion ?? body?.version ?? null;
+  const fromHeader = request.headers.get("If-Match") || "";
+  const raw = fromBody !== null && fromBody !== undefined && String(fromBody).trim() !== ""
+    ? String(fromBody).trim()
+    : String(fromHeader).trim();
+  if (!raw || raw === "*") return "";
+  const cleaned = raw.replace(/^W\//i, "").replace(/^"+|"+$/g, "");
+  const m = cleaned.match(/^(?:ver|state)-(\d+)(?:-.*)?$/i);
+  if (m) return m[1];
+  return /^\d+$/.test(cleaned) ? cleaned : "";
+}
+
+function mergeUsersForGenericSync(existingUsers, incomingUsers) {
+  const prevList = Array.isArray(existingUsers) ? existingUsers : [];
+  const nextList = Array.isArray(incomingUsers) ? incomingUsers : [];
+  const prevById = new Map();
+  const prevByUname = new Map();
+  for (const prev of prevList) {
+    if (!prev || typeof prev !== "object") continue;
+    const pid = String(prev.id || "").trim();
+    const pu = normalizeAccountUsername(prev.username);
+    if (pid) prevById.set(pid, prev);
+    if (pu) prevByUname.set(pu, prev);
+  }
+
+  const mergedById = new Map();
+  const skippedStaleIds = [];
+  for (const prev of prevList) {
+    if (!prev || typeof prev !== "object") continue;
+    const pid = String(prev.id || "").trim();
+    if (pid) mergedById.set(pid, { ...prev });
+  }
+
+  for (const inc of nextList) {
+    if (!inc || typeof inc !== "object") continue;
+    const incId = String(inc.id || "").trim();
+    const incUname = normalizeAccountUsername(inc.username);
+    const existing = (incId && prevById.get(incId)) || (incUname && prevByUname.get(incUname)) || null;
+
+    if (existing) {
+      const existingId = String(existing.id || "").trim();
+      const prevTs = Date.parse(existing.updatedAt || existing.passwordUpdatedAt || "") || 0;
+      const incTs = Date.parse(inc.updatedAt || "") || 0;
+      if (prevTs > 0 && incTs > 0 && incTs < prevTs) {
+        skippedStaleIds.push(existingId);
+        continue;
+      }
+      // Jangan pernah menimpa field sensitif (passwordHash, role, isActive) lewat sync umum
+      const safePatch = { ...inc };
+      delete safePatch.password;
+      delete safePatch.passwordHash;
+      delete safePatch.password_hash;
+      delete safePatch.role;
+      delete safePatch.isActive;
+      delete safePatch.id;
+      if (incUname) safePatch.username = incUname;
+
+      mergedById.set(existingId, {
+        ...existing,
+        ...safePatch,
+        id: existingId,
+        role: existing.role,
+        isActive: existing.isActive,
+        passwordHash: existing.passwordHash,
+      });
+    } else if (incId) {
+      // Akun baru: hapus field passwordHash mentah dari client agar tidak injeksi hash
+      const safeNew = { ...inc };
+      delete safeNew.passwordHash;
+      delete safeNew.password_hash;
+      if (incUname) safeNew.username = incUname;
+      mergedById.set(incId, safeNew);
+    }
+  }
+
+  const deduped = deduplicateUsersCollection(Array.from(mergedById.values()));
+  return { users: deduped.users, removedDuplicateIds: deduped.removedIds, skippedStaleIds };
+}
+
 function isBranchUserRole(role) {
   const clean = String(role || "").trim().toLowerCase();
   return clean === "operator_ranting" || clean === "user_ranting" || clean === "user_pk";
@@ -594,9 +801,10 @@ function isUserAccountDisabled(user) {
 
 function matchesUserRecord(u, identifier) {
   const clean = normalizeLoginIdentifier(identifier);
+  const cleanUsername = normalizeAccountUsername(identifier);
   if (!clean || !u || typeof u !== "object") return false;
   return (
-    normalizeLoginIdentifier(u.username) === clean ||
+    (Boolean(cleanUsername) && normalizeAccountUsername(u.username) === cleanUsername) ||
     normalizeLoginIdentifier(u.email) === clean ||
     normalizeLoginIdentifier(u.id) === clean
   );
@@ -609,6 +817,29 @@ function timingSafeEqualStr(a, b) {
     diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
   }
   return diff === 0;
+}
+
+async function timingSafeCompareSecret(a, b) {
+  const strA = String(a ?? "");
+  const strB = String(b ?? "");
+  if (!strA || !strB) return false;
+  const enc = new TextEncoder();
+  const [hashA, hashB] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(strA)),
+    crypto.subtle.digest("SHA-256", enc.encode(strB)),
+  ]);
+  const bytesA = new Uint8Array(hashA);
+  const bytesB = new Uint8Array(hashB);
+  let diff = 0;
+  for (let i = 0; i < bytesA.length; i++) {
+    diff |= bytesA[i] ^ bytesB[i];
+  }
+  return diff === 0 && strA.length === strB.length;
+}
+
+function isAdminResetDisabled(env) {
+  const val = String(env?.DISABLE_ADMIN_RESET || "").trim().toLowerCase();
+  return val === "true" || val === "1" || val === "yes";
 }
 
 async function sha256Hex(value) {
@@ -655,17 +886,18 @@ function detectPasswordHashFormat(stored) {
 }
 
 async function maybeBootstrapAdminFromEnv(env) {
-  const bootUser = String(env?.BOOTSTRAP_ADMIN_USER || "").trim();
+  const bootUser = normalizeAccountUsername(env?.BOOTSTRAP_ADMIN_USER);
   const bootPass = String(env?.BOOTSTRAP_ADMIN_PASS || "");
   if (!bootUser || bootPass.length < 6) return null;
   const nowIso = new Date().toISOString();
   const adminUser = {
-    id: `user-super-admin-boot-${Date.now()}`,
-    username: normalizeLoginIdentifier(bootUser),
+    id: "user-superadmin",
+    username: bootUser,
     fullName: "Super Admin PAC",
     role: "super_admin",
     isActive: true,
     passwordHash: await hashPassword(bootPass),
+    passwordUpdatedAt: nowIso,
     createdAt: nowIso,
     updatedAt: nowIso,
   };
@@ -750,19 +982,46 @@ function isHttpsRequest(request) {
   }
 }
 
-function withSessionCookie(request, response, token) {
+function resolveCookieSameSiteAttrs(request, env) {
+  const configured = String(env?.SESSION_COOKIE_SAMESITE || "").trim().toLowerCase();
+  if (configured === "none") return "SameSite=None; Partitioned";
+  if (configured === "lax") return "SameSite=Lax";
+  if (configured === "strict") return "SameSite=Strict";
+  const secFetchSite = String(request.headers.get("Sec-Fetch-Site") || "").trim().toLowerCase();
+  if (secFetchSite === "cross-site") return "SameSite=None; Partitioned";
+  const origin = String(request.headers.get("Origin") || "").trim();
+  if (origin) {
+    try {
+      const originHost = new URL(origin).hostname.toLowerCase().replace(/^www\./, "");
+      const reqHost = String(request.headers.get("X-Forwarded-Host") || new URL(request.url).hostname)
+        .split(",")[0]
+        .trim()
+        .toLowerCase()
+        .split(":")[0]
+        .replace(/^www\./, "");
+      if (originHost && reqHost && originHost !== reqHost) {
+        return "SameSite=None; Partitioned";
+      }
+    } catch {
+      // default to Lax on malformed origin
+    }
+  }
+  return "SameSite=Lax";
+}
+
+function withSessionCookie(request, response, token, env) {
   const headers = new Headers(response.headers);
   const cookie = isHttpsRequest(request)
-    ? `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; HttpOnly; Secure; SameSite=None; Partitioned`
+    ? `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; HttpOnly; Secure; ${resolveCookieSameSiteAttrs(request, env)}`
     : `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; HttpOnly; SameSite=Lax`;
   headers.append("Set-Cookie", cookie);
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
-function withClearSessionCookie(request, response) {
+function withClearSessionCookie(request, response, env) {
   const headers = new Headers(response.headers);
   const cookie = isHttpsRequest(request)
-    ? `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`
+    ? `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; ${resolveCookieSameSiteAttrs(request, env)}`
     : `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`;
   headers.append("Set-Cookie", cookie);
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
@@ -781,17 +1040,9 @@ function extractBearer(request) {
   return null;
 }
 
-function extractAdminResetToken(request, url) {
-  const customHeader = String(request.headers.get("X-Admin-Reset-Token") || "").trim();
-  if (customHeader) return customHeader;
-  const authHeader = String(request.headers.get("Authorization") || "").trim();
-  if (authHeader.toLowerCase().startsWith("bearer ")) {
-    const bearer = authHeader.slice(7).trim();
-    if (bearer) return bearer;
-  }
-  const queryToken = String(url?.searchParams?.get("token") || "").trim();
-  if (queryToken) return queryToken;
-  return "";
+// Token reset HANYA diterima dari header X-Admin-Reset-Token (tidak dari query URL atau Bearer).
+function extractAdminResetToken(request) {
+  return String(request.headers.get("X-Admin-Reset-Token") || "").trim();
 }
 
 function renderAdminResetPage() {
@@ -864,8 +1115,10 @@ function renderAdminResetPage() {
 <body>
   <main class="card">
     <h1>Reset Password Admin</h1>
-    <p class="sub">Formulir pemulihan akun <strong>super_admin</strong> tanpa perlu curl atau PowerShell. Token dihapus otomatis dari bilah alamat setelah halaman terbuka.</p>
+    <p class="sub">Formulir pemulihan akun <strong>super_admin</strong> tanpa perlu curl atau PowerShell.</p>
     <form id="resetForm" autocomplete="off">
+      <label for="resetToken">Token Reset Darurat (X-Admin-Reset-Token)</label>
+      <input id="resetToken" name="resetToken" type="password" required autocomplete="off" placeholder="Tempel ADMIN_RESET_TOKEN" />
       <label for="username">Username</label>
       <input id="username" name="username" type="text" value="adminsuper" placeholder="adminsuper" />
       <label for="newPassword">Password Baru (minimal 6 karakter)</label>
@@ -875,15 +1128,10 @@ function renderAdminResetPage() {
       <button id="submitBtn" type="submit">Reset Password Sekarang</button>
     </form>
     <div id="statusMsg" class="msg" role="status" aria-live="polite"></div>
-    <p class="note">Jika daftar akun di D1/KV masih kosong, formulir ini otomatis membuat akun super_admin awal. Sesi lama akun yang direset akan langsung dicabut.</p>
+    <p class="note">Token hanya dikirim lewat header X-Admin-Reset-Token (bukan URL). Jika akun duplikat ditemukan, record otomatis digabung dan sesi lama dicabut.</p>
   </main>
   <script>
     (function () {
-      const params = new URLSearchParams(window.location.search);
-      const resetToken = (params.get("token") || "").trim();
-      if (params.has("token") && window.history && window.history.replaceState) {
-        window.history.replaceState(null, "", window.location.pathname);
-      }
       const form = document.getElementById("resetForm");
       const btn = document.getElementById("submitBtn");
       const msg = document.getElementById("statusMsg");
@@ -893,8 +1141,9 @@ function renderAdminResetPage() {
       }
       form.addEventListener("submit", async function (event) {
         event.preventDefault();
+        const resetToken = (document.getElementById("resetToken").value || "").trim();
         if (!resetToken) {
-          showMessage("Token tidak tersedia. Buka ulang halaman dengan parameter ?token= yang valid.", false);
+          showMessage("Token X-Admin-Reset-Token wajib diisi.", false);
           return;
         }
         const username = (document.getElementById("username").value || "").trim() || "adminsuper";
@@ -1851,6 +2100,16 @@ export default {
               401
             );
           }
+        } else {
+          // Migrasi/cleanup idempoten jika ada duplikat @adminsuper di D1 & KV
+          const deduped = deduplicateUsersCollection(users);
+          if (deduped.changed) {
+            users = deduped.users;
+            await writeCol(env, "users", users, { skipVersionBump: true });
+            for (const dupId of deduped.removedIds) {
+              await revokeUserSessions(env, dupId);
+            }
+          }
         }
         const idx = users.findIndex((u) => matchesUserRecord(u, cleanUser));
         if (idx === -1) {
@@ -1907,20 +2166,44 @@ export default {
             role: session.canonicalRole,
             scopeId: session.scopeId,
           }),
-          session.token
+          session.token,
+          env
         );
       }
 
-      // 1b. Auth: Admin Reset Password (POST untuk eksekusi, GET dengan token valid menampilkan formulir recovery)
+      // 1b. Auth: Admin Reset Password (token HANYA via header X-Admin-Reset-Token, patuhi DISABLE_ADMIN_RESET)
       if (pathname === "/api/auth/admin-reset-password") {
+        if (isAdminResetDisabled(env)) {
+          return json(
+            request,
+            env,
+            {
+              ok: false,
+              code: "ADMIN_RESET_DISABLED",
+              error: "Endpoint reset password darurat sedang dinonaktifkan (DISABLE_ADMIN_RESET=true).",
+            },
+            403
+          );
+        }
         const configuredToken = String(env?.ADMIN_RESET_TOKEN || "").trim();
 
         if (request.method === "GET") {
-          const providedToken = extractAdminResetToken(request, url);
+          if (url.searchParams.has("token")) {
+            return json(
+              request,
+              env,
+              {
+                ok: false,
+                error: "Token reset dilarang dikirim melalui query URL. Gunakan header X-Admin-Reset-Token.",
+              },
+              400
+            );
+          }
+          const providedToken = extractAdminResetToken(request);
           const hasValidToken =
             Boolean(configuredToken) &&
             Boolean(providedToken) &&
-            timingSafeEqualStr(providedToken, configuredToken);
+            (await timingSafeCompareSecret(providedToken, configuredToken));
           if (!hasValidToken) {
             return json(
               request,
@@ -1928,7 +2211,7 @@ export default {
               {
                 ok: false,
                 error:
-                  "Method Not Allowed (405). Endpoint /api/auth/admin-reset-password khusus metode POST.",
+                  "Method Not Allowed (405). Endpoint /api/auth/admin-reset-password khusus metode POST dengan header X-Admin-Reset-Token.",
               },
               405,
               { Allow: "POST" }
@@ -1938,11 +2221,22 @@ export default {
         }
 
         if (request.method === "POST") {
+          if (url.searchParams.has("token")) {
+            return json(
+              request,
+              env,
+              {
+                ok: false,
+                error: "Token reset dilarang dikirim melalui query URL. Gunakan header X-Admin-Reset-Token.",
+              },
+              400
+            );
+          }
           if (!configuredToken) {
             return json(request, env, { ok: false, error: "ADMIN_RESET_TOKEN belum diatur." }, 503);
           }
-          const providedToken = extractAdminResetToken(request, url);
-          if (!providedToken || !timingSafeEqualStr(providedToken, configuredToken)) {
+          const providedToken = extractAdminResetToken(request);
+          if (!providedToken || !(await timingSafeCompareSecret(providedToken, configuredToken))) {
             return json(request, env, { ok: false, error: "Token otorisasi tidak valid." }, 401);
           }
           const body = await request.json().catch(() => null);
@@ -2042,16 +2336,20 @@ export default {
             await writeCol(env, "users", nextUsers);
             await revokeUserSessions(env, createdUser.id);
 
-            return json(request, env, {
-              ok: true,
-              created: true,
-              id: createdUser.id,
-              username: createdUser.username,
-              role: createdUser.role,
-              removedDuplicateIds: [],
-              updatedAt: createdUser.passwordUpdatedAt,
-              message: `Akun super_admin "${createdUser.username}" berhasil dibuat dan disimpan.`,
-            });
+            return withClearSessionCookie(
+              request,
+              json(request, env, {
+                ok: true,
+                created: true,
+                id: createdUser.id,
+                username: createdUser.username,
+                role: createdUser.role,
+                removedDuplicateIds: [],
+                updatedAt: createdUser.passwordUpdatedAt,
+                message: `Akun super_admin "${createdUser.username}" berhasil dibuat dan disimpan.`,
+              }),
+              env
+            );
           }
 
           // Pilih 1 record utama (prioritas id "user-superadmin", lalu role super_admin, lalu pertama)
@@ -2125,19 +2423,23 @@ export default {
             await revokeUserSessions(env, dupId);
           }
 
-          return json(request, env, {
-            ok: true,
-            created: false,
-            id: updatedUser.id,
-            username: updatedUser.username,
-            role: updatedUser.role,
-            removedDuplicateIds,
-            updatedAt: updatedUser.passwordUpdatedAt,
-            message:
-              removedDuplicateIds.length > 0
-                ? `Password admin berhasil direset, ${removedDuplicateIds.length} record duplikat digabung/dihapus, dan sesi lama telah dicabut.`
-                : "Password admin berhasil direset dan sesi lama telah dicabut.",
-          });
+          return withClearSessionCookie(
+            request,
+            json(request, env, {
+              ok: true,
+              created: false,
+              id: updatedUser.id,
+              username: updatedUser.username,
+              role: updatedUser.role,
+              removedDuplicateIds,
+              updatedAt: updatedUser.passwordUpdatedAt,
+              message:
+                removedDuplicateIds.length > 0
+                  ? `Password admin berhasil direset, ${removedDuplicateIds.length} record duplikat digabung/dihapus, dan sesi lama telah dicabut.`
+                  : "Password admin berhasil direset dan sesi lama telah dicabut.",
+            }),
+            env
+          );
         }
 
         return json(
@@ -2185,7 +2487,7 @@ export default {
       if (pathname === "/api/auth/logout" && request.method === "POST") {
         const token = extractBearer(request);
         await destroySession(token, env);
-        return withClearSessionCookie(request, json(request, env, { ok: true }));
+        return withClearSessionCookie(request, json(request, env, { ok: true }), env);
       }
 
       // 3b. Media Upload -> GAS Drive
@@ -2356,11 +2658,50 @@ export default {
         if (!body || typeof body !== "object") {
           return json(request, env, { ok: false, error: "Payload JSON tidak valid." }, 400);
         }
+
+        // Optimistic concurrency check (version / If-Match / updatedAt)
+        const currentMeta = await getStateMeta(env);
+        const expectedVersion = parseExpectedVersionFromRequest(request, body);
+        if (expectedVersion && currentMeta.version && expectedVersion !== String(currentMeta.version)) {
+          return json(
+            request,
+            env,
+            {
+              ok: false,
+              code: "STATE_VERSION_CONFLICT",
+              error: "Konflik versi data: data di server lebih baru. Muat ulang / sinkronkan data sebelum menyimpan.",
+              serverVersion: currentMeta.version,
+              serverUpdatedAt: currentMeta.updatedAt,
+            },
+            409
+          );
+        }
+        const expectedUpdatedAt = String(body.expectedUpdatedAt || body.baseUpdatedAt || "").trim();
+        if (expectedUpdatedAt && currentMeta.updatedAt) {
+          const clientTs = Date.parse(expectedUpdatedAt) || 0;
+          const serverTs = Date.parse(currentMeta.updatedAt) || 0;
+          if (clientTs > 0 && serverTs > 0 && clientTs < serverTs) {
+            return json(
+              request,
+              env,
+              {
+                ok: false,
+                code: "STATE_VERSION_CONFLICT",
+                error: "Konflik timestamp: data di server lebih baru. Sinkronkan ulang sebelum menyimpan.",
+                serverVersion: currentMeta.version,
+                serverUpdatedAt: currentMeta.updatedAt,
+              },
+              409
+            );
+          }
+        }
+
         const incomingState = body.state && typeof body.state === "object" ? body.state : body;
         const allowEmpty = Boolean(body.allowEmpty || body.deleteEmpty);
         const clearFields = Array.isArray(body.clearFields) ? body.clearFields : [];
 
         const toWrite = [];
+        const syncMeta = { skippedStaleUserIds: [], removedDuplicateUserIds: [] };
         for (const key of STATE_KEYS) {
           if (!Object.prototype.hasOwnProperty.call(incomingState, key)) continue;
           if (ADMIN_ONLY_KEYS.has(key) && !isAdmin(session)) {
@@ -2375,7 +2716,12 @@ export default {
           let nextVal = incomingState[key];
 
           if (key === "users") {
-            const checkUsers = validateUsersMutationBySession(nextVal, existing, session);
+            if (!Array.isArray(nextVal)) {
+              return json(request, env, { ok: false, error: "Format koleksi users tidak valid." }, 400);
+            }
+            // Merge per-id & blokir overwrite field sensitif (passwordHash, role, isActive) via sync umum
+            const merged = mergeUsersForGenericSync(existing, nextVal);
+            const checkUsers = validateUsersMutationBySession(merged.users, existing, session);
             if (!checkUsers.ok) {
               return json(
                 request,
@@ -2384,15 +2730,29 @@ export default {
                 checkUsers.status || 403
               );
             }
-            const prevList = Array.isArray(existing) ? existing : [];
-            const prevById = new Map(prevList.map((u) => [String(u?.id || ""), u]));
-            nextVal = (Array.isArray(nextVal) ? nextVal : []).map((u) => {
-              const prev = prevById.get(String(u?.id || ""));
-              if (!u?.password && !u?.passwordHash && prev?.passwordHash) {
-                return { ...prev, ...u, passwordHash: prev.passwordHash };
+            syncMeta.skippedStaleUserIds = merged.skippedStaleIds;
+            syncMeta.removedDuplicateUserIds = merged.removedDuplicateIds;
+            // Hash password hanya untuk akun BARU yang belum punya passwordHash
+            const prevIds = new Set(
+              (Array.isArray(existing) ? existing : []).map((u) => String(u?.id || "").trim())
+            );
+            const processed = [];
+            for (const u of merged.users) {
+              const uid = String(u?.id || "").trim();
+              if (!prevIds.has(uid) && typeof u?.password === "string" && u.password.trim()) {
+                const pwHash = await hashPassword(u.password.trim());
+                const copy = { ...u, passwordHash: pwHash };
+                delete copy.password;
+                delete copy.password_hash;
+                processed.push(copy);
+              } else {
+                const copy = { ...u };
+                delete copy.password;
+                delete copy.password_hash;
+                processed.push(copy);
               }
-              return u;
-            });
+            }
+            nextVal = processed;
           } else if (key === "settings") {
             nextVal = mergeSettings(existing, nextVal, {
               replaceSettings: Boolean(body.replaceSettings),
@@ -2413,6 +2773,42 @@ export default {
           version: result.version,
           updatedAt: result.updatedAt,
           savedKeys: result.savedKeys,
+          skippedStaleUserIds: syncMeta.skippedStaleUserIds,
+          removedDuplicateUserIds: syncMeta.removedDuplicateUserIds,
+        });
+      }
+
+      // 4c-1. Idempotent Users Deduplication Cleanup (Khusus Super Admin)
+      if (pathname === "/api/users/cleanup" && request.method === "POST") {
+        const session = await getSession(request, env);
+        if (!session) {
+          return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
+        }
+        if (!isSuperAdmin(session)) {
+          return json(
+            request,
+            env,
+            { ok: false, error: "Akses ditolak (403): Hanya Super Admin yang dapat menjalankan cleanup akun." },
+            403
+          );
+        }
+        const storedUsers = await readCol(env, "users");
+        const deduped = deduplicateUsersCollection(storedUsers);
+        if (deduped.changed) {
+          await writeCol(env, "users", deduped.users, { skipVersionBump: true });
+          for (const dupId of deduped.removedIds) {
+            await revokeUserSessions(env, dupId);
+          }
+          await bumpStateVersion(env);
+        }
+        const meta = await getStateMeta(env);
+        return json(request, env, {
+          ok: true,
+          changed: deduped.changed,
+          removedDuplicateIds: deduped.removedIds,
+          totalUsers: deduped.users.length,
+          version: meta.version,
+          updatedAt: meta.updatedAt,
         });
       }
 

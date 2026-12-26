@@ -359,17 +359,44 @@ function isHttpsRequest(request: Request): boolean {
   }
 }
 
-export function buildSessionCookie(request: Request, token: string): string {
+function resolveCookieSameSiteAttrs(request: Request, env?: Env): string {
+  const configured = String((env as any)?.SESSION_COOKIE_SAMESITE || '').trim().toLowerCase();
+  if (configured === 'none') return 'SameSite=None; Partitioned';
+  if (configured === 'lax') return 'SameSite=Lax';
+  if (configured === 'strict') return 'SameSite=Strict';
+  const secFetchSite = String(request.headers.get('Sec-Fetch-Site') || '').trim().toLowerCase();
+  if (secFetchSite === 'cross-site') return 'SameSite=None; Partitioned';
+  const origin = String(request.headers.get('Origin') || '').trim();
+  if (origin) {
+    try {
+      const originHost = new URL(origin).hostname.toLowerCase().replace(/^www\./, '');
+      const reqHost = String(request.headers.get('X-Forwarded-Host') || new URL(request.url).hostname)
+        .split(',')[0]
+        .trim()
+        .toLowerCase()
+        .split(':')[0]
+        .replace(/^www\./, '');
+      if (originHost && reqHost && originHost !== reqHost) {
+        return 'SameSite=None; Partitioned';
+      }
+    } catch {
+      // default Lax
+    }
+  }
+  return 'SameSite=Lax';
+}
+
+export function buildSessionCookie(request: Request, token: string, env?: Env): string {
   const maxAge = SESSION_TTL_SECONDS;
   if (isHttpsRequest(request)) {
-    return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=None; Partitioned`;
+    return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; ${resolveCookieSameSiteAttrs(request, env)}`;
   }
   return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax`;
 }
 
-export function buildClearSessionCookie(request: Request): string {
+export function buildClearSessionCookie(request: Request, env?: Env): string {
   if (isHttpsRequest(request)) {
-    return `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`;
+    return `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; ${resolveCookieSameSiteAttrs(request, env)}`;
   }
   return `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`;
 }
@@ -420,9 +447,10 @@ export function isUserAccountDisabled(user: any): boolean {
 
 export function matchesUserRecord(u: any, identifier: string): boolean {
   const clean = normalizeLoginIdentifier(identifier);
+  const cleanUsername = normalizeAccountUsername(identifier);
   if (!clean || !u || typeof u !== 'object') return false;
   return (
-    normalizeLoginIdentifier(u.username) === clean ||
+    (Boolean(cleanUsername) && normalizeAccountUsername(u.username) === cleanUsername) ||
     normalizeLoginIdentifier(u.email) === clean ||
     normalizeLoginIdentifier(u.id) === clean
   );
@@ -450,6 +478,198 @@ export function timingSafeEqualStr(a: string, b: string): boolean {
     diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
   }
   return diff === 0;
+}
+
+export async function timingSafeCompareSecret(a: string, b: string): Promise<boolean> {
+  const strA = String(a ?? '');
+  const strB = String(b ?? '');
+  if (!strA || !strB) return false;
+  const enc = new TextEncoder();
+  const [hashA, hashB] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(strA)),
+    crypto.subtle.digest('SHA-256', enc.encode(strB)),
+  ]);
+  const bytesA = new Uint8Array(hashA);
+  const bytesB = new Uint8Array(hashB);
+  let diff = 0;
+  for (let i = 0; i < bytesA.length; i++) {
+    diff |= bytesA[i] ^ bytesB[i];
+  }
+  return diff === 0 && strA.length === strB.length;
+}
+
+export function isAdminResetDisabled(env?: Env): boolean {
+  const val = String((env as any)?.DISABLE_ADMIN_RESET || '').trim().toLowerCase();
+  return val === 'true' || val === '1' || val === 'yes';
+}
+
+export function normalizeAccountUsername(value: unknown): string {
+  return String(value ?? '').trim().replace(/^@+/, '').toLowerCase();
+}
+
+function isValidPbkdf2HashStr(stored: unknown): boolean {
+  const s = String(stored || '').trim();
+  if (!s.startsWith('pbkdf2$')) return false;
+  const parts = s.split('$');
+  return parts.length === 3 || parts.length === 4;
+}
+
+export function deduplicateUsersCollection(rawUsers: unknown): {
+  users: any[];
+  removedIds: string[];
+  changed: boolean;
+} {
+  const list = Array.isArray(rawUsers) ? rawUsers : [];
+  if (list.length === 0) return { users: [], removedIds: [], changed: false };
+  const metaKeys = [
+    'fullName', 'email', 'phone', 'avatar', 'scopeId', 'targetUnitId',
+    'targetUnitName', 'targetUnitType', 'unitPenugasan', 'createdAt',
+    'lastLogin', 'allowedTabs', 'restrictedTabs', 'permissions', 'accessNotes',
+  ];
+  const score = (u: any) => {
+    let s = 0;
+    if (String(u?.id || '').trim() === 'user-superadmin') s += 1000;
+    if (normalizeCanonicalRole(u?.role) === 'super_admin') s += 200;
+    if (u?.isActive !== false) s += 100;
+    if (isValidPbkdf2HashStr(u?.passwordHash)) s += 50;
+    return s;
+  };
+  const groups = new Map<string, any[]>();
+  const orderedKeys: string[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const raw = list[i];
+    if (!raw || typeof raw !== 'object') continue;
+    const uname = normalizeAccountUsername(raw.username);
+    const idKey = String(raw.id || '').trim();
+    const k = uname ? `u:${uname}` : idKey ? `id:${idKey}` : `idx:${i}`;
+    if (!groups.has(k)) {
+      groups.set(k, []);
+      orderedKeys.push(k);
+    }
+    groups.get(k)!.push(raw);
+  }
+  const out: any[] = [];
+  const seenIds = new Set<string>();
+  const removedIds: string[] = [];
+  let changed = false;
+  for (const k of orderedKeys) {
+    const entries = groups.get(k)!;
+    if (entries.length > 1) changed = true;
+    const sorted = [...entries].sort((a, b) => {
+      const d = score(b) - score(a);
+      if (d !== 0) return d;
+      return (Date.parse(b?.updatedAt || '') || 0) - (Date.parse(a?.updatedAt || '') || 0);
+    });
+    const primary: any = { ...sorted[0] };
+    const normU = normalizeAccountUsername(primary.username);
+    if (normU && primary.username !== normU) {
+      primary.username = normU;
+      changed = true;
+    }
+    for (let j = 1; j < sorted.length; j++) {
+      const dup = sorted[j];
+      const dupId = String(dup?.id || '').trim();
+      if (dupId && dupId !== String(primary.id || '').trim()) removedIds.push(dupId);
+      for (const mk of metaKeys) {
+        const curEmpty =
+          primary[mk] === undefined ||
+          primary[mk] === null ||
+          (typeof primary[mk] === 'string' && primary[mk].trim() === '');
+        const dupHas =
+          dup[mk] !== undefined &&
+          dup[mk] !== null &&
+          (typeof dup[mk] !== 'string' || dup[mk].trim() !== '');
+        if (curEmpty && dupHas) primary[mk] = dup[mk];
+      }
+      if (!isValidPbkdf2HashStr(primary.passwordHash) && isValidPbkdf2HashStr(dup.passwordHash)) {
+        primary.passwordHash = dup.passwordHash;
+      }
+      if (normalizeCanonicalRole(dup.role) === 'super_admin') primary.role = 'super_admin';
+    }
+    if (isValidPbkdf2HashStr(primary.passwordHash)) {
+      if ('password' in primary) { delete primary.password; changed = true; }
+      if ('password_hash' in primary) { delete primary.password_hash; changed = true; }
+    }
+    const fid = String(primary.id || '').trim();
+    if (fid && seenIds.has(fid)) {
+      removedIds.push(fid);
+      changed = true;
+      continue;
+    }
+    if (fid) seenIds.add(fid);
+    out.push(primary);
+  }
+  if (out.length !== list.length) changed = true;
+  return { users: out, removedIds: Array.from(new Set(removedIds)), changed };
+}
+
+export function parseExpectedVersionFromRequest(request: Request, body: any): string {
+  const fromBody = body?.expectedVersion ?? body?.baseVersion ?? body?.version ?? null;
+  const fromHeader = request.headers.get('If-Match') || '';
+  const raw =
+    fromBody !== null && fromBody !== undefined && String(fromBody).trim() !== ''
+      ? String(fromBody).trim()
+      : String(fromHeader).trim();
+  if (!raw || raw === '*') return '';
+  const cleaned = raw.replace(/^W\//i, '').replace(/^"+|"+$/g, '');
+  const m = cleaned.match(/^(?:ver|state)-(\d+)(?:-.*)?$/i);
+  if (m) return m[1];
+  return /^\d+$/.test(cleaned) ? cleaned : '';
+}
+
+export function mergeUsersForGenericSync(existingUsers: unknown, incomingUsers: unknown) {
+  const prevList = Array.isArray(existingUsers) ? existingUsers : [];
+  const nextList = Array.isArray(incomingUsers) ? incomingUsers : [];
+  const prevById = new Map<string, any>();
+  const prevByUname = new Map<string, any>();
+  const mergedById = new Map<string, any>();
+  for (const prev of prevList) {
+    if (!prev || typeof prev !== 'object') continue;
+    const pid = String(prev.id || '').trim();
+    const pu = normalizeAccountUsername(prev.username);
+    if (pid) { prevById.set(pid, prev); mergedById.set(pid, { ...prev }); }
+    if (pu) prevByUname.set(pu, prev);
+  }
+  const skippedStaleIds: string[] = [];
+  for (const inc of nextList) {
+    if (!inc || typeof inc !== 'object') continue;
+    const incId = String(inc.id || '').trim();
+    const incUname = normalizeAccountUsername(inc.username);
+    const existing = (incId && prevById.get(incId)) || (incUname && prevByUname.get(incUname)) || null;
+    if (existing) {
+      const existingId = String(existing.id || '').trim();
+      const prevTs = Date.parse(existing.updatedAt || existing.passwordUpdatedAt || '') || 0;
+      const incTs = Date.parse(inc.updatedAt || '') || 0;
+      if (prevTs > 0 && incTs > 0 && incTs < prevTs) {
+        skippedStaleIds.push(existingId);
+        continue;
+      }
+      const safePatch: any = { ...inc };
+      delete safePatch.password;
+      delete safePatch.passwordHash;
+      delete safePatch.password_hash;
+      delete safePatch.role;
+      delete safePatch.isActive;
+      delete safePatch.id;
+      if (incUname) safePatch.username = incUname;
+      mergedById.set(existingId, {
+        ...existing,
+        ...safePatch,
+        id: existingId,
+        role: existing.role,
+        isActive: existing.isActive,
+        passwordHash: existing.passwordHash,
+      });
+    } else if (incId) {
+      const safeNew: any = { ...inc };
+      delete safeNew.passwordHash;
+      delete safeNew.password_hash;
+      if (incUname) safeNew.username = incUname;
+      mergedById.set(incId, safeNew);
+    }
+  }
+  const deduped = deduplicateUsersCollection(Array.from(mergedById.values()));
+  return { users: deduped.users, removedDuplicateIds: deduped.removedIds, skippedStaleIds };
 }
 
 export async function sha256Hex(value: string): Promise<string> {
