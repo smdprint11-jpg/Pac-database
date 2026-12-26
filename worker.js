@@ -955,22 +955,34 @@ function toSafeUser(user) {
 
 const SESSION_COOKIE_NAME = "pac_nu_session";
 
-function parseCookieValue(cookieHeader, name) {
-  if (!cookieHeader) return null;
-  const parts = cookieHeader.split(";");
+function parseAllCookieValues(cookieHeader, name) {
+  const values = [];
+  if (!cookieHeader) return values;
+  const seen = new Set();
+  const parts = String(cookieHeader).split(";");
   for (const part of parts) {
     const eqIdx = part.indexOf("=");
     if (eqIdx === -1) continue;
     if (part.slice(0, eqIdx).trim() === name) {
-      const val = part.slice(eqIdx + 1).trim();
+      const rawVal = part.slice(eqIdx + 1).trim();
+      let decoded = rawVal;
       try {
-        return decodeURIComponent(val) || null;
+        decoded = decodeURIComponent(rawVal);
       } catch {
-        return val || null;
+        decoded = rawVal;
+      }
+      if (decoded && !seen.has(decoded)) {
+        seen.add(decoded);
+        values.push(decoded);
       }
     }
   }
-  return null;
+  return values;
+}
+
+function parseCookieValue(cookieHeader, name) {
+  const all = parseAllCookieValues(cookieHeader, name);
+  return all.length > 0 ? all[0] : null;
 }
 
 function isHttpsRequest(request) {
@@ -1013,33 +1025,85 @@ function resolveCookieSameSiteAttrs(request, env) {
 
 function withSessionCookie(request, response, token, env) {
   const headers = new Headers(response.headers);
-  const cookie = isHttpsRequest(request)
-    ? `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; HttpOnly; Secure; ${resolveCookieSameSiteAttrs(request, env)}`
-    : `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; HttpOnly; SameSite=Lax`;
-  headers.append("Set-Cookie", cookie);
+  if (isHttpsRequest(request)) {
+    const activeAttrs = resolveCookieSameSiteAttrs(request, env);
+    const activeLower = activeAttrs.toLowerCase();
+    // Hapus varian cookie lama pada jar terpisah (Partitioned vs unpartitioned) agar tidak terjadi duplikat
+    if (activeLower.includes("samesite=none")) {
+      headers.append(
+        "Set-Cookie",
+        `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`
+      );
+    } else {
+      headers.append(
+        "Set-Cookie",
+        `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`
+      );
+    }
+    headers.append(
+      "Set-Cookie",
+      `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; HttpOnly; Secure; ${activeAttrs}`
+    );
+  } else {
+    headers.append(
+      "Set-Cookie",
+      `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; HttpOnly; SameSite=Lax`
+    );
+  }
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
-function withClearSessionCookie(request, response, env) {
+function withClearSessionCookie(request, response, env, options = {}) {
   const headers = new Headers(response.headers);
-  const cookie = isHttpsRequest(request)
-    ? `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; ${resolveCookieSameSiteAttrs(request, env)}`
-    : `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`;
-  headers.append("Set-Cookie", cookie);
+  if (isHttpsRequest(request)) {
+    const activeAttrs = resolveCookieSameSiteAttrs(request, env);
+    const variants = new Set([
+      "SameSite=None; Partitioned",
+      "SameSite=Lax",
+      activeAttrs,
+    ]);
+    for (const attrs of variants) {
+      headers.append(
+        "Set-Cookie",
+        `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; ${attrs}`
+      );
+    }
+  } else {
+    headers.append(
+      "Set-Cookie",
+      `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`
+    );
+  }
+  if (options?.includeClearSiteData) {
+    headers.set("Clear-Site-Data", "\"cookies\"");
+  }
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
-function extractBearer(request) {
+function extractBearerCandidates(request) {
+  const candidates = [];
+  const seen = new Set();
   const h = request.headers.get("Authorization") || "";
   if (h.startsWith("Bearer ")) {
     const token = h.slice(7).trim();
-    if (token) return token;
+    if (token && !seen.has(token)) {
+      seen.add(token);
+      candidates.push(token);
+    }
   }
-  const cookieToken = parseCookieValue(request.headers.get("Cookie"), SESSION_COOKIE_NAME);
-  if (cookieToken && /^[a-f0-9]{32,128}$/i.test(cookieToken)) {
-    return cookieToken;
+  const cookieTokens = parseAllCookieValues(request.headers.get("Cookie"), SESSION_COOKIE_NAME);
+  for (const cookieToken of cookieTokens) {
+    if (/^[a-f0-9]{32,128}$/i.test(cookieToken) && !seen.has(cookieToken)) {
+      seen.add(cookieToken);
+      candidates.push(cookieToken);
+    }
   }
-  return null;
+  return candidates;
+}
+
+function extractBearer(request) {
+  const candidates = extractBearerCandidates(request);
+  return candidates.length > 0 ? candidates[0] : null;
 }
 
 // Token reset HANYA diterima dari header X-Admin-Reset-Token (tidak dari query URL atau Bearer).
@@ -2010,8 +2074,7 @@ async function destroySession(token, env) {
   }
 }
 
-async function getSession(request, env) {
-  const token = extractBearer(request);
+async function readSessionByToken(token, env) {
   if (!token) return null;
   let session = null;
   const kv = getKv(env);
@@ -2044,6 +2107,16 @@ async function getSession(request, env) {
     return null;
   }
   return session;
+}
+
+async function getSession(request, env) {
+  const candidates = extractBearerCandidates(request);
+  if (candidates.length === 0) return null;
+  for (const token of candidates) {
+    const session = await readSessionByToken(token, env);
+    if (session) return session;
+  }
+  return null;
 }
 
 function filterCollection(key, data, session) {
@@ -2557,9 +2630,13 @@ export default {
 
       // 3. Auth: Logout
       if (pathname === "/api/auth/logout" && request.method === "POST") {
-        const token = extractBearer(request);
-        await destroySession(token, env);
-        return withClearSessionCookie(request, json(request, env, { ok: true }), env);
+        const tokens = extractBearerCandidates(request);
+        for (const token of tokens) {
+          await destroySession(token, env);
+        }
+        return withClearSessionCookie(request, json(request, env, { ok: true }), env, {
+          includeClearSiteData: true,
+        });
       }
 
       // 3b. Media Upload -> GAS Drive
