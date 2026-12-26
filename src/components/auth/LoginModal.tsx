@@ -11,6 +11,8 @@ import {
   Loader2,
   X,
 } from 'lucide-react';
+import { appendVersionQuery, resolveBrandingLogo } from '../../lib/syncClient';
+import { LOCAL_FALLBACK_IMAGES, resolveImageUrl } from '../../utils/rbac';
 
 interface LoginModalProps {
   isOpen: boolean;
@@ -19,7 +21,7 @@ interface LoginModalProps {
 }
 
 export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSuccess }) => {
-  const { login, users, units, settings } = useApp();
+  const { login, users, units, settings, stateVersion } = useApp();
   const [loginType, setLoginType] = useState<'PAC' | 'BRANCH'>('PAC');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -28,7 +30,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
   const [errorMsg, setErrorMsg] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const appLogo = settings.navbarLogoUrl || settings.logoUrl;
+  const appLogo = resolveBrandingLogo(settings);
 
   const handleClose = React.useCallback(() => {
     setErrorMsg('');
@@ -141,7 +143,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
           <div className="flex flex-col items-center text-center space-y-2 pt-1">
             {appLogo ? (
               <img
-                src={appLogo}
+                key={`${appLogo}-${stateVersion}`}
+                data-brand-logo="true"
+                src={appendVersionQuery(
+                  resolveImageUrl(appLogo, LOCAL_FALLBACK_IMAGES.logo),
+                  stateVersion
+                )}
                 alt="Logo Organisasi"
                 className="w-12 h-12 object-contain rounded-2xl bg-white/80 p-1.5 shadow-sm border border-white/80"
               />

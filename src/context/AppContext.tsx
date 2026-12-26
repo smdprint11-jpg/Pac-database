@@ -59,6 +59,8 @@ import {
   normalizeSpStatusFromServer,
   readVersionedSyncCache,
   recordLocalTombstones,
+  renderBranding,
+  resolveBrandingLogo,
   stripBase64Assets,
   writeVersionedSyncCache,
 } from '../lib/syncClient';
@@ -555,28 +557,35 @@ function normalizeAlumni(a: Alumni): Alumni {
 }
 
 function normalizeSettings(raw: Partial<WebsiteSettings> | undefined | null): WebsiteSettings {
+  const hasIncoming = Boolean(raw && typeof raw === 'object');
   const merged: WebsiteSettings = {
     ...INITIAL_SETTINGS,
-    ...(raw && typeof raw === 'object' ? raw : {}),
+    ...(hasIncoming ? raw : {}),
   };
+  const hasExplicitLogoKey = Boolean(
+    hasIncoming &&
+      raw &&
+      ('navLogoUrl' in raw ||
+        'logoUrl' in raw ||
+        'headerLogo' in raw ||
+        'brandLogo' in raw ||
+        'siteLogo' in raw ||
+        'logo' in raw ||
+        'navbarLogoUrl' in raw ||
+        'brandLogoUrl' in raw)
+  );
   const resolvedLogo =
-    String(
-      raw?.navLogoUrl ||
-        raw?.navbarLogoUrl ||
-        raw?.logoUrl ||
-        raw?.brandLogoUrl ||
-        merged.navLogoUrl ||
-        merged.navbarLogoUrl ||
-        merged.logoUrl ||
-        merged.brandLogoUrl ||
-        ''
-    ).trim();
-  if (resolvedLogo) {
-    merged.navLogoUrl = resolvedLogo;
-    merged.navbarLogoUrl = resolvedLogo;
-    merged.logoUrl = resolvedLogo;
-    merged.brandLogoUrl = resolvedLogo;
-  }
+    resolveBrandingLogo(raw) ||
+    (hasExplicitLogoKey ? '' : resolveBrandingLogo(merged));
+  merged.navLogoUrl = resolvedLogo;
+  merged.logoUrl = resolvedLogo;
+  merged.headerLogo = resolvedLogo;
+  merged.brandLogo = resolvedLogo;
+  merged.siteLogo = resolvedLogo;
+  merged.logo = resolvedLogo;
+  merged.navbarLogoUrl = resolvedLogo;
+  merged.brandLogoUrl = resolvedLogo;
+
   const resolvedTitle = String(merged.siteTitle || merged.siteName || INITIAL_SETTINGS.siteName).trim();
   merged.siteTitle = resolvedTitle;
   merged.siteName = resolvedTitle;
@@ -704,15 +713,21 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     currentUserRef.current = currentUser;
   }, [currentUser]);
 
-  const applyRemoteCollections = (cols: Record<string, any>, isAuthed = Boolean(currentUserRef.current)) => {
+  const applyRemoteCollections = (
+    cols: Record<string, any>,
+    isAuthed = Boolean(currentUserRef.current),
+    versionOverride?: string
+  ) => {
     const remote = lastRemoteRef.current;
     const sanitizedForCache: Record<string, any> = {};
+    const effectiveVersion = String(versionOverride || stateVersionRef.current || '').trim();
 
     if (cols.settings && typeof cols.settings === 'object') {
       const next = normalizeSettings(cols.settings);
       remote.settings = next;
       sanitizedForCache.settings = next;
       setSettings(next);
+      renderBranding(next, effectiveVersion);
     }
     if (Array.isArray(cols.slides)) {
       const next = filterLocallyTombstoned('slides', cols.slides);
@@ -790,6 +805,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setSyncStatus('synced');
   };
 
+  const onStateUpdated = (
+    nextState: Record<string, any>,
+    nextVersion: string,
+    opts?: { isAuthed?: boolean; stateEtag?: string; updatedAt?: string; persistCache?: boolean }
+  ) => {
+    const cleanVer = String(nextVersion || stateVersionRef.current || '').trim();
+    if (cleanVer) {
+      commitVersion(cleanVer, {
+        stateEtag: opts?.stateEtag,
+        updatedAt: opts?.updatedAt,
+      });
+    }
+    applyRemoteCollections(nextState, opts?.isAuthed ?? Boolean(currentUserRef.current), cleanVer);
+    const activeSettings = nextState.settings
+      ? normalizeSettings(nextState.settings)
+      : settings;
+    renderBranding(activeSettings, cleanVer);
+    if (opts?.persistCache !== false) {
+      void writeVersionedSyncCache({
+        version: cleanVer || stateVersionRef.current,
+        versionEtag: versionEtagRef.current,
+        stateEtag: opts?.stateEtag ?? stateEtagRef.current,
+        updatedAt: opts?.updatedAt ?? updatedAtRef.current ?? new Date().toISOString(),
+        savedAt: Date.now(),
+        state: nextState,
+      });
+    }
+  };
+
   const fetchWithAuth = (url: string, init?: RequestInit) => {
     const authHeaders = getAuthHeaders();
     const mergedHeaders = {
@@ -843,18 +887,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       ).trim();
       if (remoteCols && typeof remoteCols === 'object') {
         stripBase64Assets(remoteCols, { strip: false, logWarnings: true });
-        applyRemoteCollections(remoteCols, Boolean(currentUserRef.current));
-        commitVersion(remoteVer || stateVersionRef.current, {
+        onStateUpdated(remoteCols, remoteVer || stateVersionRef.current, {
+          isAuthed: Boolean(currentUserRef.current),
           stateEtag: nextStateEtag,
           updatedAt: nextUpdatedAt,
-        });
-        void writeVersionedSyncCache({
-          version: remoteVer || stateVersionRef.current,
-          versionEtag: versionEtagRef.current,
-          stateEtag: nextStateEtag,
-          updatedAt: nextUpdatedAt,
-          savedAt: Date.now(),
-          state: remoteCols,
         });
         return true;
       }
@@ -1079,14 +1115,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
         if (Object.keys(cols).length > 0) {
           stripBase64Assets(cols, { strip: false, logWarnings: true });
-          applyRemoteCollections(cols, hasRestoredUser);
-          void writeVersionedSyncCache({
-            version: remoteVer || stateVersionRef.current,
-            versionEtag: versionEtagRef.current,
+          onStateUpdated(cols, remoteVer || stateVersionRef.current, {
+            isAuthed: hasRestoredUser,
             stateEtag: nextStateEtag,
             updatedAt: nextUpdatedAt,
-            savedAt: Date.now(),
-            state: cols,
           });
         } else {
           // Seed initial collections to KV/D1 backend on first run
@@ -1229,6 +1261,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
   }, []);
 
+  useEffect(() => {
+    renderBranding(settings, stateVersion);
+  }, [settings, stateVersion]);
+
   // Only persist authenticated local mutations (exact reference match + initial remote load guard)
   const syncCollectionIfLocal = <T,>(key: string, data: T): void => {
     if (!hasInitializedFromApi.current || !hasRemoteLoadedRef.current) return;
@@ -1351,6 +1387,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           const next = normalizeSettings(data);
           remote.settings = next;
           setSettings(next);
+          renderBranding(next, stateVersionRef.current);
           break;
         }
         case 'slides': {
@@ -1939,13 +1976,21 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
       const incomingNavLogo =
         newSettings.navLogoUrl ??
-        newSettings.navbarLogoUrl ??
         newSettings.logoUrl ??
+        newSettings.headerLogo ??
+        newSettings.brandLogo ??
+        newSettings.siteLogo ??
+        newSettings.logo ??
+        newSettings.navbarLogoUrl ??
         newSettings.brandLogoUrl;
       if (incomingNavLogo !== undefined) {
         merged.navLogoUrl = incomingNavLogo;
-        merged.navbarLogoUrl = incomingNavLogo;
         merged.logoUrl = incomingNavLogo;
+        merged.headerLogo = incomingNavLogo;
+        merged.brandLogo = incomingNavLogo;
+        merged.siteLogo = incomingNavLogo;
+        merged.logo = incomingNavLogo;
+        merged.navbarLogoUrl = incomingNavLogo;
         merged.brandLogoUrl = incomingNavLogo;
       }
       const incomingTitle = newSettings.siteTitle ?? newSettings.siteName;

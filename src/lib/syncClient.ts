@@ -52,6 +52,72 @@ export function appendVersionQuery(rawUrl: string | undefined | null, version?: 
   }
 }
 
+export function resolveBrandingLogo(settings?: Record<string, any> | null): string {
+  if (!settings || typeof settings !== 'object') return '';
+  return String(
+    settings.navLogoUrl ||
+      settings.logoUrl ||
+      settings.headerLogo ||
+      settings.brandLogo ||
+      settings.siteLogo ||
+      settings.logo ||
+      settings.navbarLogoUrl ||
+      settings.brandLogoUrl ||
+      ''
+  ).trim();
+}
+
+export function renderBranding(
+  settings?: Record<string, any> | null,
+  version?: string | number | null
+): { rawLogoUrl: string; logoUrl: string; faviconUrl: string } {
+  const safeSettings = settings && typeof settings === 'object' ? settings : {};
+  const cleanVer = String(version || '').trim();
+  const rawLogo = resolveBrandingLogo(safeSettings);
+  const logoUrl = rawLogo ? appendVersionQuery(rawLogo, cleanVer) : '';
+  const rawFavicon = String(safeSettings.faviconUrl || '').trim() || rawLogo || '/icon web.png';
+  const faviconUrl = rawFavicon ? appendVersionQuery(rawFavicon, cleanVer) : '';
+
+  if (typeof document !== 'undefined') {
+    const brandImgs = document.querySelectorAll<HTMLImageElement>('img[data-brand-logo="true"]');
+    brandImgs.forEach((img) => {
+      if (logoUrl) {
+        if (img.getAttribute('src') !== logoUrl) {
+          img.removeAttribute('data-fallback-applied');
+          img.setAttribute('src', logoUrl);
+        }
+        if (cleanVer) {
+          img.setAttribute('data-brand-version', cleanVer);
+        }
+      }
+    });
+
+    if (faviconUrl) {
+      const iconRels = ['icon', 'shortcut icon', 'apple-touch-icon'];
+      iconRels.forEach((rel) => {
+        let link = document.head.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
+        if (!link) {
+          link = document.createElement('link');
+          link.rel = rel;
+          document.head.appendChild(link);
+        }
+        if (link.getAttribute('href') !== faviconUrl) {
+          link.setAttribute('href', faviconUrl);
+        }
+      });
+    }
+
+    const nextTitle = String(
+      safeSettings.navbarBrandTitle || safeSettings.siteTitle || safeSettings.siteName || ''
+    ).trim();
+    if (nextTitle && document.title.indexOf(nextTitle) !== 0) {
+      document.title = `${nextTitle} - Sistem Informasi dan Database Organisasi`;
+    }
+  }
+
+  return { rawLogoUrl: rawLogo, logoUrl, faviconUrl };
+}
+
 export function readLocalTombstones(): Record<string, Record<string, number>> {
   if (typeof window === 'undefined') return {};
   try {

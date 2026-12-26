@@ -16,6 +16,7 @@ import {
   LOCAL_FALLBACK_IMAGES,
   resolveImageUrl,
 } from '../../utils/rbac';
+import { appendVersionQuery, resolveBrandingLogo } from '../../lib/syncClient';
 
 interface FooterProps {
   onNavigatePublic?: (page: PublicPageKey, scrollSelector?: string) => void;
@@ -33,7 +34,7 @@ const TikTokIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' })
 );
 
 export const Footer: React.FC<FooterProps> = ({ onNavigatePublic }) => {
-  const { settings } = useApp();
+  const { settings, stateVersion } = useApp();
 
   const scrollToTop = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -141,7 +142,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigatePublic }) => {
   const footerDescription = settings.footerDescription || settings.footerText;
   const copyright =
     settings.footerCopyright || '© 2026 PAC IPNU IPPNU Dukun. Hak cipta dilindungi.';
-  const appLogo = settings.navbarLogoUrl || settings.logoUrl;
+  const appLogo = resolveBrandingLogo(settings);
 
   const instagramUrl = settings.socialLinks?.instagram || settings.instagram;
   const facebookUrl = settings.socialLinks?.facebook || settings.facebook;
@@ -171,7 +172,12 @@ export const Footer: React.FC<FooterProps> = ({ onNavigatePublic }) => {
               {appLogo ? (
                 <span className="w-10 h-10 rounded-xl glass-icon p-1 shrink-0 group-hover:scale-105 transition-transform">
                   <img
-                    src={resolveImageUrl(appLogo, LOCAL_FALLBACK_IMAGES.logo)}
+                    key={`${appLogo}-${stateVersion}`}
+                    data-brand-logo="true"
+                    src={appendVersionQuery(
+                      resolveImageUrl(appLogo, LOCAL_FALLBACK_IMAGES.logo),
+                      stateVersion
+                    )}
                     alt={settings.siteName || 'Logo Organisasi'}
                     onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.logo)}
                     className="w-full h-full object-contain rounded-lg"

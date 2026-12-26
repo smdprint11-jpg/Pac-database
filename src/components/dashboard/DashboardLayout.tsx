@@ -14,7 +14,7 @@ import {
   handleImageError,
   resolveImageUrl,
 } from '../../utils/rbac';
-import { appendVersionQuery } from '../../lib/syncClient';
+import { appendVersionQuery, resolveBrandingLogo } from '../../lib/syncClient';
 
 const AdminOverview = lazy(() =>
   import('./AdminOverview').then((m) => ({ default: m.AdminOverview }))
@@ -465,16 +465,12 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
 
             <div className="lg:hidden shrink-0">
               {(() => {
-                const headerLogo =
-                  settings.navLogoUrl ||
-                  settings.navbarLogoUrl ||
-                  settings.logoUrl ||
-                  settings.brandLogoUrl ||
-                  '';
+                const headerLogo = resolveBrandingLogo(settings);
                 return headerLogo ? (
                   <div className="glass-icon w-9 h-9 rounded-xl p-1">
                     <img
                       key={`${headerLogo}-${stateVersion}`}
+                      data-brand-logo="true"
                       src={appendVersionQuery(
                         resolveImageUrl(headerLogo, LOCAL_FALLBACK_IMAGES.logo),
                         stateVersion

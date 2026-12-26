@@ -6,7 +6,7 @@ import {
   LOCAL_FALLBACK_IMAGES,
   resolveImageUrl,
 } from '../../utils/rbac';
-import { appendVersionQuery } from '../../lib/syncClient';
+import { appendVersionQuery, resolveBrandingLogo } from '../../lib/syncClient';
 
 export type PublicPageKey =
   | 'home'
@@ -91,12 +91,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     }
   };
 
-  const appLogo =
-    settings.navLogoUrl ||
-    settings.navbarLogoUrl ||
-    settings.logoUrl ||
-    settings.brandLogoUrl ||
-    '';
+  const appLogo = resolveBrandingLogo(settings);
   const navLabels = settings.navMenuLabels || {};
   const allowedSectionOrder = ['pengurus', 'rantingPk', 'kegiatan', 'galeri'];
   const configuredOrder: string[] = [];
@@ -207,6 +202,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span className="w-9 h-9 rounded-xl glass-icon p-1 shrink-0">
                 <img
                   key={`${appLogo}-${stateVersion}`}
+                  data-brand-logo="true"
                   src={appendVersionQuery(
                     resolveImageUrl(appLogo, LOCAL_FALLBACK_IMAGES.logo),
                     stateVersion

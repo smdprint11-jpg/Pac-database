@@ -341,6 +341,10 @@ export interface WebsiteSettings {
   logoUrl?: string;
   navLogoUrl?: string;
   navbarLogoUrl?: string;
+  headerLogo?: string;
+  brandLogo?: string;
+  siteLogo?: string;
+  logo?: string;
   brandLogoUrl?: string;
   logoDownloadUrl?: string;
   navbarBrandTitle?: string;

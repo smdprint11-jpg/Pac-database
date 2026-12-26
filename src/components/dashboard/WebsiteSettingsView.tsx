@@ -32,6 +32,7 @@ import {
 import { generateMySqlDump } from '../../utils/phpMysqlExport';
 import { generateCloudflareD1Sql } from '../../utils/cloudflareD1Export';
 import { uploadMediaFile } from '../../lib/mediaUpload';
+import { resolveBrandingLogo } from '../../lib/syncClient';
 
 export const WebsiteSettingsView: React.FC = () => {
   const {
@@ -59,12 +60,7 @@ export const WebsiteSettingsView: React.FC = () => {
 
   // Logo, Navigasi, Breadcrumb & Nama Menu Manajemen Form
   const [logoForm, setLogoForm] = useState({
-    navbarLogoUrl:
-      settings.navLogoUrl ||
-      settings.navbarLogoUrl ||
-      settings.logoUrl ||
-      settings.brandLogoUrl ||
-      '',
+    navbarLogoUrl: resolveBrandingLogo(settings),
     navbarBrandTitle: settings.navbarBrandTitle || settings.siteName || 'PELAJAR NU DUKUN',
     navbarBrandSubtitle: settings.navbarBrandSubtitle || settings.organization || 'PAC IPNU IPPNU DUKUN',
     navMenuLabels: {
@@ -257,12 +253,7 @@ export const WebsiteSettingsView: React.FC = () => {
   const heroSlidePhotoInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const remoteLogo =
-      settings.navLogoUrl ||
-      settings.navbarLogoUrl ||
-      settings.logoUrl ||
-      settings.brandLogoUrl ||
-      '';
+    const remoteLogo = resolveBrandingLogo(settings);
     setLogoForm((prev) => ({
       ...prev,
       navbarLogoUrl: remoteLogo,
@@ -272,8 +263,12 @@ export const WebsiteSettingsView: React.FC = () => {
     }));
   }, [
     settings.navLogoUrl,
-    settings.navbarLogoUrl,
     settings.logoUrl,
+    settings.headerLogo,
+    settings.brandLogo,
+    settings.siteLogo,
+    settings.logo,
+    settings.navbarLogoUrl,
     settings.brandLogoUrl,
     settings.navbarBrandTitle,
     settings.siteName,
@@ -515,8 +510,12 @@ export const WebsiteSettingsView: React.FC = () => {
       setLogoForm((prev) => ({ ...prev, navbarLogoUrl: safeLogoUrl }));
       updateSettings({
         navLogoUrl: safeLogoUrl,
-        navbarLogoUrl: safeLogoUrl,
         logoUrl: safeLogoUrl,
+        headerLogo: safeLogoUrl,
+        brandLogo: safeLogoUrl,
+        siteLogo: safeLogoUrl,
+        logo: safeLogoUrl,
+        navbarLogoUrl: safeLogoUrl,
         brandLogoUrl: safeLogoUrl,
         ...(uploaded.fileId ? { logoFileId: uploaded.fileId } : {}),
         ...(uploaded.viewUrl ? { logoViewUrl: uploaded.viewUrl } : {}),
@@ -536,8 +535,12 @@ export const WebsiteSettingsView: React.FC = () => {
     const cleanedLogo = logoForm.navbarLogoUrl.trim();
     updateSettings({
       navLogoUrl: cleanedLogo,
-      navbarLogoUrl: cleanedLogo,
       logoUrl: cleanedLogo,
+      headerLogo: cleanedLogo,
+      brandLogo: cleanedLogo,
+      siteLogo: cleanedLogo,
+      logo: cleanedLogo,
+      navbarLogoUrl: cleanedLogo,
       brandLogoUrl: cleanedLogo,
       navbarBrandTitle: logoForm.navbarBrandTitle,
       navbarBrandSubtitle: logoForm.navbarBrandSubtitle,
