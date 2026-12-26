@@ -23,16 +23,25 @@ export async function onRequestOptions(context: PagesContext) {
 
 export async function onRequestPost(context: PagesContext) {
   const { request, env } = context;
-  let body: { username?: string; email?: string; password?: string };
+  let body: { username?: string; email?: string; id?: string; identifier?: string; password?: string };
   try {
-    body = (await request.json()) as { username?: string; email?: string; password?: string };
+    body = (await request.json()) as {
+      username?: string;
+      email?: string;
+      id?: string;
+      identifier?: string;
+      password?: string;
+    };
   } catch {
     return jsonResponse(request, { ok: false, error: 'Format permintaan tidak valid.' }, 400, env);
   }
 
   try {
-    const cleanUser = normalizeLoginIdentifier(body?.username || body?.email);
+    const cleanUser = normalizeLoginIdentifier(
+      body?.username || body?.email || body?.id || body?.identifier
+    );
     const password = String(body?.password ?? '');
+    const authDebug = String((env as any)?.DEV_AUTH_DEBUG || '').trim() === '1';
 
     if (!cleanUser || !password) {
       return jsonResponse(
@@ -43,19 +52,46 @@ export async function onRequestPost(context: PagesContext) {
       );
     }
 
-    const users = await readCollection(env, 'users');
+    let users = await readCollection(env, 'users');
     if (!Array.isArray(users) || users.length === 0) {
-      return jsonResponse(
-        request,
-        { ok: false, error: 'Data akun belum tersedia di server.' },
-        401,
-        env
-      );
+      const bootUser = String((env as any)?.BOOTSTRAP_ADMIN_USER || '').trim();
+      const bootPass = String((env as any)?.BOOTSTRAP_ADMIN_PASS || '');
+      if (bootUser && bootPass.length >= 6) {
+        const nowIso = new Date().toISOString();
+        const seeded = {
+          id: `user-super-admin-boot-${Date.now()}`,
+          username: normalizeLoginIdentifier(bootUser),
+          fullName: 'Super Admin PAC',
+          role: 'super_admin',
+          isActive: true,
+          passwordHash: await hashPasswordPbkdf2(bootPass),
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        await writeCollection(env, 'users', [seeded]);
+        users = [seeded];
+      } else {
+        return jsonResponse(
+          request,
+          authDebug
+            ? { ok: false, error: 'Data akun belum tersedia di server.', reason: 'empty_users' }
+            : { ok: false, error: 'Data akun belum tersedia di server.' },
+          401,
+          env
+        );
+      }
     }
 
     const userIndex = users.findIndex((u: any) => matchesUserRecord(u, cleanUser));
     if (userIndex === -1) {
-      return jsonResponse(request, { ok: false, error: 'Username atau password salah.' }, 401, env);
+      return jsonResponse(
+        request,
+        authDebug
+          ? { ok: false, error: 'Username atau password salah.', reason: 'user_not_found' }
+          : { ok: false, error: 'Username atau password salah.' },
+        401,
+        env
+      );
     }
 
     const user = users[userIndex];
@@ -66,7 +102,24 @@ export async function onRequestPost(context: PagesContext) {
     const storedPassword = getStoredPassword(user);
     const isValid = await verifyPassword(password, storedPassword);
     if (!isValid) {
-      return jsonResponse(request, { ok: false, error: 'Username atau password salah.' }, 401, env);
+      const trimmed = String(storedPassword || '').trim();
+      const hashFormat = !trimmed
+        ? 'missing'
+        : trimmed.startsWith('pbkdf2$')
+        ? 'pbkdf2'
+        : trimmed.startsWith('sha256$')
+        ? 'sha256'
+        : trimmed.startsWith('scrypt$')
+        ? 'scrypt_unsupported_in_worker'
+        : 'plaintext_or_legacy';
+      return jsonResponse(
+        request,
+        authDebug
+          ? { ok: false, error: 'Username atau password salah.', reason: 'hash_mismatch', hashFormat }
+          : { ok: false, error: 'Username atau password salah.' },
+        401,
+        env
+      );
     }
 
     const lastLogin = new Date().toISOString().replace('T', ' ').substring(0, 16);

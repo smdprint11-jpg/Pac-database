@@ -47,22 +47,52 @@ export function safeDecodeParam(raw: unknown): string {
 export function buildCorsHeaders(request: Request, env?: Env): Record<string, string> {
   const origin = request.headers.get('Origin') || '';
   const reqUrl = new URL(request.url);
-  const allowedOrigin = env?.ALLOWED_ORIGIN || reqUrl.origin;
+  const allowedSet = new Set<string>([reqUrl.origin]);
+  const addHostVariants = (hostname: string) => {
+    const cleanHost = String(hostname || '').trim().toLowerCase();
+    if (!cleanHost || cleanHost.includes(' ')) return;
+    allowedSet.add(`https://${cleanHost}`);
+    if (cleanHost.startsWith('www.')) {
+      allowedSet.add(`https://${cleanHost.slice(4)}`);
+    } else if (cleanHost.includes('.') && cleanHost !== 'localhost') {
+      allowedSet.add(`https://www.${cleanHost}`);
+    }
+  };
+  addHostVariants(reqUrl.hostname);
+  const fwdHost = String(request.headers.get('X-Forwarded-Host') || '').split(',')[0].trim();
+  if (fwdHost) {
+    try {
+      const parsedFwd = new URL(`https://${fwdHost}`);
+      allowedSet.add(parsedFwd.origin);
+      addHostVariants(parsedFwd.hostname);
+    } catch {
+      // ignore invalid forwarded host
+    }
+  }
+  const rawAllowed = String(env?.ALLOWED_ORIGIN || '').trim();
+  if (rawAllowed) {
+    for (const part of rawAllowed.split(',')) {
+      const clean = part.trim().replace(/\/+$/, '');
+      if (!clean || clean === '*') continue;
+      allowedSet.add(clean);
+      try {
+        const parsed = new URL(clean);
+        if (parsed.protocol === 'https:') addHostVariants(parsed.hostname);
+      } catch {
+        // ignore invalid origin
+      }
+    }
+  }
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, X-Admin-Reset-Token, If-None-Match',
     'Access-Control-Allow-Credentials': 'true',
     'Vary': 'Origin',
     'Cache-Control': 'no-store',
+    'Access-Control-Allow-Origin': origin && allowedSet.has(origin) ? origin : reqUrl.origin,
   };
-
-  if (origin && (origin === allowedOrigin || origin === reqUrl.origin)) {
-    headers['Access-Control-Allow-Origin'] = origin;
-  } else {
-    headers['Access-Control-Allow-Origin'] = reqUrl.origin;
-  }
   return headers;
 }
 
@@ -393,7 +423,8 @@ export function matchesUserRecord(u: any, identifier: string): boolean {
   if (!clean || !u || typeof u !== 'object') return false;
   return (
     normalizeLoginIdentifier(u.username) === clean ||
-    normalizeLoginIdentifier(u.email) === clean
+    normalizeLoginIdentifier(u.email) === clean ||
+    normalizeLoginIdentifier(u.id) === clean
   );
 }
 
@@ -468,19 +499,25 @@ export function needsPasswordRehash(stored?: string | null): boolean {
 
 export async function verifyPassword(password: string, stored?: string | null): Promise<boolean> {
   if (!password || !stored) return false;
-  const s = String(stored);
+  const s = String(stored).trim();
 
   if (s.startsWith('pbkdf2$')) {
     const parts = s.split('$');
     if (parts.length === 3) {
-      const computed = await hashPasswordPbkdf2(password, parts[1], 100000);
-      return timingSafeEqualStr(computed, s);
+      const saltHex = String(parts[1] || '').trim().toLowerCase();
+      const expectedHex = String(parts[2] || '').trim().toLowerCase();
+      if (!saltHex || !expectedHex) return false;
+      const computed = await hashPasswordPbkdf2(password, saltHex, 100000);
+      return timingSafeEqualStr(computed, `pbkdf2$${saltHex}$${expectedHex}`);
     }
     if (parts.length === 4) {
       const iter = Number(parts[1]);
       if (!Number.isInteger(iter) || iter < 1 || iter > 500000) return false;
-      const computed = await hashPasswordPbkdf2(password, parts[2], iter);
-      const expectedCanonical = `pbkdf2$${parts[2]}$${parts[3]}`;
+      const saltHex = String(parts[2] || '').trim().toLowerCase();
+      const expectedHex = String(parts[3] || '').trim().toLowerCase();
+      if (!saltHex || !expectedHex) return false;
+      const computed = await hashPasswordPbkdf2(password, saltHex, iter);
+      const expectedCanonical = `pbkdf2$${saltHex}$${expectedHex}`;
       return timingSafeEqualStr(computed, expectedCanonical);
     }
     return false;

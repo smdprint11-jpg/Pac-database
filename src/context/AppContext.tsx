@@ -124,7 +124,7 @@ interface AppContextType {
   ) => Promise<{ ok: boolean; version?: string; item?: any; notification?: any; error?: string }>;
 
   // Auth
-  login: (username: string, password?: string) => Promise<boolean>;
+  login: (username: string, password?: string, onError?: (message: string) => void) => Promise<boolean>;
   loginWithGoogle: () => Promise<boolean>;
   quickLogin: (userId: string) => Promise<void>;
   logout: () => void;
@@ -1681,10 +1681,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   // Server-backed Authentication (strict verification, zero client password bypass)
-  const login = async (username: string, password?: string): Promise<boolean> => {
+  const login = async (
+    username: string,
+    password?: string,
+    onError?: (message: string) => void
+  ): Promise<boolean> => {
     const cleanUser = username.trim().toLowerCase();
     if (!cleanUser || !password) {
-      showToast('Username dan kata sandi wajib diisi', 'error');
+      const msg = 'Username dan kata sandi wajib diisi';
+      onError?.(msg);
+      showToast(msg, 'error');
       return false;
     }
 
@@ -1699,9 +1705,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         body: JSON.stringify({ username: cleanUser, password }),
       });
 
-      const payload = await res.json().catch(() => ({}));
+      const contentType = String(res.headers.get('content-type') || '').toLowerCase();
+      const payload = contentType.includes('application/json')
+        ? await res.json().catch(() => null)
+        : null;
       if (!res.ok || !payload?.user || !payload?.token) {
-        showToast(payload?.error || 'Username atau kata sandi tidak sesuai', 'error');
+        const msg =
+          payload?.error ||
+          (!payload
+            ? `Server login mengembalikan HTTP ${res.status} (respons bukan JSON).`
+            : 'Username atau kata sandi tidak sesuai');
+        onError?.(msg);
+        showToast(msg, 'error');
         return false;
       }
 
@@ -1721,7 +1736,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       showToast(`Selamat datang, ${loggedUser.fullName}!`, 'success');
       return true;
     } catch {
-      showToast('Tidak dapat terhubung ke server autentikasi', 'error');
+      const msg = 'Tidak dapat terhubung ke server autentikasi';
+      onError?.(msg);
+      showToast(msg, 'error');
       return false;
     }
   };

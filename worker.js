@@ -281,11 +281,41 @@ function validateUsersMutationBySession(incomingUsers, existingUsers, session) {
 function getAllowedOrigins(request, env) {
   const reqUrl = new URL(request.url);
   const set = new Set([reqUrl.origin]);
+  const addHostVariants = (hostname) => {
+    const cleanHost = String(hostname || "").trim().toLowerCase();
+    if (!cleanHost || cleanHost.includes(" ")) return;
+    set.add(`https://${cleanHost}`);
+    if (cleanHost.startsWith("www.")) {
+      set.add(`https://${cleanHost.slice(4)}`);
+    } else if (cleanHost.includes(".") && cleanHost !== "localhost") {
+      set.add(`https://www.${cleanHost}`);
+    }
+  };
+  addHostVariants(reqUrl.hostname);
+  const fwdHost = String(request.headers.get("X-Forwarded-Host") || "").split(",")[0].trim();
+  if (fwdHost) {
+    try {
+      const parsedFwd = new URL(`https://${fwdHost}`);
+      set.add(parsedFwd.origin);
+      addHostVariants(parsedFwd.hostname);
+    } catch {
+      // ignore invalid forwarded host
+    }
+  }
   const raw = String(env?.ALLOWED_ORIGIN || "").trim();
   if (raw) {
     for (const part of raw.split(",")) {
-      const clean = part.trim();
-      if (clean && clean !== "*") set.add(clean);
+      const clean = part.trim().replace(/\/+$/, "");
+      if (!clean || clean === "*") continue;
+      set.add(clean);
+      try {
+        const parsed = new URL(clean);
+        if (parsed.protocol === "https:") {
+          addHostVariants(parsed.hostname);
+        }
+      } catch {
+        // ignore invalid origin entry
+      }
     }
   }
   return set;
@@ -399,6 +429,41 @@ function needsPasswordRehash(stored) {
     return s.split("$").length !== 3;
   }
   return true;
+}
+
+function isDevAuthDebugEnabled(env) {
+  return String(env?.DEV_AUTH_DEBUG || "").trim() === "1";
+}
+
+function detectPasswordHashFormat(stored) {
+  const s = String(stored || "").trim();
+  if (!s) return "missing";
+  if (s.startsWith("pbkdf2$")) {
+    const parts = s.split("$");
+    return parts.length === 3 ? "pbkdf2_3" : parts.length === 4 ? "pbkdf2_4" : "pbkdf2_invalid";
+  }
+  if (s.startsWith("sha256$")) return "sha256";
+  if (s.startsWith("scrypt$")) return "scrypt_unsupported_in_worker";
+  return "plaintext_or_legacy";
+}
+
+async function maybeBootstrapAdminFromEnv(env) {
+  const bootUser = String(env?.BOOTSTRAP_ADMIN_USER || "").trim();
+  const bootPass = String(env?.BOOTSTRAP_ADMIN_PASS || "");
+  if (!bootUser || bootPass.length < 6) return null;
+  const nowIso = new Date().toISOString();
+  const adminUser = {
+    id: `user-super-admin-boot-${Date.now()}`,
+    username: normalizeLoginIdentifier(bootUser),
+    fullName: "Super Admin PAC",
+    role: "super_admin",
+    isActive: true,
+    passwordHash: await hashPassword(bootPass),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  await writeCol(env, "users", [adminUser]);
+  return [adminUser];
 }
 
 async function verifyPassword(password, stored) {
@@ -1563,13 +1628,33 @@ export default {
         if (!cleanUser || !password) {
           return json(request, env, { ok: false, error: "Username dan password wajib diisi." }, 400);
         }
-        const users = await readCol(env, "users");
+        const authDebug = isDevAuthDebugEnabled(env);
+        let users = await readCol(env, "users");
         if (!Array.isArray(users) || users.length === 0) {
-          return json(request, env, { ok: false, error: "Data akun belum tersedia di server." }, 401);
+          const bootstrapped = await maybeBootstrapAdminFromEnv(env);
+          if (bootstrapped) {
+            users = bootstrapped;
+          } else {
+            return json(
+              request,
+              env,
+              authDebug
+                ? { ok: false, error: "Data akun belum tersedia di server.", reason: "empty_users" }
+                : { ok: false, error: "Data akun belum tersedia di server." },
+              401
+            );
+          }
         }
         const idx = users.findIndex((u) => matchesUserRecord(u, cleanUser));
         if (idx === -1) {
-          return json(request, env, { ok: false, error: "Username atau password salah." }, 401);
+          return json(
+            request,
+            env,
+            authDebug
+              ? { ok: false, error: "Username atau password salah.", reason: "user_not_found" }
+              : { ok: false, error: "Username atau password salah." },
+            401
+          );
         }
         const user = users[idx];
         if (isUserAccountDisabled(user)) {
@@ -1577,7 +1662,19 @@ export default {
         }
         const storedPw = getStoredPassword(user);
         if (!(await verifyPassword(password, storedPw))) {
-          return json(request, env, { ok: false, error: "Username atau password salah." }, 401);
+          return json(
+            request,
+            env,
+            authDebug
+              ? {
+                  ok: false,
+                  error: "Username atau password salah.",
+                  reason: "hash_mismatch",
+                  hashFormat: detectPasswordHashFormat(storedPw),
+                }
+              : { ok: false, error: "Username atau password salah." },
+            401
+          );
         }
         const updatedUser = {
           ...user,

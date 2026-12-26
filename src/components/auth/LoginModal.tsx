@@ -92,7 +92,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
 
     setIsSubmitting(true);
     try {
-      const ok = await login(username.trim(), password);
+      let detailedError = '';
+      const ok = await login(username.trim(), password, (msg) => {
+        detailedError = msg;
+      });
       if (ok) {
         setUsername('');
         setPassword('');
@@ -100,7 +103,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
         onClose();
         onSuccess();
       } else {
-        setErrorMsg('Kredensial tidak valid. Periksa kembali username dan kata sandi Anda.');
+        setErrorMsg(
+          detailedError || 'Kredensial tidak valid. Periksa kembali username dan kata sandi Anda.'
+        );
       }
     } catch {
       setErrorMsg('Gagal menghubungi server autentikasi. Silakan coba lagi.');
