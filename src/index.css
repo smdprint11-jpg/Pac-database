@@ -42,6 +42,22 @@
   }
 }
 
+@keyframes heroCloudDrift {
+  0% {
+    transform: translate3d(-26vw, 0, 0);
+  }
+  100% {
+    transform: translate3d(118vw, 0, 0);
+  }
+}
+
+.hero-cloud {
+  animation-name: heroCloudDrift;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
 /* Placing glass primitives in @layer components ensures Tailwind utilities like `absolute`, `top-4`, `right-4` ALWAYS win */
 @layer components {
   /* Soft calm NU-emerald aurora gradient backdrop (GPU-friendly static layer) */

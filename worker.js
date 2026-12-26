@@ -360,7 +360,8 @@ function matchesUserRecord(u, identifier) {
   if (!clean || !u || typeof u !== "object") return false;
   return (
     normalizeLoginIdentifier(u.username) === clean ||
-    normalizeLoginIdentifier(u.email) === clean
+    normalizeLoginIdentifier(u.email) === clean ||
+    normalizeLoginIdentifier(u.id) === clean
   );
 }
 
@@ -402,18 +403,24 @@ function needsPasswordRehash(stored) {
 
 async function verifyPassword(password, stored) {
   if (!password || !stored) return false;
-  const s = String(stored);
+  const s = String(stored).trim();
   if (s.startsWith("pbkdf2$")) {
     const parts = s.split("$");
     if (parts.length === 3) {
-      const computed = await hashPassword(password, parts[1], 100000);
-      return timingSafeEqualStr(computed, s);
+      const saltHex = String(parts[1] || "").trim().toLowerCase();
+      const expectedHex = String(parts[2] || "").trim().toLowerCase();
+      if (!saltHex || !expectedHex) return false;
+      const computed = await hashPassword(password, saltHex, 100000);
+      return timingSafeEqualStr(computed, `pbkdf2$${saltHex}$${expectedHex}`);
     }
     if (parts.length === 4) {
       const iter = Number(parts[1]);
       if (!Number.isInteger(iter) || iter < 1 || iter > 500000) return false;
-      const computed = await hashPassword(password, parts[2], iter);
-      return timingSafeEqualStr(computed, `pbkdf2$${parts[2]}$${parts[3]}`);
+      const saltHex = String(parts[2] || "").trim().toLowerCase();
+      const expectedHex = String(parts[3] || "").trim().toLowerCase();
+      if (!saltHex || !expectedHex) return false;
+      const computed = await hashPassword(password, saltHex, iter);
+      return timingSafeEqualStr(computed, `pbkdf2$${saltHex}$${expectedHex}`);
     }
     return false;
   }
@@ -500,6 +507,176 @@ function extractBearer(request) {
     return cookieToken;
   }
   return null;
+}
+
+function extractAdminResetToken(request, url) {
+  const customHeader = String(request.headers.get("X-Admin-Reset-Token") || "").trim();
+  if (customHeader) return customHeader;
+  const authHeader = String(request.headers.get("Authorization") || "").trim();
+  if (authHeader.toLowerCase().startsWith("bearer ")) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) return bearer;
+  }
+  const queryToken = String(url?.searchParams?.get("token") || "").trim();
+  if (queryToken) return queryToken;
+  return "";
+}
+
+function renderAdminResetPage() {
+  const html = `<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Recovery Password Admin - Pelajar NU Dukun</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: linear-gradient(135deg, #ecf7f1 0%, #f8fbf9 55%, #e3f2ea 100%);
+      color: #12211a;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: rgba(255, 255, 255, 0.92);
+      border: 1px solid #d1e5da;
+      border-radius: 20px;
+      padding: 28px 24px;
+      box-shadow: 0 18px 42px -18px rgba(12, 72, 44, 0.25);
+    }
+    h1 { margin: 0 0 6px; font-size: 20px; color: #0b4a2e; }
+    p.sub { margin: 0 0 20px; font-size: 13px; color: #465950; line-height: 1.5; }
+    label { display: block; font-size: 12px; font-weight: 600; margin: 12px 0 6px; color: #20372d; }
+    input {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid #bfd6ca;
+      font-size: 14px;
+      outline: none;
+    }
+    input:focus { border-color: #0f6b43; box-shadow: 0 0 0 3px rgba(15, 107, 67, 0.14); }
+    button {
+      width: 100%;
+      margin-top: 18px;
+      padding: 12px 16px;
+      border: 0;
+      border-radius: 12px;
+      background: #0f6b43;
+      color: #fff;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.65; cursor: not-allowed; }
+    .msg {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      font-size: 13px;
+      line-height: 1.45;
+      display: none;
+    }
+    .msg.ok { display: block; background: #e6f7ee; color: #0b4a2e; border: 1px solid #9ad9b8; }
+    .msg.err { display: block; background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+    .note { margin-top: 14px; font-size: 11px; color: #5c7066; line-height: 1.45; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>Reset Password Admin</h1>
+    <p class="sub">Formulir pemulihan akun <strong>super_admin</strong> tanpa perlu curl atau PowerShell. Token dihapus otomatis dari bilah alamat setelah halaman terbuka.</p>
+    <form id="resetForm" autocomplete="off">
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" value="adminsuper" placeholder="adminsuper" />
+      <label for="newPassword">Password Baru (minimal 6 karakter)</label>
+      <input id="newPassword" name="newPassword" type="password" minlength="6" required />
+      <label for="confirmPassword">Konfirmasi Password Baru</label>
+      <input id="confirmPassword" name="confirmPassword" type="password" minlength="6" required />
+      <button id="submitBtn" type="submit">Reset Password Sekarang</button>
+    </form>
+    <div id="statusMsg" class="msg" role="status" aria-live="polite"></div>
+    <p class="note">Jika daftar akun di D1/KV masih kosong, formulir ini otomatis membuat akun super_admin awal. Sesi lama akun yang direset akan langsung dicabut.</p>
+  </main>
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      const resetToken = (params.get("token") || "").trim();
+      if (params.has("token") && window.history && window.history.replaceState) {
+        window.history.replaceState(null, "", window.location.pathname);
+      }
+      const form = document.getElementById("resetForm");
+      const btn = document.getElementById("submitBtn");
+      const msg = document.getElementById("statusMsg");
+      function showMessage(text, isOk) {
+        msg.textContent = text;
+        msg.className = "msg " + (isOk ? "ok" : "err");
+      }
+      form.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        if (!resetToken) {
+          showMessage("Token tidak tersedia. Buka ulang halaman dengan parameter ?token= yang valid.", false);
+          return;
+        }
+        const username = (document.getElementById("username").value || "").trim() || "adminsuper";
+        const newPassword = document.getElementById("newPassword").value || "";
+        const confirmPassword = document.getElementById("confirmPassword").value || "";
+        if (newPassword.length < 6) {
+          showMessage("Password baru minimal 6 karakter.", false);
+          return;
+        }
+        if (newPassword !== confirmPassword) {
+          showMessage("Konfirmasi password tidak cocok.", false);
+          return;
+        }
+        btn.disabled = true;
+        btn.textContent = "Memproses...";
+        try {
+          const res = await fetch("/api/auth/admin-reset-password", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Admin-Reset-Token": resetToken,
+            },
+            body: JSON.stringify({ username: username, newPassword: newPassword }),
+          });
+          const data = await res.json().catch(function () { return null; });
+          if (res.ok && data && data.ok) {
+            showMessage((data.message || "Password berhasil direset.") + " Silakan login kembali.", true);
+            form.reset();
+            document.getElementById("username").value = username;
+          } else {
+            showMessage((data && data.error) || "Gagal mereset password.", false);
+          }
+        } catch (_err) {
+          showMessage("Gagal terhubung ke server. Coba lagi.", false);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Reset Password Sekarang";
+        }
+      });
+    })();
+  </script>
+</body>
+</html>`;
+  return new Response(html, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy":
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    },
+  });
 }
 
 function slugifyId(value) {
@@ -1379,7 +1556,9 @@ export default {
         } catch {
           return json(request, env, { ok: false, error: "Format permintaan tidak valid." }, 400);
         }
-        const cleanUser = normalizeLoginIdentifier(body?.username || body?.email);
+        const cleanUser = normalizeLoginIdentifier(
+          body?.username || body?.email || body?.id || body?.identifier
+        );
         const password = String(body?.password ?? "");
         if (!cleanUser || !password) {
           return json(request, env, { ok: false, error: "Username dan password wajib diisi." }, 400);
@@ -1428,42 +1607,130 @@ export default {
         );
       }
 
-      // 1b. Auth: Admin Reset Password
-      if (pathname === "/api/auth/admin-reset-password" && request.method === "POST") {
+      // 1b. Auth: Admin Reset Password (POST untuk eksekusi, GET dengan token valid menampilkan formulir recovery)
+      if (pathname === "/api/auth/admin-reset-password") {
         const configuredToken = String(env?.ADMIN_RESET_TOKEN || "").trim();
-        if (!configuredToken) {
-          return json(request, env, { ok: false, error: "ADMIN_RESET_TOKEN belum diatur." }, 503);
+
+        if (request.method === "GET") {
+          const providedToken = extractAdminResetToken(request, url);
+          const hasValidToken =
+            Boolean(configuredToken) &&
+            Boolean(providedToken) &&
+            timingSafeEqualStr(providedToken, configuredToken);
+          if (!hasValidToken) {
+            return json(
+              request,
+              env,
+              {
+                ok: false,
+                error:
+                  "Method Not Allowed (405). Endpoint /api/auth/admin-reset-password khusus metode POST.",
+              },
+              405,
+              { Allow: "POST" }
+            );
+          }
+          return renderAdminResetPage();
         }
-        const customHeader = request.headers.get("X-Admin-Reset-Token") || "";
-        const providedToken = customHeader.trim() || extractBearer(request) || "";
-        if (!providedToken || !timingSafeEqualStr(providedToken, configuredToken)) {
-          return json(request, env, { ok: false, error: "Token otorisasi tidak valid." }, 401);
+
+        if (request.method === "POST") {
+          if (!configuredToken) {
+            return json(request, env, { ok: false, error: "ADMIN_RESET_TOKEN belum diatur." }, 503);
+          }
+          const providedToken = extractAdminResetToken(request, url);
+          if (!providedToken || !timingSafeEqualStr(providedToken, configuredToken)) {
+            return json(request, env, { ok: false, error: "Token otorisasi tidak valid." }, 401);
+          }
+          const body = await request.json().catch(() => null);
+          const newPassword = String(body?.newPassword ?? "");
+          if (newPassword.length < 6) {
+            return json(request, env, { ok: false, error: "Password baru minimal 6 karakter." }, 400);
+          }
+          const rawUsername = String(body?.username ?? "").trim();
+          const targetIdentifier = normalizeLoginIdentifier(rawUsername);
+          const storedUsers = await readCol(env, "users");
+          const users = Array.isArray(storedUsers) ? storedUsers : [];
+          const passwordHash = await hashPassword(newPassword);
+          const nowIso = new Date().toISOString();
+
+          if (users.length === 0) {
+            const createdUsername = rawUsername || "adminsuper";
+            const createdUser = {
+              id: `user-super-admin-${Date.now()}`,
+              username: createdUsername,
+              fullName: String(body?.fullName || "Super Admin PAC").trim() || "Super Admin PAC",
+              role: "super_admin",
+              isActive: true,
+              passwordHash,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            };
+            await writeCol(env, "users", [createdUser]);
+            return json(request, env, {
+              ok: true,
+              created: true,
+              username: createdUser.username,
+              message: `Akun super_admin "${createdUser.username}" berhasil dibuat.`,
+            });
+          }
+
+          let idx = users.findIndex((u) => {
+            const isSuper = normalizeCanonicalRole(u?.role) === "super_admin";
+            if (!targetIdentifier) return isSuper;
+            return (
+              isSuper &&
+              (matchesUserRecord(u, targetIdentifier) ||
+                normalizeLoginIdentifier(u?.id) === targetIdentifier)
+            );
+          });
+          if (idx === -1 && targetIdentifier) {
+            idx = users.findIndex(
+              (u) =>
+                matchesUserRecord(u, targetIdentifier) ||
+                normalizeLoginIdentifier(u?.id) === targetIdentifier
+            );
+          }
+          if (idx === -1) {
+            return json(request, env, { ok: false, error: "Akun super_admin tidak ditemukan." }, 404);
+          }
+
+          const existingUser = users[idx] && typeof users[idx] === "object" ? users[idx] : {};
+          const updatedUser = {
+            ...existingUser,
+            passwordHash,
+            isActive: true,
+            updatedAt: nowIso,
+          };
+          if (!updatedUser.role || normalizeCanonicalRole(updatedUser.role) === "super_admin") {
+            updatedUser.role = "super_admin";
+          }
+          delete updatedUser.password;
+          delete updatedUser.password_hash;
+
+          const nextUsers = [...users];
+          nextUsers[idx] = updatedUser;
+          await writeCol(env, "users", nextUsers);
+          await revokeUserSessions(env, updatedUser.id);
+
+          return json(request, env, {
+            ok: true,
+            created: false,
+            username: updatedUser.username || rawUsername || "adminsuper",
+            message: "Password admin berhasil direset dan sesi lama telah dicabut.",
+          });
         }
-        const body = await request.json().catch(() => null);
-        const newPassword = String(body?.newPassword ?? "");
-        if (newPassword.length < 6) {
-          return json(request, env, { ok: false, error: "Password baru minimal 6 karakter." }, 400);
-        }
-        const targetIdentifier = normalizeLoginIdentifier(body?.username);
-        const users = await readCol(env, "users");
-        if (!Array.isArray(users) || users.length === 0) {
-          return json(request, env, { ok: false, error: "Data akun belum tersedia di server." }, 404);
-        }
-        const idx = users.findIndex((u) =>
-          targetIdentifier
-            ? u?.role === "super_admin" && matchesUserRecord(u, targetIdentifier)
-            : u?.role === "super_admin"
+
+        return json(
+          request,
+          env,
+          {
+            ok: false,
+            error:
+              "Method Not Allowed (405). Endpoint /api/auth/admin-reset-password khusus metode POST.",
+          },
+          405,
+          { Allow: "POST" }
         );
-        if (idx === -1) {
-          return json(request, env, { ok: false, error: "Akun super_admin tidak ditemukan." }, 404);
-        }
-        const nextUsers = [...users];
-        nextUsers[idx] = { ...nextUsers[idx], passwordHash: await hashPassword(newPassword) };
-        delete nextUsers[idx].password;
-        delete nextUsers[idx].password_hash;
-        await writeCol(env, "users", nextUsers);
-        await revokeUserSessions(env, nextUsers[idx].id);
-        return json(request, env, { ok: true, message: "Password super_admin berhasil direset." });
       }
 
       // 2. Auth: Me

@@ -1086,6 +1086,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
 
         if (stateResult.value.status === 304 && idbCached?.state) {
+          const cachedWasPublic = String(idbCached.stateEtag || '').includes('-public');
+          if (hasRestoredUser && cachedWasPublic) {
+            stateEtagRef.current = '';
+            await refreshStateFromServer(true);
+            return;
+          }
           hasInitializedFromApi.current = true;
           hasRemoteLoadedRef.current = true;
           setSyncStatus('synced');
@@ -1706,9 +1712,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         scopeId: payload.scopeId || payload.user.scopeId || payload.user.targetUnitId,
         targetUnitId: payload.user.targetUnitId || payload.scopeId,
       };
+      currentUserRef.current = loggedUser;
       setCurrentUser(loggedUser);
       setImpersonatedBy(null);
-      await refreshStateFromServer();
+      stateEtagRef.current = '';
+      await refreshStateFromServer(true);
       logActivity('Login Pengguna', loggedUser.fullName, `Berhasil masuk dengan peran ${loggedUser.role}`);
       showToast(`Selamat datang, ${loggedUser.fullName}!`, 'success');
       return true;
@@ -1791,13 +1799,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return;
       }
       activeServerSessionToken = payload.token;
-      setCurrentUser({
+      const switchedUser: UserAccount = {
         ...payload.user,
         scopeId: payload.scopeId || payload.user.scopeId || payload.user.targetUnitId,
         targetUnitId: payload.user.targetUnitId || payload.scopeId,
-      });
+      };
+      currentUserRef.current = switchedUser;
+      setCurrentUser(switchedUser);
       setImpersonatedBy(payload.impersonatedBy || null);
-      await refreshStateFromServer();
+      stateEtagRef.current = '';
+      await refreshStateFromServer(true);
       logActivity('Switch Role', payload.user.fullName, `Beralih perspektif ke ${payload.user.role}`);
       showToast(`Beralih ke akun ${payload.user.fullName}`, 'success');
     } catch {
@@ -1830,9 +1841,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         })
         .catch(() => {});
     }
+    currentUserRef.current = null;
     setCurrentUser(null);
     setImpersonatedBy(null);
-    refreshStateFromServer().catch(() => {});
+    stateEtagRef.current = '';
+    refreshStateFromServer(true).catch(() => {});
     showToast('Anda telah berhasil keluar sistem', 'info');
   };
 

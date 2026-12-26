@@ -71,10 +71,10 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
     target: heroSectionRef,
     offset: ['start start', 'end start'],
   });
-  const heroBgSinkY = useTransform(heroScrollProgress, [0, 1], ['0%', '26%']);
-  const heroBgSinkScale = useTransform(heroScrollProgress, [0, 1], [1, 1.08]);
-  const heroBgSinkOpacity = useTransform(heroScrollProgress, [0, 0.85, 1], [1, 0.62, 0.32]);
-  const heroCloudSinkY = useTransform(heroScrollProgress, [0, 1], ['0%', '18%']);
+  const heroBgSinkY = useTransform(heroScrollProgress, [0, 1], ['0%', '30%']);
+  const heroBgSinkScale = useTransform(heroScrollProgress, [0, 1], [1, 1.09]);
+  const heroBgSinkOpacity = useTransform(heroScrollProgress, [0, 0.8, 1], [1, 0.56, 0.25]);
+  const heroCloudSinkY = useTransform(heroScrollProgress, [0, 1], ['0%', '22%']);
 
   const layout = settings.landingLayout || {};
 
@@ -256,7 +256,7 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
     <section
       id="beranda"
       ref={heroSectionRef}
-      className="relative pt-16 overflow-hidden"
+      className="relative pt-[68px] sm:pt-[80px] overflow-hidden"
       onMouseEnter={() => setIsHeroHovered(true)}
       onMouseLeave={() => setIsHeroHovered(false)}
       onPointerLeave={() => setIsHeroHovered(false)}

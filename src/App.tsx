@@ -134,7 +134,7 @@ const MainApp: React.FC = () => {
           const targetId = scrollSelector.replace('#', '');
           const el = document.getElementById(targetId);
           if (el) {
-            const offset = el.getBoundingClientRect().top + window.pageYOffset - 72;
+            const offset = el.getBoundingClientRect().top + window.pageYOffset - 88;
             window.scrollTo({ top: offset, behavior: 'smooth' });
           }
         }

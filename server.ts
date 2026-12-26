@@ -558,7 +558,8 @@ function matchesUserRecord(u: any, identifier: string): boolean {
   if (!clean || !u || typeof u !== 'object') return false;
   return (
     normalizeLoginIdentifier(u.username) === clean ||
-    normalizeLoginIdentifier(u.email) === clean
+    normalizeLoginIdentifier(u.email) === clean ||
+    normalizeLoginIdentifier(u.id) === clean
   );
 }
 
@@ -587,18 +588,24 @@ function needsPasswordRehash(stored?: string | null): boolean {
 
 function verifyPassword(password: string, stored?: string | null): boolean {
   if (!password || !stored) return false;
-  const s = String(stored);
+  const s = String(stored).trim();
   if (s.startsWith('pbkdf2$')) {
     const parts = s.split('$');
     if (parts.length === 3) {
-      const computed = hashPasswordPbkdf2Node(password, parts[1], 100000);
-      return timingSafeEqualStr(computed, s);
+      const saltHex = String(parts[1] || '').trim().toLowerCase();
+      const expectedHex = String(parts[2] || '').trim().toLowerCase();
+      if (!saltHex || !expectedHex) return false;
+      const computed = hashPasswordPbkdf2Node(password, saltHex, 100000);
+      return timingSafeEqualStr(computed, `pbkdf2$${saltHex}$${expectedHex}`);
     }
     if (parts.length === 4) {
       const iter = Number(parts[1]);
       if (!Number.isInteger(iter) || iter < 1 || iter > 500000) return false;
-      const computed = hashPasswordPbkdf2Node(password, parts[2], iter);
-      return timingSafeEqualStr(computed, `pbkdf2$${parts[2]}$${parts[3]}`);
+      const saltHex = String(parts[2] || '').trim().toLowerCase();
+      const expectedHex = String(parts[3] || '').trim().toLowerCase();
+      if (!saltHex || !expectedHex) return false;
+      const computed = hashPasswordPbkdf2Node(password, saltHex, iter);
+      return timingSafeEqualStr(computed, `pbkdf2$${saltHex}$${expectedHex}`);
     }
     return false;
   }
@@ -991,7 +998,9 @@ async function startServer() {
   // Server-side login endpoint (universal PBKDF2 + legacy scrypt/sha256/plaintext migration)
   app.post('/api/auth/login', async (req, res) => {
     try {
-      const cleanUser = normalizeLoginIdentifier(req.body?.username || req.body?.email);
+      const cleanUser = normalizeLoginIdentifier(
+        req.body?.username || req.body?.email || req.body?.id || req.body?.identifier
+      );
       const password = String(req.body?.password ?? '');
       if (!cleanUser || !password) {
         return res.status(400).json({ ok: false, error: 'Username dan password wajib diisi.' });
