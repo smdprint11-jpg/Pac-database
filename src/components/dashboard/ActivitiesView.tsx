@@ -8,6 +8,7 @@ import {
   handleImageError,
   isAdminRole,
   isBranchRole,
+  isSuperAdmin,
   LOCAL_FALLBACK_IMAGES,
   resolveImageUrl,
 } from '../../utils/rbac';
@@ -16,6 +17,7 @@ import {
   getSafeDriveViewUrl,
   uploadMediaFile,
 } from '../../lib/mediaUpload';
+import { ActivitiesBase64MigrationPanel } from './ActivitiesBase64MigrationPanel';
 import { renderTextWithLinks } from '../../utils/linkify';
 import {
   Calendar,
@@ -55,6 +57,7 @@ export const ActivitiesView: React.FC = () => {
   } = useApp();
 
   const isAdmin = isAdminRole(currentUser);
+  const callerIsSuperAdmin = isSuperAdmin(currentUser);
   const isBranchUser = isBranchRole(currentUser);
   const targetUnitId = getUserScopeId(currentUser);
   const targetUnitName = currentUser?.targetUnitName;
@@ -333,6 +336,16 @@ export const ActivitiesView: React.FC = () => {
           <span>Input Kegiatan Baru</span>
         </button>
       </div>
+
+      {/* Panel Migrasi Base64 ke URL Upload (khusus Super Admin, tampil otomatis bila ada base64) */}
+      {callerIsSuperAdmin && (
+        <ActivitiesBase64MigrationPanel
+          activities={activities}
+          fetchWithAuth={fetchWithAuth}
+          updateActivity={updateActivity}
+          showToast={showToast}
+        />
+      )}
 
       {/* View Mode Tabs (Berita vs Dokumentasi Foto) */}
       <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white border border-slate-200/80 shadow-xs">

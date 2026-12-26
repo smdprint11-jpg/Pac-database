@@ -108,7 +108,7 @@ function renderRecoveryPage(): Response {
       'Referrer-Policy': 'no-referrer',
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy':
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://pelajarnudukun.my.id https://www.pelajarnudukun.my.id; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
     },
   });
 }

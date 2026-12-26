@@ -19,5 +19,8 @@
       "database_name": "WEB_MAIN_DB",
       "database_id": "e0aaa909-77ef-46a5-8770-ee2de595182d"
     }
-  ]
+  ],
+  "vars": {
+    "DISABLE_ADMIN_RESET": "true"
+  }
 }

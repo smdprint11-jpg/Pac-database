@@ -751,9 +751,11 @@ function buildCorsHeaders(request, env, cacheControl = "no-store") {
     "Content-Type": "application/json; charset=utf-8",
     "Access-Control-Allow-Origin": allowOrigin,
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With, X-Admin-Reset-Token, If-None-Match",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With, X-Admin-Reset-Token, If-None-Match, If-Match",
     "Access-Control-Expose-Headers": "ETag, X-State-Version, X-State-Updated-At, X-Cache",
     "Access-Control-Allow-Credentials": "true",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
     "Vary": "Origin",
     "Cache-Control": cacheControl,
   };
@@ -1194,9 +1196,79 @@ function renderAdminResetPage() {
       "Cache-Control": "no-store",
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy":
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      "Content-Security-Policy": buildAdminResetCspHeader(),
     },
+  });
+}
+
+function buildCspConnectSources(request, env) {
+  const sources = new Set([
+    "'self'",
+    "https://pelajarnudukun.my.id",
+    "https://www.pelajarnudukun.my.id",
+    "https://drive.google.com",
+    "https://docs.google.com",
+    "https://lh3.googleusercontent.com",
+    "https://script.google.com",
+    "https://script.googleusercontent.com",
+    "https://fonts.googleapis.com",
+    "https://fonts.gstatic.com",
+  ]);
+  if (request && env) {
+    for (const origin of getAllowedOrigins(request, env)) {
+      if (origin && origin !== "*" && !origin.startsWith("http://localhost")) {
+        sources.add(origin);
+      }
+    }
+  }
+  return Array.from(sources).join(" ");
+}
+
+function buildAdminResetCspHeader() {
+  return [
+    "default-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "script-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: https:",
+    "connect-src 'self' https://pelajarnudukun.my.id https://www.pelajarnudukun.my.id",
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+  ].join("; ");
+}
+
+function buildAppCspHeader(request, env) {
+  return [
+    "default-src 'self'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' data: https://fonts.gstatic.com",
+    "img-src 'self' data: blob: https:",
+    `connect-src ${buildCspConnectSources(request, env)}`,
+    "frame-src 'self' https://drive.google.com https://docs.google.com https://www.youtube.com https://youtube.com",
+    "object-src 'none'",
+  ].join("; ");
+}
+
+function withPhasedAppSecurityHeaders(request, env, response) {
+  const headers = new Headers(response.headers);
+  const contentType = (headers.get("Content-Type") || "").toLowerCase();
+  if (!headers.has("X-Content-Type-Options")) {
+    headers.set("X-Content-Type-Options", "nosniff");
+  }
+  if (!headers.has("Referrer-Policy")) {
+    headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  }
+  // Mode aman bertahap: pakai Report-Only pada HTML agar aset/endpoint pihak ketiga tidak terblokir mendadak
+  if (contentType.includes("text/html") && !headers.has("Content-Security-Policy-Report-Only")) {
+    headers.set("Content-Security-Policy-Report-Only", buildAppCspHeader(request, env));
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
   });
 }
 
@@ -3134,6 +3206,11 @@ export default {
       // 5. Fallback API 404 (jangan pernah kembalikan HTML SPA untuk /api/*)
       if (pathname.startsWith("/api/")) {
         return json(request, env, { ok: false, error: "Endpoint API tidak ditemukan." }, 404);
+      }
+
+      if (env?.ASSETS && typeof env.ASSETS.fetch === "function") {
+        const assetRes = await env.ASSETS.fetch(request);
+        return withPhasedAppSecurityHeaders(request, env, assetRes);
       }
 
       return new Response("Not found", { status: 404 });
