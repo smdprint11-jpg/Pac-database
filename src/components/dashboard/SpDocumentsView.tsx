@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { ConfirmModal } from '../common/ConfirmModal';
+import { DocumentPreviewModal } from '../common/DocumentPreviewModal';
 import { SpDocument, SpStatus, OrganizationType } from '../../types';
 import {
   canUserCreate,
@@ -10,13 +11,11 @@ import {
   getUserScopeId,
   isAdminRole,
   isBranchRole,
-  isSafeFileUrl,
   matchesUnitScope,
   slugifyIdentifier,
 } from '../../utils/rbac';
 import {
   formatFileSize,
-  getSafeDriveViewUrl,
   uploadMediaFile,
 } from '../../lib/mediaUpload';
 import {
@@ -32,7 +31,6 @@ import {
   FileCheck,
   Building2,
   School,
-  Download,
   ShieldCheck,
   Calendar,
   User,
@@ -604,85 +602,14 @@ export const SpDocumentsView: React.FC = () => {
         </form>
       </Modal>
 
-      {/* View Document Modal */}
-      {selectedSp && !isVerifyModalOpen && isDocInUserScope(selectedSp) && (
-        <Modal
-          isOpen={!!selectedSp}
-          onClose={() => setSelectedSp(null)}
-          title={`Dokumen ${selectedSp.organization} - ${selectedSp.unitName}`}
-          subtitle={`Nomor: ${selectedSp.spNumber}`}
-          maxWidth="lg"
-        >
-          <div className="space-y-4">
-            <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 text-xs space-y-2">
-              <div className="flex justify-between">
-                <span className="text-slate-500">Pangkalan:</span>
-                <strong className="text-slate-900">{selectedSp.unitName}</strong>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Masa Berlaku:</span>
-                <span className="font-mono text-slate-900">
-                  {selectedSp.validFrom || selectedSp.legalizationDate || '-'} s/d {selectedSp.validUntil || '-'}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Status Validasi:</span>
-                <strong className="text-emerald-700">{selectedSp.status}</strong>
-              </div>
-              {selectedSp.verifiedBy && (
-                <div className="flex justify-between pt-1 border-t border-slate-200">
-                  <span className="text-slate-500">Diverifikasi oleh:</span>
-                  <span className="text-slate-800">
-                    {selectedSp.verifiedBy} ({selectedSp.verifiedAt})
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="p-6 bg-slate-100 rounded-2xl border border-slate-200 text-center space-y-3">
-              <FileText className="w-12 h-12 text-emerald-600 mx-auto" />
-              <div>
-                <strong className="block text-sm text-slate-900">{selectedSp.fileName || 'Berkas Dokumen SP'}</strong>
-                <span className="text-xs text-slate-500">{selectedSp.fileSize || '-'} • Dokumen Terarsip</span>
-              </div>
-              {(() => {
-                const rawDocUrl =
-                  selectedSp.url ||
-                  selectedSp.viewUrl ||
-                  selectedSp.fileUrl ||
-                  selectedSp.downloadUrl ||
-                  '';
-                const rawFileId = selectedSp.fileId || selectedSp.driveFileId || '';
-                const safeView =
-                  getSafeDriveViewUrl(rawDocUrl, rawFileId) ||
-                  (isSafeFileUrl(rawDocUrl) ? rawDocUrl : null);
-                return safeView ? (
-                  <a
-                    href={safeView}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold"
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>Buka di Google Drive</span>
-                  </a>
-                ) : (
-                  <div className="inline-block px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium">
-                    Berkas lampiran belum diunggah
-                  </div>
-                );
-              })()}
-            </div>
-
-            <button
-              onClick={() => setSelectedSp(null)}
-              className="w-full py-2.5 rounded-xl border border-slate-300 font-semibold text-xs text-slate-700 hover:bg-slate-100"
-            >
-              Tutup
-            </button>
-          </div>
-        </Modal>
-      )}
+      {/* View Document Inline Preview Modal */}
+      <DocumentPreviewModal
+        doc={selectedSp}
+        isOpen={!!selectedSp && !isVerifyModalOpen && isDocInUserScope(selectedSp)}
+        onClose={() => setSelectedSp(null)}
+        canVerify={isAdmin}
+        onVerify={(id, status, notes) => verifySpDocument(id, status, notes)}
+      />
 
       {/* Verify / Moderation Modal (Admin Only) */}
       {selectedSp && isVerifyModalOpen && (

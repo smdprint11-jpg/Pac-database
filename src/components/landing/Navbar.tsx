@@ -78,7 +78,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       const targetId = href.replace('#', '');
       const targetElement = document.getElementById(targetId);
       if (targetElement) {
-        const navHeight = 72;
+        const navHeight = 88;
         const elementPosition = targetElement.getBoundingClientRect().top;
         const offsetPosition = elementPosition + window.pageYOffset - navHeight;
         window.scrollTo({
@@ -183,15 +183,15 @@ export const Navbar: React.FC<NavbarProps> = ({
   const brandTitle = settings.navbarBrandTitle || settings.siteName || 'PELAJAR NU DUKUN';
 
   return (
-    <header
-      className={`fixed top-0 left-0 right-0 z-40 transition-all duration-200 ${
-        isScrolled
-          ? 'glass-surface-strong border-b border-white/80'
-          : 'bg-white/70 backdrop-blur-md border-b border-white/60'
-      }`}
-    >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16">
+    <header className="fixed top-0 left-0 right-0 z-40 px-3 sm:px-6 lg:px-8 pt-2.5 sm:pt-3.5 pointer-events-none">
+      <div
+        className={`max-w-7xl mx-auto px-3.5 sm:px-5 rounded-2xl border pointer-events-auto transition-all duration-300 ${
+          isScrolled
+            ? 'glass-surface-strong border-white/85 shadow-[0_12px_32px_-12px_rgba(12,72,44,0.28)]'
+            : 'bg-white/75 backdrop-blur-md border-white/70 shadow-[0_8px_24px_-12px_rgba(12,72,44,0.18)]'
+        }`}
+      >
+        <div className="flex items-center justify-between h-14 sm:h-16">
           {/* Brand Lockup with Glass Icon */}
           <a
             href="#beranda"
@@ -359,7 +359,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* Mobile Glass Menu Dropdown */}
       {mobileMenuOpen && (
-        <div className="lg:hidden glass-surface-strong border-t border-white/75 px-4 pt-3 pb-4 space-y-2">
+        <div className="lg:hidden max-w-7xl mx-auto mt-2 rounded-2xl glass-surface-strong border border-white/80 shadow-[0_16px_38px_-14px_rgba(12,72,44,0.28)] px-4 pt-3 pb-4 space-y-2 pointer-events-auto">
           <nav className="flex flex-col space-y-1">
             {navLinks.map((item) => {
               if (item.hasDropdown) {

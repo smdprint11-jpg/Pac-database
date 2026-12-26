@@ -1,7 +1,10 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { getActiveStatusBadge } from '../../utils/scoring';
 import { FadeUp, useGsapStaggerFadeUp } from '../common/MotionPrimitives';
+import { DocumentPreviewModal } from '../common/DocumentPreviewModal';
+import { SpDocument } from '../../types';
+import { isAdminRole } from '../../utils/rbac';
 import {
   Building2,
   Users,
@@ -10,6 +13,7 @@ import {
   AlertTriangle,
   ArrowRight,
   School,
+  Eye,
 } from 'lucide-react';
 import {
   BarChart,
@@ -29,7 +33,17 @@ interface AdminOverviewProps {
 }
 
 export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) => {
-  const { units, members, officers, spDocuments, activities } = useApp();
+  const {
+    units,
+    members,
+    officers,
+    spDocuments,
+    activities,
+    currentUser,
+    verifySpDocument,
+  } = useApp();
+  const [previewSp, setPreviewSp] = useState<SpDocument | null>(null);
+  const isAdmin = isAdminRole(currentUser);
   const kpiGridRef = useRef<HTMLDivElement | null>(null);
   useGsapStaggerFadeUp(kpiGridRef, '[data-gsap-card]', []);
 
@@ -106,29 +120,63 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) =
         </button>
       </div>
 
-      {/* Pending SP Verification Banner */}
+      {/* Pending SP Verification Banner with Inline File Review */}
       {pendingSps.length > 0 && (
-        <div className="p-3.5 sm:p-4 bg-amber-50/80 backdrop-blur-xl border border-amber-200/80 rounded-2xl flex flex-wrap items-center justify-between gap-3 shadow-xs">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-xs">
-              <AlertTriangle className="w-4 h-4" />
+        <div className="p-3.5 sm:p-4 bg-amber-50/80 backdrop-blur-xl border border-amber-200/80 rounded-2xl space-y-3 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-xs">
+                <AlertTriangle className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-bold text-[#12211A] truncate">
+                  {pendingSps.length} Dokumen SP Menunggu Verifikasi
+                </p>
+                <p className="text-[11px] text-[#465950] hidden sm:block">
+                  Tinjau berkas langsung tanpa perlu mengunduh, lalu verifikasi dari halaman ini.
+                </p>
+              </div>
             </div>
-            <div className="min-w-0">
-              <p className="text-xs sm:text-sm font-bold text-[#12211A] truncate">
-                {pendingSps.length} Dokumen SP Menunggu Verifikasi
-              </p>
-              <p className="text-[11px] text-[#465950] hidden sm:block">
-                Periksa berkas pengesahan yang dikirim ranting atau komisariat.
-              </p>
-            </div>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('sp')}
+              className="px-3.5 py-2 glass-btn-primary rounded-xl text-xs font-semibold cursor-pointer shrink-0"
+            >
+              Semua SP
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigateTab('sp')}
-            className="px-3.5 py-2 glass-btn-primary rounded-xl text-xs font-semibold cursor-pointer shrink-0"
-          >
-            Verifikasi
-          </button>
+
+          <div className="divide-y divide-amber-200/60 bg-white/75 rounded-xl border border-amber-200/70 overflow-hidden">
+            {pendingSps.slice(0, 5).map((sp) => (
+              <div
+                key={sp.id}
+                className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 px-3 py-2.5 hover:bg-amber-50/60 transition-colors"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-emerald-100/90 text-[#0F6B43] text-[10px] font-bold">
+                      {sp.organization}
+                    </span>
+                    <span className="text-xs font-bold text-[#12211A] truncate">
+                      {sp.unitName}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#465950] truncate mt-0.5 font-mono">
+                    {sp.spNumber}
+                    {sp.fileName ? ` · ${sp.fileName}` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewSp(sp)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-300 bg-white hover:bg-amber-100/70 text-[#12211A] text-xs font-semibold transition cursor-pointer shrink-0"
+                >
+                  <Eye className="w-3.5 h-3.5 text-amber-700" />
+                  <span>Tinjau Berkas</span>
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -487,6 +535,14 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) =
           </div>
         </div>
       </FadeUp>
+
+      <DocumentPreviewModal
+        doc={previewSp}
+        isOpen={!!previewSp}
+        onClose={() => setPreviewSp(null)}
+        canVerify={isAdmin}
+        onVerify={(id, status, notes) => verifySpDocument(id, status, notes)}
+      />
     </div>
   );
 };

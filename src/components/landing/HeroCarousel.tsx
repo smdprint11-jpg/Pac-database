@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { motion, useReducedMotion, useScroll, useTransform } from 'motion/react';
 import { useApp } from '../../context/AppContext';
 import {
   ArrowRight,
@@ -66,6 +66,15 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
     () => typeof document !== 'undefined' && document.hidden
   );
   const prefersReduced = useReducedMotion();
+  const heroSectionRef = useRef<HTMLElement | null>(null);
+  const { scrollYProgress: heroScrollProgress } = useScroll({
+    target: heroSectionRef,
+    offset: ['start start', 'end start'],
+  });
+  const heroBgSinkY = useTransform(heroScrollProgress, [0, 1], ['0%', '26%']);
+  const heroBgSinkScale = useTransform(heroScrollProgress, [0, 1], [1, 1.08]);
+  const heroBgSinkOpacity = useTransform(heroScrollProgress, [0, 0.85, 1], [1, 0.62, 0.32]);
+  const heroCloudSinkY = useTransform(heroScrollProgress, [0, 1], ['0%', '18%']);
 
   const layout = settings.landingLayout || {};
 
@@ -246,6 +255,7 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
   return (
     <section
       id="beranda"
+      ref={heroSectionRef}
       className="relative pt-16 overflow-hidden"
       onMouseEnter={() => setIsHeroHovered(true)}
       onMouseLeave={() => setIsHeroHovered(false)}
@@ -255,46 +265,56 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
       {/* Mobile-only layout: Full unobstructed panorama + minimalist compact info */}
       <div className="sm:hidden relative w-full bg-[#0B2B1E]">
         {/* Full panoramic illustration stage */}
-        <div className="relative w-full aspect-[2912/1440] bg-[#8CCCE8] overflow-hidden">
-          {HERO_LANDMARK_SCENES.map((scene, idx) => {
-            const isActive = idx === sceneIdx;
-            const mobileBaseScale = scene.scale;
-            const mobileActiveScale = scene.activeScale;
-            const scaleVal = prefersReduced
-              ? mobileBaseScale
-              : isActive
-              ? mobileActiveScale
-              : mobileBaseScale;
-            return (
-              <div
-                key={`mobile-${scene.id}`}
-                aria-hidden={!isActive}
-                className={`absolute inset-0 transition-opacity duration-[1100ms] ease-out ${
-                  isActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
-                }`}
-              >
-                <img
-                  src={HERO_PANORAMA_IMAGE}
-                  alt={scene.label}
-                  loading={idx === 0 ? 'eager' : 'lazy'}
-                  decoding="async"
-                  fetchPriority={idx === 0 ? 'high' : 'low'}
-                  onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
-                  className="w-full h-full object-cover transition-transform duration-[4800ms] ease-out will-change-transform"
-                  style={{
-                    objectPosition: scene.objectPosition,
-                    transformOrigin: scene.objectPosition,
-                    transform: `scale(${scaleVal})`,
-                  }}
-                />
-              </div>
-            );
-          })}
+        <div className="relative w-full aspect-[2912/1440] bg-[#0B2B1E] overflow-hidden">
+          <motion.div
+            style={
+              prefersReduced
+                ? undefined
+                : { y: heroBgSinkY, scale: heroBgSinkScale, opacity: heroBgSinkOpacity }
+            }
+            className="absolute inset-0 will-change-transform"
+          >
+            {HERO_LANDMARK_SCENES.map((scene, idx) => {
+              const isActive = idx === sceneIdx;
+              const mobileBaseScale = scene.scale;
+              const mobileActiveScale = scene.activeScale;
+              const scaleVal = prefersReduced
+                ? mobileBaseScale
+                : isActive
+                ? mobileActiveScale
+                : mobileBaseScale;
+              return (
+                <div
+                  key={`mobile-${scene.id}`}
+                  aria-hidden={!isActive}
+                  className={`absolute inset-0 transition-opacity duration-[1100ms] ease-out ${
+                    isActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                  }`}
+                >
+                  <img
+                    src={HERO_PANORAMA_IMAGE}
+                    alt={scene.label}
+                    loading={idx === 0 ? 'eager' : 'lazy'}
+                    decoding="async"
+                    fetchPriority={idx === 0 ? 'high' : 'low'}
+                    onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
+                    className="w-full h-full object-cover transition-transform duration-[4800ms] ease-out will-change-transform"
+                    style={{
+                      objectPosition: scene.objectPosition,
+                      transformOrigin: scene.objectPosition,
+                      transform: `scale(${scaleVal})`,
+                    }}
+                  />
+                </div>
+              );
+            })}
+          </motion.div>
 
           {/* Subtle drifting clouds for mobile sky band */}
-          <div
+          <motion.div
             aria-hidden="true"
-            className="absolute inset-x-0 top-0 h-[38%] overflow-hidden pointer-events-none z-[2]"
+            style={prefersReduced ? undefined : { y: heroCloudSinkY }}
+            className="absolute inset-x-0 top-0 h-[38%] overflow-hidden pointer-events-none z-[2] will-change-transform"
           >
             <svg
               viewBox="0 0 220 72"
@@ -331,7 +351,7 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
                 fill="#FFFFFF"
               />
             </svg>
-          </div>
+          </motion.div>
 
           {/* Gentle bottom edge blend into emerald panel */}
           <div
@@ -471,8 +491,15 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
 
       {/* Tablet & Desktop layout (unchanged) */}
       <div className={`hidden sm:flex relative w-full ${heroHeightClass} items-center bg-[#0B2B1E] overflow-hidden`}>
-        {/* Main Hero Panorama: Smooth Crossfade & Gentle Zoom per Landmark Scene */}
-        <div className="absolute inset-0 overflow-hidden">
+        {/* Main Hero Panorama: Smooth Crossfade, Gentle Zoom, & Scroll Sink Parallax */}
+        <motion.div
+          style={
+            prefersReduced
+              ? undefined
+              : { y: heroBgSinkY, scale: heroBgSinkScale, opacity: heroBgSinkOpacity }
+          }
+          className="absolute inset-0 overflow-hidden will-change-transform"
+        >
           {HERO_LANDMARK_SCENES.map((scene, idx) => {
             const isActive = idx === sceneIdx;
             const scaleVal = prefersReduced
@@ -505,10 +532,14 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
               </div>
             );
           })}
-        </div>
+        </motion.div>
 
         {/* Soft Drifting Illustrated Clouds in the Upper Sky Band */}
-        <div aria-hidden="true" className="absolute inset-x-0 top-0 h-[42%] overflow-hidden pointer-events-none z-[2]">
+        <motion.div
+          aria-hidden="true"
+          style={prefersReduced ? undefined : { y: heroCloudSinkY }}
+          className="absolute inset-x-0 top-0 h-[42%] overflow-hidden pointer-events-none z-[2] will-change-transform"
+        >
           <svg
             viewBox="0 0 220 72"
             className="hero-cloud absolute top-[6%] left-0 w-36 sm:w-48 opacity-75"
@@ -546,7 +577,7 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
               fill="#FFFFFF"
             />
           </svg>
-        </div>
+        </motion.div>
 
         {/* Light NU-Emerald Atmospheric Scrim (keeps illustration bright & crisp while harmonizing with green theme) */}
         <div
