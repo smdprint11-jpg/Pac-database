@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode } from 'react';
 import {
   WebsiteSettings,
   HeroSlide,
@@ -109,6 +109,8 @@ interface AppContextType {
   weights: CompletenessWeights;
   currentUser: UserAccount | null;
   isAuthChecking: boolean;
+  authCheckStatus: 'checking' | 'authenticated' | 'unauthenticated' | 'transient_error';
+  retryAuthCheck: () => Promise<void>;
   toasts: ToastMessage[];
   stateVersion: string;
   syncStatus: SyncStatus;
@@ -689,6 +691,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [weights, setWeights] = useState<CompletenessWeights>(() => cached?.weights || DEFAULT_WEIGHTS);
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(() => shouldCheckServerSession());
+  const [authCheckStatus, setAuthCheckStatus] = useState<
+    'checking' | 'authenticated' | 'unauthenticated' | 'transient_error'
+  >(() => (shouldCheckServerSession() ? 'checking' : 'unauthenticated'));
   const [impersonatedBy, setImpersonatedBy] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [stateVersion, setStateVersion] = useState<string>('0');
@@ -1063,19 +1068,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (idbCached?.stateEtag) {
           stateHeaders['If-None-Match'] = idbCached.stateEtag;
         }
-        // Fetch auth status (only when session hint exists) and state concurrently
+        // Always verify HttpOnly cookie session on reload (credentials: include) so active cookies restore even without localStorage hint
         const statePromise = fetch('/api/state', {
           credentials: 'include',
           cache: 'no-cache',
           headers: stateHeaders,
         });
-        const mePromise = checkAuth
-          ? fetch('/api/auth/me', {
-              credentials: 'include',
-              cache: 'no-store',
-              headers: { 'X-Requested-With': 'XMLHttpRequest' },
-            })
-          : Promise.resolve(null);
+        const mePromise = fetch('/api/auth/me', {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        });
 
         const [meResult, stateResult] = await Promise.allSettled([mePromise, statePromise]);
 
@@ -1095,10 +1098,29 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               currentUserRef.current = restoredUser;
               setCurrentUser(restoredUser);
               setImpersonatedBy(mePayload.impersonatedBy || null);
+              setAuthCheckStatus('authenticated');
+            } else {
+              setAuthCheckStatus(checkAuth ? 'transient_error' : 'unauthenticated');
             }
           } else if (meResult.value.status === 401) {
+            // ONLY clear session state on explicit HTTP 401 from /api/auth/me
+            currentUserRef.current = null;
+            setCurrentUser(null);
+            setImpersonatedBy(null);
             setSessionHint(false);
+            try {
+              window.sessionStorage.removeItem('pac_nu_view_mode');
+            } catch {
+              // ignore storage errors
+            }
+            setAuthCheckStatus('unauthenticated');
+          } else {
+            // Transient error (e.g. 502/503/504/500): preserve session hint and do NOT log out
+            setAuthCheckStatus(checkAuth ? 'transient_error' : 'unauthenticated');
           }
+        } else {
+          // Network failure / timeout: preserve session hint and do NOT log out
+          setAuthCheckStatus(checkAuth ? 'transient_error' : 'unauthenticated');
         }
 
         if (stateResult.status !== 'fulfilled') {
@@ -1190,9 +1212,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
       } catch {
         // Race-condition guard: keep remote loaded false so empty/stale state is never pushed
+        // Do NOT clear session hint or currentUser on transient network errors
         hasInitializedFromApi.current = true;
         hasRemoteLoadedRef.current = false;
         setSyncStatus('error');
+        if (mounted && shouldCheckServerSession()) {
+          setAuthCheckStatus((prev) => (prev === 'authenticated' ? prev : 'transient_error'));
+        }
       } finally {
         if (mounted) setIsAuthChecking(false);
       }
@@ -1201,6 +1227,53 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       mounted = false;
     };
   }, []);
+
+  const retryAuthCheck = useCallback(async () => {
+    setIsAuthChecking(true);
+    setAuthCheckStatus('checking');
+    try {
+      const res = await fetch('/api/auth/me', {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      });
+      if (res.ok) {
+        const mePayload = await res.json().catch(() => ({}));
+        if (mePayload?.user) {
+          setSessionHint(true);
+          const restoredUser: UserAccount = {
+            ...mePayload.user,
+            scopeId: mePayload.scopeId || mePayload.user.scopeId || mePayload.user.targetUnitId,
+            targetUnitId: mePayload.user.targetUnitId || mePayload.scopeId,
+          };
+          currentUserRef.current = restoredUser;
+          setCurrentUser(restoredUser);
+          setImpersonatedBy(mePayload.impersonatedBy || null);
+          setAuthCheckStatus('authenticated');
+          refreshStateFromServer(true).catch(() => {});
+          return;
+        }
+        setAuthCheckStatus('transient_error');
+      } else if (res.status === 401) {
+        currentUserRef.current = null;
+        setCurrentUser(null);
+        setImpersonatedBy(null);
+        setSessionHint(false);
+        try {
+          window.sessionStorage.removeItem('pac_nu_view_mode');
+        } catch {
+          // ignore storage errors
+        }
+        setAuthCheckStatus('unauthenticated');
+      } else {
+        setAuthCheckStatus('transient_error');
+      }
+    } catch {
+      setAuthCheckStatus('transient_error');
+    } finally {
+      setIsAuthChecking(false);
+    }
+  }, [refreshStateFromServer]);
 
   // Register persist lifecycle handlers & version-checked auto-sync (visibilitychange, focus, online, polling)
   useEffect(() => {
@@ -1217,6 +1290,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     onPersistErrorHandler = (_key, message, status) => {
       if (status === 401) {
         setSessionHint(false);
+        setAuthCheckStatus('unauthenticated');
       }
       setSyncStatus('error');
       showToast(message, 'error');
@@ -1753,6 +1827,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       currentUserRef.current = loggedUser;
       setCurrentUser(loggedUser);
       setImpersonatedBy(null);
+      setAuthCheckStatus('authenticated');
       stateEtagRef.current = '';
       await refreshStateFromServer(true);
       logActivity('Login Pengguna', loggedUser.fullName, `Berhasil masuk dengan peran ${loggedUser.role}`);
@@ -1778,6 +1853,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       fb.setAuthToken(token);
       hasActiveFirebaseSession = true;
       setSessionHint(true);
+      setAuthCheckStatus('authenticated');
 
       await fetch('/api/auth/sync', {
         method: 'POST',
@@ -1884,6 +1960,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     currentUserRef.current = null;
     setCurrentUser(null);
     setImpersonatedBy(null);
+    setAuthCheckStatus('unauthenticated');
     stateEtagRef.current = '';
     refreshStateFromServer(true).catch(() => {});
     showToast('Anda telah berhasil keluar sistem', 'info');
@@ -3347,6 +3424,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         weights,
         currentUser,
         isAuthChecking,
+        authCheckStatus,
+        retryAuthCheck,
         toasts,
         stateVersion,
         syncStatus,

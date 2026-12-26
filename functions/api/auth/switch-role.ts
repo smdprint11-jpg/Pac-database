@@ -71,7 +71,7 @@ export async function onRequestPost(context: PagesContext) {
       200,
       env
     );
-    return withSetCookieHeader(resp, buildSessionCookie(request, nextSession.token));
+    return withSetCookieHeader(resp, buildSessionCookie(request, nextSession.token, env));
   } catch (error: any) {
     return jsonResponse(request, { error: error?.message || 'Gagal beralih perspektif akun' }, 500, env);
   }

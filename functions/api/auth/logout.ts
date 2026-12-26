@@ -18,6 +18,6 @@ export async function onRequestPost(context: PagesContext) {
   await destroySession(token, env);
   return withSetCookieHeader(
     jsonResponse(request, { ok: true }, 200, env),
-    buildClearSessionCookie(request)
+    buildClearSessionCookie(request, env)
   );
 }

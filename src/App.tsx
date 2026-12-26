@@ -57,7 +57,13 @@ import { ScrollProgressBar, useLenisSmoothScroll } from './components/common/Mot
 const VIEW_MODE_KEY = 'pac_nu_view_mode';
 
 const MainApp: React.FC = () => {
-  const { currentUser, isAuthChecking, settings } = useApp();
+  const { currentUser, isAuthChecking, authCheckStatus, retryAuthCheck, settings } = useApp();
+  const isDashboardDeepLink = (() => {
+    if (typeof window === 'undefined') return false;
+    const h = window.location.hash || '';
+    const p = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+    return h === '#dashboard' || h === '#admin' || h === '#settings' || p === '/dashboard';
+  })();
   const [viewMode, setViewMode] = useState<'landing' | 'dashboard'>(() => {
     if (typeof window === 'undefined') return 'landing';
     try {
@@ -173,17 +179,24 @@ const MainApp: React.FC = () => {
         extractParam(hash, '#berita/') ||
         extractParam(path, '/berita/');
 
-      if ((hash === '#login' || path === '/login') && !currentUser) {
-        setIsLoginModalOpen(true);
-      } else if (
-        (hash === '#login' || hash === '#dashboard' || hash === '#admin' || hash === '#settings' || path === '/dashboard') &&
-        currentUser
-      ) {
-        setIsLoginModalOpen(false);
-        setViewMode('dashboard');
+      if (hash === '#login' || path === '/login') {
+        if (!isAuthChecking && !currentUser) {
+          setIsLoginModalOpen(true);
+        } else if (currentUser) {
+          setIsLoginModalOpen(false);
+          setViewMode('dashboard');
+        }
       } else if (hash === '#dashboard' || hash === '#admin' || hash === '#settings' || path === '/dashboard') {
-        setViewMode('landing');
-        setIsLoginModalOpen(true);
+        if (currentUser) {
+          setIsLoginModalOpen(false);
+          setViewMode('dashboard');
+        } else if (isAuthChecking || authCheckStatus === 'transient_error') {
+          // Wait for /api/auth/me (or allow retry on transient 502/network error) without redirecting to /
+          setViewMode('dashboard');
+        } else if (authCheckStatus === 'unauthenticated') {
+          setViewMode('landing');
+          setIsLoginModalOpen(true);
+        }
       } else if (hash === '#profil-pac' || path === '/profil-pac') {
         setViewMode('landing');
         handleSmoothPageChange('profil-pac');
@@ -221,7 +234,7 @@ const MainApp: React.FC = () => {
       window.removeEventListener('hashchange', parseDeepLink);
       window.removeEventListener('popstate', parseDeepLink);
     };
-  }, [currentUser]);
+  }, [currentUser, isAuthChecking, authCheckStatus]);
 
   // Persist non-sensitive UI viewMode preference so reload stays in dashboard when logged in
   useEffect(() => {
@@ -229,7 +242,7 @@ const MainApp: React.FC = () => {
     try {
       if (currentUser && viewMode === 'dashboard') {
         window.sessionStorage.setItem(VIEW_MODE_KEY, 'dashboard');
-      } else if (!isAuthChecking && !currentUser) {
+      } else if (!isAuthChecking && authCheckStatus === 'unauthenticated' && !currentUser) {
         window.sessionStorage.removeItem(VIEW_MODE_KEY);
       } else if (currentUser && viewMode === 'landing') {
         window.sessionStorage.setItem(VIEW_MODE_KEY, 'landing');
@@ -237,14 +250,14 @@ const MainApp: React.FC = () => {
     } catch {
       // ignore storage errors
     }
-  }, [currentUser, viewMode, isAuthChecking]);
+  }, [currentUser, viewMode, isAuthChecking, authCheckStatus]);
 
-  // Wait until initial /api/auth/me check completes before falling back to landing
+  // Only redirect to landing on explicit unauthenticated (HTTP 401), never while checking or on 502/network errors
   useEffect(() => {
-    if (!isAuthChecking && !currentUser && viewMode === 'dashboard') {
+    if (!isAuthChecking && authCheckStatus === 'unauthenticated' && !currentUser && viewMode === 'dashboard') {
       setViewMode('landing');
     }
-  }, [currentUser, isAuthChecking, viewMode]);
+  }, [currentUser, isAuthChecking, authCheckStatus, viewMode]);
 
   const handleSmoothLoginSuccess = () => {
     setIsLoginTransitioning(true);
@@ -311,11 +324,41 @@ const MainApp: React.FC = () => {
         </div>
       )}
 
-      {isAuthChecking && viewMode === 'dashboard' ? (
+      {isAuthChecking && (viewMode === 'dashboard' || isDashboardDeepLink) ? (
         <div className="min-h-screen flex items-center justify-center p-6">
           <div className="glass-surface-strong rounded-3xl px-8 py-6 text-center space-y-2">
             <div className="w-8 h-8 border-3 border-[#0F6B43]/30 border-t-[#0F6B43] rounded-full animate-spin mx-auto" />
             <p className="text-xs font-semibold text-[#12211A]">Memulihkan sesi akun...</p>
+          </div>
+        </div>
+      ) : authCheckStatus === 'transient_error' && !currentUser && (viewMode === 'dashboard' || isDashboardDeepLink) ? (
+        <div className="min-h-screen flex items-center justify-center p-6">
+          <div className="glass-surface-strong rounded-3xl px-7 py-6 max-w-sm w-full text-center space-y-3">
+            <h3 className="text-sm font-bold text-[#12211A]">
+              Koneksi Verifikasi Sesi Terganggu
+            </h3>
+            <p className="text-xs text-[#465950] leading-relaxed">
+              Server belum merespons pemeriksaan sesi sementara (jaringan atau 502). Sesi akun Anda tidak dihapus.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => void retryAuthCheck()}
+                className="px-4 py-2 rounded-xl bg-[#0F6B43] hover:bg-[#0B5233] text-white text-xs font-bold cursor-pointer transition"
+              >
+                Coba Lagi
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('landing');
+                  handleSmoothPageChange('home');
+                }}
+                className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer transition"
+              >
+                Ke Beranda
+              </button>
+            </div>
           </div>
         </div>
       ) : viewMode === 'dashboard' && currentUser ? (

@@ -1079,12 +1079,39 @@ function isHttpsExpressReq(req: express.Request): boolean {
   return Boolean(req.secure);
 }
 
+function resolveServerCookieSameSiteAttrs(req: express.Request): string {
+  const configured = String(process.env.SESSION_COOKIE_SAMESITE || '').trim().toLowerCase();
+  if (configured === 'none') return 'SameSite=None; Partitioned';
+  if (configured === 'lax') return 'SameSite=Lax';
+  if (configured === 'strict') return 'SameSite=Strict';
+  const secFetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
+  if (secFetchSite === 'cross-site') return 'SameSite=None; Partitioned';
+  const origin = String(req.headers.origin || '').trim();
+  if (origin) {
+    try {
+      const originHost = new URL(origin).hostname.toLowerCase().replace(/^www\./, '');
+      const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+        .split(',')[0]
+        .trim()
+        .toLowerCase()
+        .split(':')[0]
+        .replace(/^www\./, '');
+      if (originHost && hostHeader && originHost !== hostHeader) {
+        return 'SameSite=None; Partitioned';
+      }
+    } catch {
+      // fallback to Lax
+    }
+  }
+  return 'SameSite=Lax';
+}
+
 function setSessionCookie(req: express.Request, res: express.Response, token: string): void {
   const maxAge = Math.floor(SESSION_TTL_MS / 1000);
   if (isHttpsExpressReq(req)) {
     res.setHeader(
       'Set-Cookie',
-      `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=None; Partitioned`
+      `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; ${resolveServerCookieSameSiteAttrs(req)}`
     );
   } else {
     res.setHeader(
@@ -1098,7 +1125,7 @@ function clearSessionCookie(req: express.Request, res: express.Response): void {
   if (isHttpsExpressReq(req)) {
     res.setHeader(
       'Set-Cookie',
-      `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`
+      `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; ${resolveServerCookieSameSiteAttrs(req)}`
     );
   } else {
     res.setHeader(

@@ -150,7 +150,7 @@ export async function onRequestPost(context: PagesContext) {
       200,
       env
     );
-    return withSetCookieHeader(resp, buildSessionCookie(request, session.token));
+    return withSetCookieHeader(resp, buildSessionCookie(request, session.token, env));
   } catch (error: any) {
     return jsonResponse(
       request,
