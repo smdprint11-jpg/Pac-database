@@ -41,18 +41,14 @@ const LAYOUT_PATHS = new Set([
 ]);
 
 const META_STATE_KEY = "__meta_state_version";
-const META_TOMBSTONES_KEY = "__meta_tombstones";
+const TOMBSTONE_KEY = "__meta_deleted_ids";
+const MAX_TOMBSTONES = 500;
 const MAX_COLLECTION_BYTES = 2 * 1024 * 1024; // 2 MB per koleksi (batas aman D1)
-const MAX_BRANDING_DATA_URL_BYTES = 16 * 1024; // 16 KB batas maks base64 inline branding
-const MAX_TOMBSTONES_PER_COLLECTION = 500;
-const TOMBSTONE_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 hari
 
 const PRESERVED_BRANDING_KEYS = [
   "logo",
   "logoUrl",
   "navLogoUrl",
-  "navbarLogoUrl",
-  "brandLogoUrl",
   "logoFileId",
   "logoViewUrl",
   "logoDownloadUrl",
@@ -68,15 +64,11 @@ const PRESERVED_BRANDING_KEYS = [
   "logoIpnu",
   "logoIppnu",
   "logoPac",
-  "siteTitle",
-  "siteName",
 ];
 
 const BRANDING_URL_KEYS = new Set([
   "logoUrl",
   "navLogoUrl",
-  "navbarLogoUrl",
-  "brandLogoUrl",
   "logoViewUrl",
   "logoDownloadUrl",
   "faviconUrl",
@@ -93,13 +85,6 @@ const BRANDING_URL_KEYS = new Set([
   "logoIppnu",
   "logoPac",
 ]);
-
-const PRIMARY_NAV_LOGO_KEYS = [
-  "navLogoUrl",
-  "navbarLogoUrl",
-  "logoUrl",
-  "brandLogoUrl",
-];
 
 const VERIFICATION_TYPE_MAP = {
   sp: "spDocs",
@@ -120,30 +105,6 @@ const VERIFICATION_TYPE_MAP = {
   units: "units",
   ranting: "units",
   pk: "units",
-};
-
-const COLLECTION_ROUTE_MAP = {
-  settings: "settings",
-  slides: "slides",
-  units: "units",
-  ranting: "units",
-  pk: "units",
-  officers: "officers",
-  pengurus: "officers",
-  members: "members",
-  anggota: "members",
-  supervisors: "supervisors",
-  alumni: "alumni",
-  spdocs: "spDocs",
-  "sp-docs": "spDocs",
-  sp: "spDocs",
-  activities: "activities",
-  kegiatan: "activities",
-  berita: "activities",
-  news: "activities",
-  users: "users",
-  notifications: "notifications",
-  weights: "weights",
 };
 
 function getKv(env) {
@@ -168,24 +129,6 @@ function safeDecodeParam(raw) {
   } catch {
     return String(raw || "").trim();
   }
-}
-
-function resolveCollectionKey(rawCollection) {
-  const clean = safeDecodeParam(rawCollection);
-  if (!clean) return null;
-  if (STATE_KEYS.includes(clean)) return clean;
-  const lower = clean.toLowerCase();
-  return COLLECTION_ROUTE_MAP[lower] || null;
-}
-
-function computeFastHash(input) {
-  const text = typeof input === "string" ? input : JSON.stringify(input || {});
-  let hash = 2166136261;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(36);
 }
 
 function normalizeCanonicalRole(role) {
@@ -277,16 +220,6 @@ function canSessionWriteCollection(session, collectionKey) {
   return { ok: true };
 }
 
-function canSessionDeleteCollection(session, collectionKey) {
-  const writeCheck = canSessionWriteCollection(session, collectionKey);
-  if (!writeCheck.ok) return writeCheck;
-  if (isSuperAdmin(session)) return { ok: true };
-  if (session.permissions?.canDelete === false) {
-    return { ok: false, error: "Akses ditolak (403): Izin penghapusan data dinonaktifkan oleh Super Admin." };
-  }
-  return { ok: true };
-}
-
 function validateUsersMutationBySession(incomingUsers, existingUsers, session) {
   if (isSuperAdmin(session)) return { ok: true };
   if (!isAdmin(session) || !canSessionAccessTab(session, "user-management")) {
@@ -305,7 +238,7 @@ function validateUsersMutationBySession(incomingUsers, existingUsers, session) {
     if (!u || typeof u !== "object") continue;
     const uid = String(u.id || "").trim();
     if (uid) incomingById.set(uid, u);
-    const prev = uid ? prevById.get(uid) || null : null;
+    const prev = uid ? prevById.get(uid) : null;
     const prevRole = prev ? normalizeCanonicalRole(prev.role) : null;
     const nextRole = normalizeCanonicalRole(u.role);
     if (nextRole === "super_admin" && prevRole !== "super_admin") {
@@ -377,7 +310,7 @@ function buildCorsHeaders(request, env, cacheControl = "no-store") {
     "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With, X-Admin-Reset-Token, If-None-Match",
     "Access-Control-Expose-Headers": "ETag, X-State-Version, X-State-Updated-At, X-Cache",
     "Access-Control-Allow-Credentials": "true",
-    Vary: "Origin",
+    "Vary": "Origin",
     "Cache-Control": cacheControl,
   };
 }
@@ -601,15 +534,11 @@ function scopesMatch(a, b) {
   return Boolean(slugA && slugB && slugA === slugB);
 }
 
-function isDataImageUrl(raw) {
-  return /^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);base64,/i.test(String(raw || "").trim());
-}
-
 function isSafeHttpUrl(raw, allowDataImage = false) {
   const value = String(raw || "").trim();
   if (!value) return false;
   if (value.startsWith("/") && !value.startsWith("//")) return true;
-  if (allowDataImage && isDataImageUrl(value)) {
+  if (allowDataImage && /^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);base64,/i.test(value)) {
     return true;
   }
   try {
@@ -795,71 +724,6 @@ async function readCol(env, key) {
   return null;
 }
 
-function sanitizeTombstoneMap(rawMap) {
-  const out = {};
-  if (!rawMap || typeof rawMap !== "object" || Array.isArray(rawMap)) return out;
-  const now = Date.now();
-  for (const [colKey, bucket] of Object.entries(rawMap)) {
-    if (!bucket || typeof bucket !== "object" || Array.isArray(bucket)) continue;
-    const validEntries = [];
-    for (const [id, deletedAt] of Object.entries(bucket)) {
-      const cleanId = String(id || "").trim();
-      if (!cleanId) continue;
-      const ts = deletedAt ? Date.parse(String(deletedAt)) : now;
-      if (Number.isFinite(ts) && now - ts > TOMBSTONE_TTL_MS) continue;
-      validEntries.push([cleanId, typeof deletedAt === "string" && deletedAt ? deletedAt : new Date(now).toISOString(), Number.isFinite(ts) ? ts : now]);
-    }
-    validEntries.sort((a, b) => b[2] - a[2]);
-    const trimmed = validEntries.slice(0, MAX_TOMBSTONES_PER_COLLECTION);
-    if (trimmed.length > 0) {
-      out[colKey] = {};
-      for (const [cleanId, iso] of trimmed) {
-        out[colKey][cleanId] = iso;
-      }
-    }
-  }
-  return out;
-}
-
-async function readTombstones(env) {
-  const raw = await readCol(env, META_TOMBSTONES_KEY);
-  return sanitizeTombstoneMap(raw);
-}
-
-async function addTombstones(env, additionsByCollection, options = {}) {
-  const current = await readTombstones(env);
-  const nowIso = new Date().toISOString();
-  let changed = false;
-  for (const [collectionKey, ids] of Object.entries(additionsByCollection || {})) {
-    if (!Array.isArray(ids) || ids.length === 0) continue;
-    if (!current[collectionKey]) current[collectionKey] = {};
-    for (const rawId of ids) {
-      const cleanId = String(rawId || "").trim();
-      if (!cleanId) continue;
-      current[collectionKey][cleanId] = nowIso;
-      changed = true;
-    }
-  }
-  if (!changed) return current;
-  const sanitized = sanitizeTombstoneMap(current);
-  await writeCol(env, META_TOMBSTONES_KEY, sanitized, {
-    skipVersionBump: options.skipVersionBump !== false,
-  });
-  return sanitized;
-}
-
-function filterOutTombstonedItems(collectionKey, list, tombstones) {
-  if (!Array.isArray(list)) return list;
-  const bucket = tombstones?.[collectionKey];
-  if (!bucket || typeof bucket !== "object") return list;
-  return list.filter((item) => {
-    if (!item || typeof item !== "object") return true;
-    const id = String(item.id || "").trim();
-    if (!id) return true;
-    return !Object.prototype.hasOwnProperty.call(bucket, id);
-  });
-}
-
 async function getStateMeta(env) {
   const d1 = getD1(env);
   const kv = getKv(env);
@@ -1037,21 +901,10 @@ function mergeSettings(existing, incoming, options = {}) {
         }
         continue;
       }
-      const rawStr = String(v).trim();
-      if (isDataImageUrl(rawStr) && rawStr.length > MAX_BRANDING_DATA_URL_BYTES) {
-        throw createHttpError(
-          400,
-          `Logo/gambar "${k}" tidak boleh memakai base64 besar. Unggah melalui /api/media/upload terlebih dahulu.`
-        );
-      }
-      const safe = sanitizeUrl(rawStr, true);
+      const safe = sanitizeUrl(v, true);
       if (safe) {
         merged[k] = safe;
       }
-      continue;
-    }
-    if ((k === "siteTitle" || k === "siteName") && typeof v === "string" && !v.trim() && !options.replaceSettings && !clearSet.has(k)) {
-      if (prev[k]) merged[k] = prev[k];
       continue;
     }
     merged[k] = v;
@@ -1064,30 +917,6 @@ function mergeSettings(existing, incoming, options = {}) {
         merged[bk] = prev[bk];
       }
     }
-  }
-
-  // Selaraskan semua alias logo navigasi agar lintas browser/tab konsisten
-  const incomingNavLogo = PRIMARY_NAV_LOGO_KEYS
-    .map((k) => (typeof next[k] === "string" ? sanitizeUrl(next[k], true) : ""))
-    .find(Boolean);
-  const resolvedNavLogo =
-    incomingNavLogo ||
-    PRIMARY_NAV_LOGO_KEYS
-      .map((k) => (typeof merged[k] === "string" ? sanitizeUrl(merged[k], true) : ""))
-      .find(Boolean);
-  if (resolvedNavLogo) {
-    for (const k of PRIMARY_NAV_LOGO_KEYS) {
-      if (clearSet.has(k)) continue;
-      if (!merged[k] || incomingNavLogo) {
-        merged[k] = resolvedNavLogo;
-      }
-    }
-  }
-
-  if (typeof merged.siteTitle === "string" && merged.siteTitle.trim() && !merged.siteName) {
-    merged.siteName = merged.siteTitle.trim();
-  } else if (typeof merged.siteName === "string" && merged.siteName.trim() && !merged.siteTitle) {
-    merged.siteTitle = merged.siteName.trim();
   }
 
   return merged;
@@ -1112,9 +941,6 @@ function normalizeSpDocRecord(doc, existingDoc = null, options = {}) {
   const rawDownloadUrl = src.downloadUrl || prev?.downloadUrl || "";
   const safeDownloadUrl = sanitizeUrl(rawDownloadUrl, false);
 
-  const fileId = String(src.fileId ?? src.driveFileId ?? prev?.fileId ?? prev?.driveFileId ?? "").trim();
-  const driveFileId = String(src.driveFileId ?? src.fileId ?? prev?.driveFileId ?? prev?.fileId ?? "").trim();
-
   const prevStatus = normalizeSpStatus(prev?.status || prev?.verificationStatus, "PENDING");
   let nextStatus = normalizeSpStatus(src.status || src.verificationStatus, prevStatus);
   if (!options.isAdmin) {
@@ -1132,8 +958,7 @@ function normalizeSpDocRecord(doc, existingDoc = null, options = {}) {
     scopeId: resolvedScope,
     unitId: resolvedScope || src.unitId || prev?.unitId || "",
     targetUnitId: resolvedScope || src.targetUnitId || prev?.targetUnitId || "",
-    fileId: fileId || undefined,
-    driveFileId: driveFileId || fileId || undefined,
+    fileId: String(src.fileId ?? prev?.fileId ?? "").trim() || undefined,
     url: safeUrl,
     fileUrl: safeUrl,
     viewUrl: safeViewUrl,
@@ -1141,7 +966,6 @@ function normalizeSpDocRecord(doc, existingDoc = null, options = {}) {
     mimeType: String(src.mimeType ?? prev?.mimeType ?? "").trim() || undefined,
     fileName: String(src.fileName ?? prev?.fileName ?? "").trim() || undefined,
     fileSize: src.fileSize ?? prev?.fileSize,
-    uploadedAt: String(src.uploadedAt ?? prev?.uploadedAt ?? "").trim() || (safeUrl || fileId ? nowIso : undefined),
     status: nextStatus,
     verificationStatus: src.verificationStatus || prev?.verificationStatus || nextStatus,
     createdAt: prev?.createdAt || src.createdAt || nowIso,
@@ -1191,12 +1015,10 @@ function mergeArrayById(existingList, incomingList, normalizer) {
 }
 
 function mergeBranchScopedCollection(key, existing, incoming, session, method, options = {}) {
-  const tombstones = options.tombstones || {};
-  const prevArr = filterOutTombstonedItems(key, Array.isArray(existing) ? existing : [], tombstones);
-  const nextArr = filterOutTombstonedItems(key, Array.isArray(incoming) ? incoming : [], tombstones);
+  const prevArr = Array.isArray(existing) ? existing : [];
+  const nextArr = Array.isArray(incoming) ? incoming : [];
   const admin = isAdmin(session);
   const isPatch = method === "PATCH";
-  const allowEmpty = Boolean(options.allowEmpty || options.deleteEmpty);
 
   if (admin) {
     if (key === "spDocs") {
@@ -1205,7 +1027,7 @@ function mergeBranchScopedCollection(key, existing, incoming, session, method, o
           normalizeSpDocRecord(item, prev, { isAdmin: true })
         );
       }
-      if (nextArr.length === 0 && prevArr.length > 0 && !allowEmpty) {
+      if (nextArr.length === 0 && prevArr.length > 0 && !options.allowEmpty) {
         return prevArr;
       }
       const prevById = new Map();
@@ -1223,7 +1045,7 @@ function mergeBranchScopedCollection(key, existing, incoming, session, method, o
     if (isPatch) {
       return mergeArrayById(prevArr, nextArr);
     }
-    if (nextArr.length === 0 && prevArr.length > 0 && !allowEmpty) {
+    if (nextArr.length === 0 && prevArr.length > 0 && !options.allowEmpty) {
       return prevArr;
     }
     return nextArr;
@@ -1235,114 +1057,83 @@ function mergeBranchScopedCollection(key, existing, incoming, session, method, o
     throw createHttpError(403, "Akses ditolak (403): Akun Ranting/PK belum memiliki scopeId unit.");
   }
 
-  const recordInScope = (r) =>
-    key === "units" ? scopesMatch(r?.id, scopeId) : scopesMatch(getRecordScopeId(r), scopeId);
-
-  const others = prevArr.filter((r) => !recordInScope(r));
-  const ownExisting = prevArr.filter((r) => recordInScope(r));
-  const ownExistingById = new Map();
-  for (const r of ownExisting) {
-    if (r && r.id) ownExistingById.set(String(r.id), r);
+  const others = prevArr.filter((item) => !scopesMatch(getRecordScopeId(item), scopeId));
+  const prevMine = prevArr.filter((item) => scopesMatch(getRecordScopeId(item), scopeId));
+  const prevMineById = new Map();
+  for (const p of prevMine) {
+    if (p && p.id) prevMineById.set(String(p.id), p);
   }
 
-  const ownIncoming = nextArr
+  const incomingMine = nextArr
     .filter((item) => item && typeof item === "object")
     .filter((item) => {
-      if (key === "units") {
-        const recId = String(item.id || "").trim();
-        return !recId || scopesMatch(recId, scopeId);
-      }
       const recScope = getRecordScopeId(item);
       return !recScope || scopesMatch(recScope, scopeId);
     })
     .map((item) => {
-      const prev = item.id ? ownExistingById.get(String(item.id)) || null : null;
+      const prev = item.id ? prevMineById.get(String(item.id)) || null : null;
       if (key === "spDocs") {
-        return normalizeSpDocRecord(item, prev, {
-          forceScopeId: scopeId,
-          isAdmin: false,
-        });
-      }
-      if (key === "units") {
-        return {
-          ...(prev || {}),
-          ...item,
-          id: prev?.id || scopeId,
-          scopeId: prev?.scopeId || scopeId,
-        };
+        return normalizeSpDocRecord(item, prev, { isAdmin: false, forceScopeId: scopeId });
       }
       return {
         ...(prev || {}),
         ...item,
         scopeId,
-        unitId: scopeId,
-        targetUnitId: scopeId,
+        unitId: item.unitId || scopeId,
+        targetUnitId: item.targetUnitId || scopeId,
       };
     });
 
   if (isPatch) {
-    const mergedOwn = mergeArrayById(ownExisting, ownIncoming);
-    return [...others, ...mergedOwn];
+    const mergedMine = mergeArrayById(prevMine, incomingMine);
+    return [...others, ...mergedMine];
   }
-
-  if (ownIncoming.length === 0 && ownExisting.length > 0 && !allowEmpty) {
+  if (incomingMine.length === 0 && prevMine.length > 0 && !options.allowEmpty) {
     return prevArr;
   }
-
-  return [...others, ...ownIncoming];
+  return [...others, ...incomingMine];
 }
 
-function mergeNotificationsCollection(existing, incoming, session, method, tombstones = {}) {
-  const prevArr = filterOutTombstonedItems("notifications", Array.isArray(existing) ? existing : [], tombstones);
-  const nextArr = filterOutTombstonedItems("notifications", Array.isArray(incoming) ? incoming : [], tombstones);
-  if (!isAdmin(session) || method === "PATCH") {
-    const scopedIncoming = nextArr
-      .filter((n) => n && typeof n === "object")
-      .map((n) => {
-        if (isAdmin(session)) return n;
-        const scopeId = String(session?.scopeId || "").trim();
-        return {
-          ...n,
-          id: n.id || `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          scopeId: n.scopeId || scopeId || undefined,
-          targetUnitId: n.targetUnitId || n.unitId || scopeId || undefined,
-          createdAt: n.createdAt || new Date().toISOString(),
-        };
-      });
-    return mergeArrayById(prevArr, scopedIncoming);
-  }
-  return nextArr;
+// ==========================================
+// Tombstones (Anti-Zombie saat Hapus Data)
+// ==========================================
+async function readTombstones(env) {
+  const data = await readCol(env, TOMBSTONE_KEY);
+  return Array.isArray(data) ? data : [];
 }
 
-async function mergeUsersWithExisting(existingUsers, incomingUsers) {
-  const prevArr = Array.isArray(existingUsers) ? existingUsers : [];
-  const prevById = new Map();
-  for (const prev of prevArr) {
-    if (prev && prev.id) prevById.set(String(prev.id), prev);
-  }
-  const result = [];
-  for (const u of incomingUsers) {
-    if (!u || typeof u !== "object") continue;
-    const prev = u.id ? prevById.get(String(u.id)) || null : null;
-    const nextUser = { ...(prev || {}), ...u };
-    const incomingPw = typeof u.password === "string" ? u.password.trim() : "";
-    if (incomingPw) {
-      nextUser.passwordHash = await hashPassword(incomingPw);
-      delete nextUser.password;
-      delete nextUser.password_hash;
-    } else if (prev) {
-      const existingHash = getStoredPassword(prev);
-      if (existingHash) {
-        nextUser.passwordHash = existingHash;
-      }
-      delete nextUser.password;
-      delete nextUser.password_hash;
-    }
-    result.push(nextUser);
-  }
-  return result;
+async function addTombstone(env, collectionKey, id) {
+  const prev = await readTombstones(env);
+  const entry = { collection: collectionKey, id: String(id), deletedAt: new Date().toISOString() };
+  const filtered = prev.filter((t) => !(t.collection === collectionKey && String(t.id) === String(id)));
+  const next = [entry, ...filtered].slice(0, MAX_TOMBSTONES);
+  await writeCol(env, TOMBSTONE_KEY, next, { skipVersionBump: true });
+  return next;
 }
 
+// ==========================================
+// Mirror Non-Blocking ke Google Sheets (GAS)
+// ==========================================
+async function mirrorToSheet(env, action, payload) {
+  const gasUrl = String(env?.GAS_UPLOAD_URL || "").trim();
+  const gasSecret = String(env?.GAS_UPLOAD_SECRET || "").trim();
+  if (!gasUrl || !gasSecret || !isAllowedGasUrl(gasUrl)) return { ok: false, skipped: true };
+  try {
+    const res = await fetch(gasUrl, {
+      method: "POST",
+      redirect: "follow",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ secret: gasSecret, action, payload }),
+    });
+    return { ok: res.ok, status: res.status };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+}
+
+// ==========================================
+// Session & Auth Helpers
+// ==========================================
 async function revokeUserSessions(env, userId) {
   const targetId = String(userId || "").trim();
   if (!targetId) return;
@@ -1485,402 +1276,83 @@ async function getSession(request, env) {
   return session;
 }
 
-function filterCollection(key, data, session, tombstones = {}) {
+function filterCollection(key, data, session) {
   if (key === "users") {
     if (!isAdmin(session)) return undefined;
-    const list = filterOutTombstonedItems(key, Array.isArray(data) ? data : [], tombstones);
-    return list.map(toSafeUser).filter(Boolean);
+    return Array.isArray(data) ? data.map(toSafeUser).filter(Boolean) : [];
   }
   if (key === "logs") {
     if (!isAdmin(session)) return undefined;
     return Array.isArray(data) ? data : [];
   }
   if (!Array.isArray(data)) return data;
-  const cleanData = filterOutTombstonedItems(key, data, tombstones);
   if (!session) {
     if (key === "activities") {
-      return cleanData.filter((a) => !a?.publicationStatus || a.publicationStatus === "PUBLISHED");
+      return data.filter((a) => !a?.publicationStatus || a.publicationStatus === "PUBLISHED");
     }
     if (key === "members" || key === "spDocs" || key === "notifications") return [];
-    return cleanData;
+    return data;
   }
-  if (isAdmin(session)) return cleanData;
+  if (isAdmin(session)) return data;
 
-  const scopeId = String(session.scopeId || "").trim();
+  const scopeId = session.scopeId;
   if (!scopeId) return [];
   switch (key) {
     case "units":
-      return cleanData.filter((u) => scopesMatch(u?.id, scopeId));
+      return data.filter((u) => scopesMatch(u?.id, scopeId));
     case "officers":
     case "members":
     case "spDocs":
     case "activities":
-      return cleanData.filter((r) => scopesMatch(getRecordScopeId(r), scopeId));
+      return data.filter((r) => scopesMatch(getRecordScopeId(r), scopeId));
     case "notifications":
-      return cleanData.filter((n) => {
-        if (!n || typeof n !== "object") return false;
-        const targetRole = String(n.targetRole || "").trim().toLowerCase();
-        if (targetRole === "all") return true;
-        if (targetRole && (targetRole === String(session.role || "").toLowerCase() || targetRole === session.canonicalRole)) {
-          const nUnit = getRecordScopeId(n);
-          if (!nUnit) return true;
-          return scopesMatch(nUnit, scopeId);
-        }
-        const notifScope = getRecordScopeId(n);
-        if (notifScope && scopesMatch(notifScope, scopeId)) return true;
-        return false;
-      });
+      return data.filter(
+        (n) =>
+          n?.targetRole === "all" ||
+          scopesMatch(n?.targetUnitId, scopeId) ||
+          n?.targetRole === session.role
+      );
     default:
-      return cleanData;
+      return data;
   }
 }
 
 async function buildStatePayload(env, session) {
   const keysToRead = STATE_KEYS.filter((key) => {
+    // Izinkan publik & operator membaca `settings` dan `slides` agar logo navigasi & hero tampil di semua device
+    if (key === "settings" || key === "slides") return true;
     if (ADMIN_ONLY_KEYS.has(key) && !isAdmin(session)) return false;
     return true;
   });
-  const tombstones = await readTombstones(env);
+
   const entries = await Promise.all(
     keysToRead.map(async (key) => {
       const raw = await readCol(env, key);
-      const filtered = filterCollection(key, raw, session, tombstones);
+      const filtered = filterCollection(key, raw, session);
       return [key, filtered === undefined ? [] : filtered];
     })
   );
+
   const state = {};
   for (const [k, v] of entries) state[k] = v;
+
+  // Pastikan field logo navigasi selalu sinkron
+  if (state.settings && typeof state.settings === "object" && !Array.isArray(state.settings)) {
+    const s = state.settings;
+    const primaryLogo = s.navLogoUrl || s.logoUrl || s.headerLogo || s.brandLogo || s.siteLogo || s.logo || "";
+    state.settings = {
+      ...s,
+      navLogoUrl: primaryLogo,
+      logoUrl: s.logoUrl || primaryLogo,
+    };
+  }
+
   return state;
 }
 
-function buildSpMirrorRecord(doc) {
-  if (!doc || typeof doc !== "object") return null;
-  const stripData = (val) => {
-    const s = String(val || "").trim();
-    return s.startsWith("data:") ? "" : s;
-  };
-  return {
-    id: String(doc.id || ""),
-    unitId: String(doc.unitId || doc.scopeId || doc.targetUnitId || ""),
-    unitName: String(doc.unitName || ""),
-    org: String(doc.org || ""),
-    docNumber: String(doc.docNumber || doc.spNumber || ""),
-    periodStart: String(doc.periodStart || ""),
-    periodEnd: String(doc.periodEnd || ""),
-    issuedDate: String(doc.issuedDate || ""),
-    leaderName: String(doc.leaderName || ""),
-    secretaryName: String(doc.secretaryName || ""),
-    niaRef: String(doc.niaRef || ""),
-    status: String(doc.verificationStatus || doc.status || "PENDING"),
-    verificationNote: String(doc.verificationNote || doc.verifierNote || doc.notes || doc.verificationNotes || ""),
-    verifiedBy: String(doc.verifiedBy || ""),
-    verifiedAt: String(doc.verifiedAt || ""),
-    fileId: String(doc.fileId || doc.driveFileId || ""),
-    fileName: String(doc.fileName || ""),
-    mimeType: String(doc.mimeType || ""),
-    url: stripData(doc.url || doc.fileUrl),
-    viewUrl: stripData(doc.viewUrl || doc.url || doc.fileUrl),
-    downloadUrl: stripData(doc.downloadUrl),
-    uploadedAt: String(doc.uploadedAt || doc.createdAt || ""),
-  };
-}
-
-async function mirrorToSheet(env, payload) {
-  try {
-    const gasUrl = String(env?.GAS_UPLOAD_URL || "").trim();
-    const gasSecret = String(env?.GAS_UPLOAD_SECRET || "").trim();
-    if (!gasUrl || !gasSecret || !isAllowedGasUrl(gasUrl)) return;
-
-    await fetch(gasUrl, {
-      method: "POST",
-      redirect: "follow",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        secret: gasSecret,
-        ...payload,
-      }),
-    });
-  } catch {
-    // Mirror ke Google Sheets bersifat best-effort, tidak memblokir respons utama Worker
-  }
-}
-
-function scheduleBackgroundTask(ctx, promise) {
-  if (ctx && typeof ctx.waitUntil === "function") {
-    ctx.waitUntil(promise);
-  }
-}
-
-async function deleteRelationalOfficerIfPresent(env, id) {
-  const d1 = getD1(env);
-  if (!d1 || !id) return;
-  try {
-    await d1.prepare("DELETE FROM pac_officers WHERE id = ?").bind(String(id)).run();
-  } catch {
-    // Tabel pac_officers opsional
-  }
-}
-
-async function executeDeleteCollectionItems(env, session, deletionsMap) {
-  const cleanedMap = {};
-  for (const [rawCol, rawIds] of Object.entries(deletionsMap || {})) {
-    const colKey = resolveCollectionKey(rawCol);
-    if (!colKey || colKey === "settings" || colKey === "weights") {
-      throw createHttpError(400, `Koleksi "${rawCol}" tidak mendukung penghapusan per item.`);
-    }
-    const delCheck = canSessionDeleteCollection(session, colKey);
-    if (!delCheck.ok) {
-      throw createHttpError(403, delCheck.error);
-    }
-    const idSet = new Set(
-      (Array.isArray(rawIds) ? rawIds : [rawIds])
-        .map((id) => String(id || "").trim())
-        .filter(Boolean)
-    );
-    if (idSet.size > 0) {
-      cleanedMap[colKey] = Array.from(idSet);
-    }
-  }
-
-  const colKeys = Object.keys(cleanedMap);
-  if (colKeys.length === 0) {
-    throw createHttpError(400, "Minimal satu collection dan id harus diisi untuk dihapus.");
-  }
-
-  const deletedSummary = [];
-  const writeEntries = [];
-  const scopeId = String(session?.scopeId || "").trim();
-  const admin = isAdmin(session);
-
-  for (const colKey of colKeys) {
-    const targetIds = cleanedMap[colKey];
-    const targetSet = new Set(targetIds);
-    const existingList = await readCol(env, colKey);
-    const arr = Array.isArray(existingList) ? existingList : [];
-
-    for (const item of arr) {
-      if (!item || typeof item !== "object") continue;
-      const itemId = String(item.id || "").trim();
-      if (!itemId || !targetSet.has(itemId)) continue;
-
-      if (colKey === "users") {
-        if (!isSuperAdmin(session) && normalizeCanonicalRole(item.role) === "super_admin") {
-          throw createHttpError(403, "Akses ditolak (403): Akun Super Admin tidak dapat dihapus.");
-        }
-      }
-
-      if (BRANCH_SCOPED_KEYS.has(colKey) && !admin) {
-        if (!scopeId) {
-          throw createHttpError(403, "Akses ditolak (403): Akun Ranting/PK belum memiliki scopeId.");
-        }
-        const matchesOwner =
-          colKey === "units"
-            ? scopesMatch(item.id, scopeId)
-            : scopesMatch(getRecordScopeId(item), scopeId);
-        if (!matchesOwner) {
-          throw createHttpError(403, `Akses ditolak (403): Anda tidak berhak menghapus data ${colKey} unit lain.`);
-        }
-      }
-    }
-
-    const filtered = arr.filter((item) => {
-      if (!item || typeof item !== "object") return true;
-      const itemId = String(item.id || "").trim();
-      return !itemId || !targetSet.has(itemId);
-    });
-
-    writeEntries.push([colKey, filtered]);
-    for (const id of targetIds) {
-      deletedSummary.push({ collection: colKey, id });
-      if (colKey === "officers") {
-        await deleteRelationalOfficerIfPresent(env, id);
-      }
-    }
-  }
-
-  await addTombstones(env, cleanedMap, { skipVersionBump: true });
-  const writeResult = await writeMultipleCols(env, writeEntries);
-  return {
-    deleted: deletedSummary,
-    ...writeResult,
-  };
-}
-
-async function handleVerifyEntity(request, env, ctx, session, rawType, rawId) {
-  if (!session) {
-    return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
-  }
-  if (!isAdmin(session)) {
-    return json(request, env, { ok: false, error: "Akses ditolak (403): Hanya Admin/Super Admin yang dapat memverifikasi." }, 403);
-  }
-  if (isSessionReadOnly(session)) {
-    return json(request, env, { ok: false, error: "Akses ditolak (403): Akun Anda dalam mode Baca Saja." }, 403);
-  }
-
-  const body = await request.json().catch(() => null);
-  if (!body || typeof body !== "object") {
-    return json(request, env, { ok: false, error: "Payload verifikasi tidak valid." }, 400);
-  }
-
-  const cleanType = String(rawType || body.type || "sp-docs").trim().toLowerCase();
-  const collectionKey = VERIFICATION_TYPE_MAP[cleanType];
-  if (!collectionKey) {
-    return json(request, env, { ok: false, error: `Tipe verifikasi "${cleanType}" tidak dikenali.` }, 400);
-  }
-
-  const targetId = safeDecodeParam(rawId || body.id || body.docId || body.recordId);
-  if (!targetId) {
-    return json(request, env, { ok: false, error: "ID item verifikasi wajib diisi." }, 400);
-  }
-
-  const parsedAction = parseVerificationAction(body.action || body.status || body.decision);
-  if (!parsedAction) {
-    return json(
-      request,
-      env,
-      { ok: false, error: "Aksi verifikasi tidak valid. Gunakan: approve/verified, reject/rejected, revision, atau pending." },
-      400
-    );
-  }
-
-  const note = String(body.note ?? body.notes ?? body.verifierNote ?? body.reason ?? "").trim();
-  const nowIso = new Date().toISOString();
-
-  const existingList = (await readCol(env, collectionKey)) || [];
-  if (!Array.isArray(existingList)) {
-    return json(request, env, { ok: false, error: `Koleksi "${collectionKey}" tidak valid.` }, 500);
-  }
-
-  const idx = existingList.findIndex((item) => String(item?.id || "") === targetId);
-  if (idx === -1) {
-    return json(request, env, { ok: false, error: `Data ${collectionKey} dengan ID "${targetId}" tidak ditemukan.` }, 404);
-  }
-
-  const currentItem = existingList[idx];
-  const scopeId = getRecordScopeId(currentItem) || (collectionKey === "units" ? String(currentItem?.id || "") : "");
-  const updatedItem =
-    collectionKey === "spDocs"
-      ? normalizeSpDocRecord(
-          {
-            ...currentItem,
-            status: parsedAction.status,
-            verificationStatus: parsedAction.verificationStatus,
-            spStatus: parsedAction.spStatus,
-            needsRevision: parsedAction.needsRevision,
-            verifiedAt: nowIso,
-            verifiedBy: session.fullName || session.username,
-            verifiedById: session.userId,
-            verifierNote: note || currentItem.verifierNote || "",
-            verificationNote: note || currentItem.verificationNote || "",
-            notes: note || currentItem.notes || "",
-            verificationNotes: note || currentItem.verificationNotes || "",
-            updatedAt: nowIso,
-          },
-          currentItem,
-          { isAdmin: true }
-        )
-      : {
-          ...currentItem,
-          verificationStatus: parsedAction.verificationStatus,
-          status: collectionKey === "units" || collectionKey === "activities" ? currentItem.status : parsedAction.status,
-          needsRevision: parsedAction.needsRevision,
-          verifiedAt: nowIso,
-          verifiedBy: session.fullName || session.username,
-          verifiedById: session.userId,
-          verifierNote: note || currentItem.verifierNote || "",
-          notes: note || currentItem.notes || "",
-          updatedAt: nowIso,
-        };
-
-  const nextList = [...existingList];
-  nextList[idx] = updatedItem;
-
-  const existingNotifs = (await readCol(env, "notifications")) || [];
-  const entityLabel =
-    currentItem.spNumber ||
-    currentItem.docNumber ||
-    currentItem.fileName ||
-    currentItem.fullName ||
-    currentItem.title ||
-    currentItem.name ||
-    targetId;
-  const notifTitle =
-    collectionKey === "spDocs"
-      ? `Status SP: ${parsedAction.label}`
-      : `Verifikasi ${cleanType}: ${parsedAction.label}`;
-  const notifMessage = note
-    ? `${entityLabel} telah ${parsedAction.label.toLowerCase()} oleh ${session.fullName || session.username}. Catatan: ${note}`
-    : `${entityLabel} telah ${parsedAction.label.toLowerCase()} oleh ${session.fullName || session.username}.`;
-
-  const notification = {
-    id: `notif-ver-${collectionKey}-${targetId}-${Date.now()}`,
-    type: "verification",
-    entityType: collectionKey,
-    entityId: targetId,
-    status: parsedAction.verificationStatus,
-    title: notifTitle,
-    message: notifMessage,
-    note,
-    targetRole: scopeId ? "operator_ranting" : "all",
-    targetUnitId: scopeId || undefined,
-    scopeId: scopeId || undefined,
-    unitName: currentItem.unitName || currentItem.name || undefined,
-    actorId: session.userId,
-    actorName: session.fullName || session.username,
-    read: false,
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  };
-
-  const nextNotifs = Array.isArray(existingNotifs)
-    ? [notification, ...existingNotifs.slice(0, 199)]
-    : [notification];
-
-  const writeResult = await writeMultipleCols(env, [
-    [collectionKey, nextList],
-    ["notifications", nextNotifs],
-  ]);
-
-  if (collectionKey === "spDocs") {
-    const mirrorRecord = buildSpMirrorRecord(updatedItem);
-    if (mirrorRecord) {
-      scheduleBackgroundTask(
-        ctx,
-        mirrorToSheet(env, {
-          action: "sync_verification",
-          record: mirrorRecord,
-          note,
-          verifiedBy: session.fullName || session.username,
-          verifiedAt: nowIso,
-        })
-      );
-    }
-  }
-
-  return json(
-    request,
-    env,
-    {
-      ok: true,
-      version: writeResult.version,
-      updatedAt: writeResult.updatedAt,
-      savedKeys: writeResult.savedKeys,
-      type: cleanType,
-      collection: collectionKey,
-      id: targetId,
-      item: updatedItem,
-      notification,
-    },
-    200,
-    {
-      "Cache-Control": "no-store",
-      "X-State-Version": writeResult.version,
-      "X-State-Updated-At": writeResult.updatedAt,
-      ETag: `"v-${writeResult.version}"`,
-    }
-  );
-}
-
+// ==========================================
+// Main Fetch Handler
+// ==========================================
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -1895,7 +1367,7 @@ export default {
       ["POST", "PUT", "PATCH", "DELETE"].includes(request.method) &&
       !isOriginAllowedForMutation(request, env)
     ) {
-      return json(request, env, { ok: false, error: "Origin permintaan tidak diizinkan (403)." }, 403);
+      return json(request, env, { ok: false, error: "Origin tidak diizinkan." }, 403);
     }
 
     try {
@@ -1956,7 +1428,7 @@ export default {
         );
       }
 
-      // 1b. Auth: Secret-protected server-side super_admin password reset
+      // 1b. Auth: Admin Reset Password
       if (pathname === "/api/auth/admin-reset-password" && request.method === "POST") {
         const configuredToken = String(env?.ADMIN_RESET_TOKEN || "").trim();
         if (!configuredToken) {
@@ -1994,7 +1466,7 @@ export default {
         return json(request, env, { ok: true, message: "Password super_admin berhasil direset." });
       }
 
-      // 2. Auth: Current Session
+      // 2. Auth: Me
       if ((pathname === "/api/auth/me" || pathname === "/api/me") && request.method === "GET") {
         const session = await getSession(request, env);
         if (!session) {
@@ -2029,7 +1501,7 @@ export default {
         return withClearSessionCookie(request, json(request, env, { ok: true }));
       }
 
-      // 3b. Media: Upload ke Google Drive via Google Apps Script
+      // 3b. Media Upload -> GAS Drive
       if (pathname === "/api/media/upload" && request.method === "POST") {
         const session = await getSession(request, env);
         if (!session) {
@@ -2037,11 +1509,8 @@ export default {
         }
         const gasUrl = String(env?.GAS_UPLOAD_URL || "").trim();
         const gasSecret = String(env?.GAS_UPLOAD_SECRET || "").trim();
-        if (!gasUrl || !gasSecret) {
-          return json(request, env, { ok: false, error: "GAS_UPLOAD_URL atau GAS_UPLOAD_SECRET belum diatur." }, 503);
-        }
-        if (!isAllowedGasUrl(gasUrl)) {
-          return json(request, env, { ok: false, error: "Konfigurasi GAS_UPLOAD_URL tidak valid (wajib HTTPS script.google.com)." }, 503);
+        if (!gasUrl || !gasSecret || !isAllowedGasUrl(gasUrl)) {
+          return json(request, env, { ok: false, error: "GAS_UPLOAD_URL atau GAS_UPLOAD_SECRET belum valid." }, 503);
         }
         let form;
         try {
@@ -2070,10 +1539,7 @@ export default {
           "application/pdf": "pdf",
         };
         const ext = extMap[mime];
-        const allowedExt =
-          folder === "sp-docs"
-            ? new Set(["pdf", "jpg", "png", "webp"])
-            : new Set(["webp", "jpg", "png"]);
+        const allowedExt = folder === "sp-docs" ? new Set(["pdf", "jpg", "png", "webp"]) : new Set(["webp", "jpg", "png"]);
         if (!ext || !allowedExt.has(ext)) {
           return json(request, env, { ok: false, error: "Tipe file tidak diizinkan." }, 400);
         }
@@ -2086,23 +1552,17 @@ export default {
         for (let i = 0; i < buf.length; i += 0x8000) {
           binary += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
         }
-        const requestedScope = isAdmin(session) ? slugifyId(form.get("scopeId") || "") : "";
-        const scopePart = isAdmin(session)
-          ? requestedScope || "shared"
-          : slugifyId(session.scopeId || "unit") || "unit";
-        const filename = `${scopePart}-${entityId}-${Date.now()}.${ext}`;
-
+        const scopePart = isAdmin(session) ? "shared" : slugifyId(session.scopeId || "unit") || "unit";
         const gasRes = await fetch(gasUrl, {
           method: "POST",
           redirect: "follow",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            action: "upload_media",
             secret: gasSecret,
             folder,
             scopePart,
             entityId,
-            filename,
+            filename: `${scopePart}-${entityId}-${Date.now()}.${ext}`,
             mimeType: mime,
             base64: btoa(binary),
           }),
@@ -2111,468 +1571,302 @@ export default {
         if (!gasRes.ok || !gasData?.ok) {
           return json(request, env, { ok: false, error: gasData?.error || "Gagal upload ke Google Drive." }, 502);
         }
-
-        const safeUrl = sanitizeUrl(gasData.url, false);
-        const safeViewUrl = sanitizeUrl(gasData.viewUrl || gasData.url, false);
-        const safeDownloadUrl = sanitizeUrl(gasData.downloadUrl, false);
         return json(request, env, {
           ok: true,
           fileId: gasData.fileId,
-          driveFileId: gasData.fileId,
-          url: safeUrl,
-          viewUrl: safeViewUrl,
-          downloadUrl: safeDownloadUrl || undefined,
-          name: gasData.name || file.name || filename,
-          mimeType: gasData.mimeType || mime,
-          size: gasData.size ?? file.size,
+          url: gasData.url,
+          viewUrl: gasData.viewUrl,
+          downloadUrl: gasData.downloadUrl,
           folder,
-          scopePart,
-          visibility: gasData.visibility || (folder === "sp-docs" ? "PRIVATE" : "ANYONE_WITH_LINK"),
-          uploadedAt: gasData.uploadedAt || new Date().toISOString(),
         });
       }
 
-      // 4a. State Version (selalu JSON no-store; tidak pernah jatuh ke SPA fallback)
-      if ((pathname === "/api/version" || pathname === "/api/state/version") && request.method === "GET") {
+      // 4a. State Version (selalu JSON + ETag, tidak jatuh ke SPA)
+      if (pathname === "/api/version" && request.method === "GET") {
         const meta = await getStateMeta(env);
-        const etag = `"v-${meta.version}"`;
-        return json(
-          request,
-          env,
-          { ok: true, version: meta.version, updatedAt: meta.updatedAt },
-          200,
-          {
-            "Cache-Control": "no-store",
-            ETag: etag,
-            "X-State-Version": meta.version,
-            "X-State-Updated-At": meta.updatedAt,
-          }
-        );
-      }
-
-      // 4b. State Layout (Urutan & Nama Tampil)
-      if (LAYOUT_PATHS.has(pathname) && ["GET", "PUT", "POST", "PATCH"].includes(request.method)) {
-        const session = await getSession(request, env);
-        if (!session) {
-          return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
-        }
-        if (request.method === "GET") {
-          const [settings, slides, meta] = await Promise.all([
-            readCol(env, "settings"),
-            readCol(env, "slides"),
-            getStateMeta(env),
-          ]);
-          return json(
-            request,
-            env,
-            {
-              ok: true,
-              version: meta.version,
-              updatedAt: meta.updatedAt,
-              settings: settings || {},
-              slides: slides || [],
-            },
-            200,
-            {
-              "Cache-Control": "private, no-cache",
-              ETag: `"v-${meta.version}-${computeFastHash(settings)}"`,
-              "X-State-Version": meta.version,
-              "X-State-Updated-At": meta.updatedAt,
-            }
-          );
-        }
-        if (!isAdmin(session)) {
-          return json(request, env, { ok: false, error: "Akses ditolak (403)." }, 403);
-        }
-        if (isSessionReadOnly(session)) {
-          return json(request, env, { ok: false, error: "Akses ditolak (403): Akun Anda dalam mode Baca Saja." }, 403);
-        }
-        const body = await request.json().catch(() => null);
-        if (!body || typeof body !== "object") {
-          return json(request, env, { ok: false, error: "Payload tidak valid." }, 400);
-        }
-        const payload = body.state && typeof body.state === "object" ? body.state : body;
-        const entries = [];
-        if (payload.settings !== undefined && payload.settings && typeof payload.settings === "object") {
-          const existingSettings = (await readCol(env, "settings")) || {};
-          entries.push([
-            "settings",
-            mergeSettings(existingSettings, payload.settings, {
-              replaceSettings: body.replaceSettings === true,
-              clearFields: body.clearFields,
-            }),
-          ]);
-        }
-        if (payload.slides !== undefined) {
-          if (!Array.isArray(payload.slides)) {
-            return json(request, env, { ok: false, error: "Format slides harus berupa array." }, 400);
-          }
-          entries.push(["slides", payload.slides]);
-        }
-        const writeResult = await writeMultipleCols(env, entries);
-        return json(
-          request,
-          env,
-          {
-            ok: true,
-            version: writeResult.version,
-            updatedAt: writeResult.updatedAt,
-            savedKeys: writeResult.savedKeys,
-          },
-          200,
-          {
-            "Cache-Control": "no-store",
-            ETag: `"v-${writeResult.version}"`,
-            "X-State-Version": writeResult.version,
-            "X-State-Updated-At": writeResult.updatedAt,
-          }
-        );
-      }
-
-      // 4c. Verifikasi satuan & tersinkron (Admin / Super Admin)
-      const spVerifyMatch = pathname.match(/^\/api\/sp-docs\/([^/]+)\/verify$/);
-      if (spVerifyMatch && ["POST", "PATCH", "PUT"].includes(request.method)) {
-        const session = await getSession(request, env);
-        return handleVerifyEntity(request, env, ctx, session, "sp-docs", spVerifyMatch[1]);
-      }
-
-      if (pathname === "/api/sp-docs/verify" && ["POST", "PATCH", "PUT"].includes(request.method)) {
-        const session = await getSession(request, env);
-        return handleVerifyEntity(request, env, ctx, session, "sp-docs", null);
-      }
-
-      const genericVerifyMatch = pathname.match(/^\/api\/verifications\/([^/]+)\/([^/]+)$/);
-      if (genericVerifyMatch && ["POST", "PATCH", "PUT"].includes(request.method)) {
-        const session = await getSession(request, env);
-        return handleVerifyEntity(request, env, ctx, session, genericVerifyMatch[1], genericVerifyMatch[2]);
-      }
-
-      // 4d. Anti-Zombie Delete (DELETE per item + tombstone)
-      const collectionDeleteMatch = pathname.match(/^\/api\/collections\/([^/]+)\/([^/]+)$/);
-      if (collectionDeleteMatch && request.method === "DELETE") {
-        const session = await getSession(request, env);
-        if (!session) {
-          return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
-        }
-        const colParam = safeDecodeParam(collectionDeleteMatch[1]);
-        const idParam = safeDecodeParam(collectionDeleteMatch[2]);
-        const result = await executeDeleteCollectionItems(env, session, { [colParam]: [idParam] });
-        return json(
-          request,
-          env,
-          {
-            ok: true,
-            version: result.version,
-            updatedAt: result.updatedAt,
-            deleted: result.deleted,
-            savedKeys: result.savedKeys,
-          },
-          200,
-          {
-            "Cache-Control": "no-store",
-            ETag: `"v-${result.version}"`,
-            "X-State-Version": result.version,
-            "X-State-Updated-At": result.updatedAt,
-          }
-        );
-      }
-
-      if (pathname === "/api/state/delete" && request.method === "POST") {
-        const session = await getSession(request, env);
-        if (!session) {
-          return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
-        }
-        const body = await request.json().catch(() => null);
-        if (!body || typeof body !== "object") {
-          return json(request, env, { ok: false, error: "Payload delete tidak valid." }, 400);
-        }
-        const deletionsMap = {};
-        if (body.deletedIds && typeof body.deletedIds === "object" && !Array.isArray(body.deletedIds)) {
-          for (const [k, v] of Object.entries(body.deletedIds)) {
-            deletionsMap[k] = Array.isArray(v) ? v : [v];
-          }
-        }
-        if (Array.isArray(body.deletions)) {
-          for (const entry of body.deletions) {
-            if (!entry || typeof entry !== "object") continue;
-            const c = String(entry.collection || "").trim();
-            const id = String(entry.id || "").trim();
-            if (!c || !id) continue;
-            if (!deletionsMap[c]) deletionsMap[c] = [];
-            deletionsMap[c].push(id);
-          }
-        }
-        if (body.collection && (body.id || Array.isArray(body.ids))) {
-          const c = String(body.collection).trim();
-          const ids = Array.isArray(body.ids) ? body.ids : [body.id];
-          deletionsMap[c] = [...(deletionsMap[c] || []), ...ids];
-        }
-        const result = await executeDeleteCollectionItems(env, session, deletionsMap);
-        return json(
-          request,
-          env,
-          {
-            ok: true,
-            version: result.version,
-            updatedAt: result.updatedAt,
-            deleted: result.deleted,
-            savedKeys: result.savedKeys,
-          },
-          200,
-          {
-            "Cache-Control": "no-store",
-            ETag: `"v-${result.version}"`,
-            "X-State-Version": result.version,
-            "X-State-Updated-At": result.updatedAt,
-          }
-        );
-      }
-
-      // 4e. Edge-cached GET /api/state (ETag mencakup version, authScope, & settings hash)
-      if (pathname === "/api/state" && request.method === "GET") {
-        const session = await getSession(request, env);
-        const [meta, rawSettings] = await Promise.all([
-          getStateMeta(env),
-          readCol(env, "settings"),
-        ]);
-        const settingsHash = computeFastHash(rawSettings || {});
-        const authScope = !session
-          ? "guest"
-          : isAdmin(session)
-          ? "admin"
-          : `scope:${slugifyId(session.scopeId) || "none"}`;
-
-        const etag = `"state-${meta.version}-${authScope}-${settingsHash}"`;
-        const cacheControl = "private, no-cache";
+        const etag = `W/"ver-${meta.version}"`;
         if (parseEtagMatches(request.headers.get("If-None-Match"), etag)) {
           return new Response(null, {
             status: 304,
             headers: {
-              ...buildCorsHeaders(request, env, cacheControl),
+              ...buildCorsHeaders(request, env, "no-store"),
               ETag: etag,
               "X-State-Version": meta.version,
               "X-State-Updated-At": meta.updatedAt,
             },
           });
         }
-
-        const cache = caches.default;
-        const cacheKey = new Request(
-          `${url.origin}/__cache/state?v=${encodeURIComponent(meta.version)}&scope=${encodeURIComponent(authScope)}&sh=${encodeURIComponent(settingsHash)}`,
-          { method: "GET" }
+        return json(
+          request,
+          env,
+          { ok: true, version: meta.version, updatedAt: meta.updatedAt },
+          200,
+          {
+            ETag: etag,
+            "Cache-Control": "no-store",
+            "X-State-Version": meta.version,
+            "X-State-Updated-At": meta.updatedAt,
+          }
         );
-
-        const cached = await cache.match(cacheKey);
-        if (cached) {
-          const headers = new Headers(cached.headers);
-          const cors = buildCorsHeaders(request, env, cacheControl);
-          for (const [k, v] of Object.entries(cors)) headers.set(k, v);
-          headers.set("ETag", etag);
-          headers.set("X-State-Version", meta.version);
-          headers.set("X-State-Updated-At", meta.updatedAt);
-          headers.set("X-Cache", "HIT");
-          return new Response(cached.body, { status: 200, headers });
-        }
-
-        const state = await buildStatePayload(env, session);
-        const payload = {
-          ok: true,
-          version: meta.version,
-          updatedAt: meta.updatedAt,
-          role: session ? session.canonicalRole : "public",
-          scopeId: session ? session.scopeId || null : null,
-          state,
-        };
-        const res = json(request, env, payload, 200, {
-          "Cache-Control": cacheControl,
-          ETag: etag,
-          "X-State-Version": meta.version,
-          "X-State-Updated-At": meta.updatedAt,
-          "X-Cache": "MISS",
-        });
-
-        await cache.put(cacheKey, res.clone());
-        return res;
       }
 
-      // 5. PUT / POST / PATCH /api/state (Parsial & penuh, aman untuk settings, spDocs, & anti-zombie)
-      if (pathname === "/api/state" && ["PUT", "POST", "PATCH"].includes(request.method)) {
+      // 4b. Read State (ETag sinkron dengan role/scope + deletedIds)
+      if (pathname === "/api/state" && request.method === "GET") {
         const session = await getSession(request, env);
-        if (!session) {
-          return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
+        const meta = await getStateMeta(env);
+        const roleTag = session
+          ? isAdmin(session)
+            ? "admin"
+            : `scope-${slugifyId(session.scopeId || "none")}`
+          : "public";
+        const etag = `W/"state-${meta.version}-${roleTag}"`;
+        if (parseEtagMatches(request.headers.get("If-None-Match"), etag)) {
+          return new Response(null, {
+            status: 304,
+            headers: {
+              ...buildCorsHeaders(request, env, "private, no-cache"),
+              ETag: etag,
+              "X-State-Version": meta.version,
+              "X-State-Updated-At": meta.updatedAt,
+            },
+          });
         }
-        const body = await request.json().catch(() => null);
-        const incoming =
-          body?.state && typeof body.state === "object"
-            ? body.state
-            : body?.collections && typeof body.collections === "object"
-            ? body.collections
-            : body;
-        if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) {
-          return json(request, env, { ok: false, error: "Payload state tidak valid." }, 400);
-        }
-
-        // Catat deletedIds jika dikirim bersama /api/state
-        if (body?.deletedIds && typeof body.deletedIds === "object" && !Array.isArray(body.deletedIds)) {
-          const validDeletions = {};
-          for (const [rawCol, rawIds] of Object.entries(body.deletedIds)) {
-            const colKey = resolveCollectionKey(rawCol);
-            if (!colKey || colKey === "settings" || colKey === "weights") continue;
-            const delCheck = canSessionDeleteCollection(session, colKey);
-            if (!delCheck.ok) {
-              return json(request, env, { ok: false, error: delCheck.error }, 403);
-            }
-            const cleanIds = (Array.isArray(rawIds) ? rawIds : [rawIds])
-              .map((id) => String(id || "").trim())
-              .filter(Boolean);
-            if (cleanIds.length > 0) validDeletions[colKey] = cleanIds;
-          }
-          if (Object.keys(validDeletions).length > 0) {
-            await addTombstones(env, validDeletions, { skipVersionBump: true });
-          }
-        }
-
-        const tombstones = await readTombstones(env);
-        const writeEntries = [];
-        const changedSpDocsToMirror = [];
-        const options = {
-          replaceSettings: body?.replaceSettings === true,
-          clearFields: body?.clearFields,
-          allowEmpty: body?.allowEmpty === true || body?.deleteEmpty === true || body?.forceReplace === true,
-          deleteEmpty: body?.deleteEmpty === true,
-          tombstones,
-        };
-
-        for (const key of STATE_KEYS) {
-          if (!Object.prototype.hasOwnProperty.call(incoming, key)) continue;
-          const rawValue = incoming[key];
-          if (rawValue === undefined) continue;
-
-          const writeCheck = canSessionWriteCollection(session, key);
-          if (!writeCheck.ok) {
-            return json(request, env, { ok: false, error: writeCheck.error }, 403);
-          }
-
-          if (key === "settings") {
-            if (!rawValue || typeof rawValue !== "object" || Array.isArray(rawValue)) {
-              return json(request, env, { ok: false, error: "Format settings harus berupa objek." }, 400);
-            }
-            const existingSettings = (await readCol(env, "settings")) || {};
-            writeEntries.push([key, mergeSettings(existingSettings, rawValue, options)]);
-            continue;
-          }
-
-          if (key === "users") {
-            const existingUsers = (await readCol(env, "users")) || [];
-            const valid = validateUsersMutationBySession(rawValue, existingUsers, session);
-            if (!valid.ok) {
-              return json(request, env, { ok: false, error: valid.error }, 403);
-            }
-            const cleanIncoming = filterOutTombstonedItems(key, rawValue, tombstones);
-            const mergedUsers = await mergeUsersWithExisting(existingUsers, cleanIncoming);
-            writeEntries.push([key, mergedUsers]);
-            continue;
-          }
-
-          if (key === "notifications") {
-            if (!Array.isArray(rawValue)) {
-              return json(request, env, { ok: false, error: "Format notifications harus berupa array." }, 400);
-            }
-            const existingNotifs = (await readCol(env, "notifications")) || [];
-            writeEntries.push([
-              key,
-              mergeNotificationsCollection(existingNotifs, rawValue, session, request.method, tombstones),
-            ]);
-            continue;
-          }
-
-          if (BRANCH_SCOPED_KEYS.has(key)) {
-            if (!Array.isArray(rawValue)) {
-              return json(request, env, { ok: false, error: `Format koleksi "${key}" harus berupa array.` }, 400);
-            }
-            const existingCol = (await readCol(env, key)) || [];
-            const mergedCol = mergeBranchScopedCollection(key, existingCol, rawValue, session, request.method, options);
-            writeEntries.push([key, mergedCol]);
-
-            if (key === "spDocs" && Array.isArray(mergedCol)) {
-              const prevMap = new Map();
-              for (const item of Array.isArray(existingCol) ? existingCol : []) {
-                if (item && item.id) prevMap.set(String(item.id), item);
-              }
-              for (const doc of mergedCol) {
-                if (!doc || !doc.id) continue;
-                const prevDoc = prevMap.get(String(doc.id));
-                const changed =
-                  !prevDoc ||
-                  prevDoc.fileId !== doc.fileId ||
-                  prevDoc.viewUrl !== doc.viewUrl ||
-                  prevDoc.docNumber !== doc.docNumber ||
-                  prevDoc.status !== doc.status ||
-                  prevDoc.verificationStatus !== doc.verificationStatus;
-                if (changed) {
-                  changedSpDocsToMirror.push(doc);
-                }
-              }
-            }
-            continue;
-          }
-
-          if (key === "weights") {
-            if (!rawValue || typeof rawValue !== "object" || Array.isArray(rawValue)) {
-              return json(request, env, { ok: false, error: "Format weights harus berupa objek." }, 400);
-            }
-            const existingWeights = (await readCol(env, "weights")) || {};
-            writeEntries.push([key, request.method === "PATCH" ? { ...existingWeights, ...rawValue } : rawValue]);
-            continue;
-          }
-
-          if (!Array.isArray(rawValue)) {
-            return json(request, env, { ok: false, error: `Format koleksi "${key}" harus berupa array.` }, 400);
-          }
-          const cleanArr = filterOutTombstonedItems(key, rawValue, tombstones);
-          writeEntries.push([key, cleanArr]);
-        }
-
-        const writeResult = await writeMultipleCols(env, writeEntries);
-
-        if (changedSpDocsToMirror.length > 0) {
-          for (const doc of changedSpDocsToMirror.slice(0, 10)) {
-            const mirrorRecord = buildSpMirrorRecord(doc);
-            if (mirrorRecord) {
-              scheduleBackgroundTask(
-                ctx,
-                mirrorToSheet(env, {
-                  action: "sync_sp_doc",
-                  record: mirrorRecord,
-                })
-              );
-            }
-          }
-        }
-
+        const [state, deletedIds] = await Promise.all([
+          buildStatePayload(env, session),
+          readTombstones(env),
+        ]);
         return json(
           request,
           env,
           {
             ok: true,
-            version: writeResult.version,
-            updatedAt: writeResult.updatedAt,
-            savedKeys: writeResult.savedKeys,
+            version: meta.version,
+            updatedAt: meta.updatedAt,
+            state,
+            deletedIds,
           },
           200,
           {
-            "Cache-Control": "no-store",
-            ETag: `"v-${writeResult.version}"`,
-            "X-State-Version": writeResult.version,
-            "X-State-Updated-At": writeResult.updatedAt,
+            ETag: etag,
+            "Cache-Control": "private, no-cache",
+            "X-State-Version": meta.version,
+            "X-State-Updated-At": meta.updatedAt,
           }
         );
       }
 
-      return json(request, env, { ok: false, error: "Endpoint tidak ditemukan." }, 404);
+      // 4c. Write State (POST / PUT / PATCH) & Layout Aliases
+      const isStateWrite =
+        (pathname === "/api/state" || LAYOUT_PATHS.has(pathname)) &&
+        ["POST", "PUT", "PATCH"].includes(request.method);
+
+      if (isStateWrite) {
+        const session = await getSession(request, env);
+        if (!session) {
+          return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
+        }
+        const body = await request.json().catch(() => null);
+        if (!body || typeof body !== "object") {
+          return json(request, env, { ok: false, error: "Payload JSON tidak valid." }, 400);
+        }
+        const incomingState = body.state && typeof body.state === "object" ? body.state : body;
+        const allowEmpty = Boolean(body.allowEmpty || body.deleteEmpty);
+        const clearFields = Array.isArray(body.clearFields) ? body.clearFields : [];
+
+        const toWrite = [];
+        for (const key of STATE_KEYS) {
+          if (!Object.prototype.hasOwnProperty.call(incomingState, key)) continue;
+          if (ADMIN_ONLY_KEYS.has(key) && !isAdmin(session)) {
+            return json(request, env, { ok: false, error: `Akses ditolak (403) untuk ${key}.` }, 403);
+          }
+          const writeCheck = canSessionWriteCollection(session, key);
+          if (!writeCheck.ok) {
+            return json(request, env, { ok: false, error: writeCheck.error }, 403);
+          }
+
+          const existing = await readCol(env, key);
+          let nextVal = incomingState[key];
+
+          if (key === "users") {
+            const checkUsers = validateUsersMutationBySession(nextVal, existing, session);
+            if (!checkUsers.ok) {
+              return json(request, env, { ok: false, error: checkUsers.error }, 403);
+            }
+            const prevList = Array.isArray(existing) ? existing : [];
+            const prevById = new Map(prevList.map((u) => [String(u?.id || ""), u]));
+            nextVal = (Array.isArray(nextVal) ? nextVal : []).map((u) => {
+              const prev = prevById.get(String(u?.id || ""));
+              if (!u?.password && !u?.passwordHash && prev?.passwordHash) {
+                return { ...prev, ...u, passwordHash: prev.passwordHash };
+              }
+              return u;
+            });
+          } else if (key === "settings") {
+            nextVal = mergeSettings(existing, nextVal, {
+              replaceSettings: Boolean(body.replaceSettings),
+              clearFields,
+            });
+          } else if (BRANCH_SCOPED_KEYS.has(key)) {
+            nextVal = mergeBranchScopedCollection(key, existing, nextVal, session, request.method, {
+              allowEmpty,
+            });
+          }
+
+          toWrite.push([key, nextVal]);
+        }
+
+        const result = await writeMultipleCols(env, toWrite);
+        return json(request, env, {
+          ok: true,
+          version: result.version,
+          updatedAt: result.updatedAt,
+          savedKeys: result.savedKeys,
+        });
+      }
+
+      // 4d. Anti-Zombie Delete Satuan: DELETE /api/collections/:collection/:id
+      const delMatch = pathname.match(/^\/api\/collections\/([^/]+)\/([^/]+)$/);
+      if (delMatch && request.method === "DELETE") {
+        const session = await getSession(request, env);
+        if (!session) {
+          return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
+        }
+        const rawCol = safeDecodeParam(delMatch[1]).toLowerCase();
+        const collectionKey = VERIFICATION_TYPE_MAP[rawCol] || safeDecodeParam(delMatch[1]);
+        const targetId = safeDecodeParam(delMatch[2]);
+        if (!STATE_KEYS.includes(collectionKey) || collectionKey === "settings") {
+          return json(request, env, { ok: false, error: "Koleksi tidak valid." }, 400);
+        }
+        if (ADMIN_ONLY_KEYS.has(collectionKey) && !isAdmin(session)) {
+          return json(request, env, { ok: false, error: "Hanya Admin yang dapat menghapus data ini." }, 403);
+        }
+        const writeCheck = canSessionWriteCollection(session, collectionKey);
+        if (!writeCheck.ok) {
+          return json(request, env, { ok: false, error: writeCheck.error }, 403);
+        }
+
+        const list = Array.isArray(await readCol(env, collectionKey)) ? await readCol(env, collectionKey) : [];
+        const target = list.find((item) => String(item?.id || "") === targetId);
+        if (!target) {
+          return json(request, env, { ok: false, error: "Data tidak ditemukan." }, 404);
+        }
+        if (!isAdmin(session) && !scopesMatch(getRecordScopeId(target), session.scopeId)) {
+          return json(request, env, { ok: false, error: "Akses ditolak (403): Bukan milik unit Anda." }, 403);
+        }
+
+        const nextList = list.filter((item) => String(item?.id || "") !== targetId);
+        await writeCol(env, collectionKey, nextList, { skipVersionBump: true });
+        await addTombstone(env, collectionKey, targetId);
+        const meta = await bumpStateVersion(env);
+
+        return json(request, env, {
+          ok: true,
+          deletedId: targetId,
+          collection: collectionKey,
+          version: meta.version,
+          updatedAt: meta.updatedAt,
+        });
+      }
+
+      // 4e. Verifikasi Satuan Admin: POST/PATCH /api/verifications/:type/:id
+      const verMatch = pathname.match(/^\/api\/verifications\/([^/]+)\/([^/]+)$/);
+      if (verMatch && (request.method === "POST" || request.method === "PATCH")) {
+        const session = await getSession(request, env);
+        if (!session) {
+          return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
+        }
+        if (!isAdmin(session)) {
+          return json(request, env, { ok: false, error: "Hanya Admin/Super Admin yang dapat memverifikasi." }, 403);
+        }
+        const rawType = safeDecodeParam(verMatch[1]).toLowerCase();
+        const collectionKey = VERIFICATION_TYPE_MAP[rawType];
+        const targetId = safeDecodeParam(verMatch[2]);
+        if (!collectionKey) {
+          return json(request, env, { ok: false, error: "Tipe verifikasi tidak valid." }, 400);
+        }
+        const body = await request.json().catch(() => null);
+        const parsedAction = parseVerificationAction(body?.action || body?.status);
+        if (!parsedAction) {
+          return json(request, env, { ok: false, error: "Status/aksi verifikasi tidak valid." }, 400);
+        }
+
+        const list = Array.isArray(await readCol(env, collectionKey)) ? await readCol(env, collectionKey) : [];
+        const idx = list.findIndex((item) => String(item?.id || "") === targetId);
+        if (idx === -1) {
+          return json(request, env, { ok: false, error: "Data target tidak ditemukan." }, 404);
+        }
+
+        const nowIso = new Date().toISOString();
+        const note = String(body?.note || body?.reason || "").trim();
+        const updatedItem = {
+          ...list[idx],
+          status: parsedAction.status,
+          verificationStatus: parsedAction.verificationStatus,
+          spStatus: parsedAction.spStatus,
+          needsRevision: parsedAction.needsRevision,
+          verificationNote: note || undefined,
+          verifiedBy: session.username,
+          verifiedAt: nowIso,
+          updatedAt: nowIso,
+        };
+        const nextList = [...list];
+        nextList[idx] = updatedItem;
+        await writeCol(env, collectionKey, nextList, { skipVersionBump: true });
+
+        const targetUnitId = getRecordScopeId(updatedItem);
+        const prevNotifs = Array.isArray(await readCol(env, "notifications"))
+          ? await readCol(env, "notifications")
+          : [];
+        const notifItem = {
+          id: `verif-${collectionKey}-${targetId}-${Date.now()}`,
+          type: "verification",
+          collection: collectionKey,
+          recordId: targetId,
+          status: parsedAction.status,
+          targetUnitId: targetUnitId || undefined,
+          targetRole: targetUnitId ? undefined : "all",
+          title: `Verifikasi ${collectionKey}: ${parsedAction.label}`,
+          message: note
+            ? `${updatedItem.title || updatedItem.name || targetId} — ${note}`
+            : `${updatedItem.title || updatedItem.name || targetId} diperbarui menjadi ${parsedAction.label}.`,
+          createdAt: nowIso,
+          read: false,
+        };
+        await writeCol(env, "notifications", [notifItem, ...prevNotifs].slice(0, 200), {
+          skipVersionBump: true,
+        });
+
+        const meta = await bumpStateVersion(env);
+
+        // Mirror non-blocking ke Google Sheets via GAS (data pac)
+        if (ctx && typeof ctx.waitUntil === "function") {
+          ctx.waitUntil(
+            mirrorToSheet(env, "sync_verification", {
+              collection: collectionKey,
+              item: updatedItem,
+              notification: notifItem,
+            })
+          );
+        }
+
+        return json(request, env, {
+          ok: true,
+          version: meta.version,
+          updatedAt: meta.updatedAt,
+          item: updatedItem,
+          notification: notifItem,
+        });
+      }
+
+      // 5. Fallback API 404 (jangan pernah kembalikan HTML SPA untuk /api/*)
+      if (pathname.startsWith("/api/")) {
+        return json(request, env, { ok: false, error: "Endpoint API tidak ditemukan." }, 404);
+      }
+
+      return new Response("Not found", { status: 404 });
     } catch (err) {
       const status = Number(err?.status) || 500;
-      return json(request, env, { ok: false, error: err?.message || "Terjadi kesalahan server." }, status);
+      return json(request, env, { ok: false, error: err?.message || "Internal Worker Error" }, status);
     }
   },
 };
