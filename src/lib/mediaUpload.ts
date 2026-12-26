@@ -196,7 +196,7 @@ export async function uploadMediaFile(params: {
   file: File;
   folder: MediaFolder;
   entityId: string;
-  fetchWithAuth: (url: string, init?: RequestInit) => Promise<Response>;
+  fetchWithAuth?: (url: string, init?: RequestInit) => Promise<Response>;
   maxWidth?: number;
   quality?: number;
 }): Promise<UploadedMediaResult> {
@@ -223,8 +223,13 @@ export async function uploadMediaFile(params: {
   formData.append('folder', folder);
   formData.append('entityId', entityId || 'item');
 
-  const res = await fetchWithAuth('/api/media/upload', {
+  const requestFn =
+    fetchWithAuth ||
+    ((url: string, init?: RequestInit) => fetch(url, { ...init, credentials: 'include' }));
+
+  const res = await requestFn('/api/media/upload', {
     method: 'POST',
+    credentials: 'include',
     body: formData,
   });
 

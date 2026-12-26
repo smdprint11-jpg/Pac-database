@@ -138,12 +138,19 @@ function normalizeCanonicalRole(role) {
   return "operator_ranting";
 }
 
+function getSessionCanonicalRole(session) {
+  if (!session || typeof session !== "object") return "operator_ranting";
+  return normalizeCanonicalRole(session.canonicalRole || session.role);
+}
+
 function isSuperAdmin(session) {
-  return !!session && session.canonicalRole === "super_admin";
+  return !!session && getSessionCanonicalRole(session) === "super_admin";
 }
 
 function isAdmin(session) {
-  return !!session && (session.canonicalRole === "super_admin" || session.canonicalRole === "admin_pac");
+  if (!session) return false;
+  const role = getSessionCanonicalRole(session);
+  return role === "super_admin" || role === "admin_pac";
 }
 
 function isSessionReadOnly(session) {
@@ -2643,12 +2650,21 @@ export default {
       if (pathname === "/api/media/upload" && request.method === "POST") {
         const session = await getSession(request, env);
         if (!session) {
-          return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
+          return json(request, env, { ok: false, error: "Unauthorized" }, 401);
         }
         const gasUrl = String(env?.GAS_UPLOAD_URL || "").trim();
         const gasSecret = String(env?.GAS_UPLOAD_SECRET || "").trim();
         if (!gasUrl || !gasSecret || !isAllowedGasUrl(gasUrl)) {
-          return json(request, env, { ok: false, error: "GAS_UPLOAD_URL atau GAS_UPLOAD_SECRET belum valid." }, 503);
+          return json(
+            request,
+            env,
+            {
+              ok: false,
+              code: "GAS_CONFIG_INVALID",
+              error: "Konfigurasi upstream GAS_UPLOAD_URL atau GAS_UPLOAD_SECRET belum valid di server.",
+            },
+            503
+          );
         }
         let form;
         try {
@@ -2677,7 +2693,8 @@ export default {
           "application/pdf": "pdf",
         };
         const ext = extMap[mime];
-        const allowedExt = folder === "sp-docs" ? new Set(["pdf", "jpg", "png", "webp"]) : new Set(["webp", "jpg", "png"]);
+        const allowedExt =
+          folder === "sp-docs" ? new Set(["pdf", "jpg", "png", "webp"]) : new Set(["webp", "jpg", "png"]);
         if (!ext || !allowedExt.has(ext)) {
           return json(request, env, { ok: false, error: "Tipe file tidak diizinkan." }, 400);
         }
@@ -2691,31 +2708,112 @@ export default {
           binary += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
         }
         const scopePart = isAdmin(session) ? "shared" : slugifyId(session.scopeId || "unit") || "unit";
-        const gasRes = await fetch(gasUrl, {
-          method: "POST",
-          redirect: "follow",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            secret: gasSecret,
-            folder,
-            scopePart,
-            entityId,
-            filename: `${scopePart}-${entityId}-${Date.now()}.${ext}`,
-            mimeType: mime,
-            base64: btoa(binary),
-          }),
-        });
-        const gasData = await gasRes.json().catch(() => null);
-        if (!gasRes.ok || !gasData?.ok) {
-          return json(request, env, { ok: false, error: gasData?.error || "Gagal upload ke Google Drive." }, 502);
+        const safeFilename = `${scopePart}-${entityId}-${Date.now()}.${ext}`;
+
+        let gasRes;
+        try {
+          gasRes = await fetch(gasUrl, {
+            method: "POST",
+            redirect: "follow",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "upload_media",
+              secret: gasSecret,
+              folder,
+              scopePart,
+              entityId,
+              filename: safeFilename,
+              mimeType: mime,
+              base64: btoa(binary),
+            }),
+          });
+        } catch (fetchErr) {
+          return json(
+            request,
+            env,
+            {
+              ok: false,
+              code: "GAS_UPSTREAM_UNREACHABLE",
+              error: `Gagal menghubungi upstream Google Apps Script: ${fetchErr?.message || "network error"}`,
+            },
+            502
+          );
         }
+
+        const rawText = await gasRes.text().catch(() => "");
+        let gasData = null;
+        try {
+          gasData = rawText ? JSON.parse(rawText) : null;
+        } catch {
+          gasData = null;
+        }
+
+        if (!gasData || typeof gasData !== "object") {
+          const preview = rawText.replace(/\s+/g, " ").trim().slice(0, 160);
+          return json(
+            request,
+            env,
+            {
+              ok: false,
+              code: "GAS_UPSTREAM_INVALID_RESPONSE",
+              upstreamStatus: gasRes.status,
+              error: `Upstream GAS mengembalikan respons non-JSON (HTTP ${gasRes.status}). Pastikan Web App Apps Script di-deploy dengan akses publik ("Anyone") dan URL /exec benar.${preview ? ` Cuplikan: ${preview}` : ""}`,
+            },
+            502
+          );
+        }
+
+        if (!gasRes.ok || !gasData.ok) {
+          const upstreamErr = String(gasData.error || "").trim();
+          const isGasAuthErr =
+            /unauthorized|secret|401|forbidden/i.test(upstreamErr) || gasRes.status === 401 || gasRes.status === 403;
+          return json(
+            request,
+            env,
+            {
+              ok: false,
+              code: isGasAuthErr ? "GAS_UPSTREAM_UNAUTHORIZED" : "GAS_UPSTREAM_ERROR",
+              upstreamStatus: gasRes.status,
+              error: isGasAuthErr
+                ? `Upstream GAS menolak permintaan (${upstreamErr || `HTTP ${gasRes.status}`}). Periksa kecocokan secret GAS_UPLOAD_SECRET dan izin deploy Web App Apps Script.`
+                : upstreamErr
+                ? `Upstream GAS gagal (HTTP ${gasRes.status}): ${upstreamErr}`
+                : `Upstream GAS gagal menyimpan media ke Google Drive (HTTP ${gasRes.status}).`,
+            },
+            502
+          );
+        }
+
+        const fileId = String(gasData.fileId || "").trim();
+        const safeUrl = isSafeHttpUrl(gasData.url)
+          ? gasData.url
+          : fileId
+          ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w1280`
+          : "";
+        const safeViewUrl = isSafeHttpUrl(gasData.viewUrl)
+          ? gasData.viewUrl
+          : fileId
+          ? `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/view?usp=sharing`
+          : safeUrl;
+        const safeDownloadUrl = isSafeHttpUrl(gasData.downloadUrl)
+          ? gasData.downloadUrl
+          : fileId
+          ? `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`
+          : "";
+
         return json(request, env, {
           ok: true,
-          fileId: gasData.fileId,
-          url: gasData.url,
-          viewUrl: gasData.viewUrl,
-          downloadUrl: gasData.downloadUrl,
+          fileId,
+          url: safeUrl,
+          viewUrl: safeViewUrl,
+          downloadUrl: safeDownloadUrl,
+          name: String(gasData.name || file.name || safeFilename),
+          mimeType: String(gasData.mimeType || mime),
+          size: Number(gasData.size || file.size),
           folder,
+          scopePart,
+          visibility: folder === "sp-docs" ? "private" : "link_view",
+          uploadedAt: String(gasData.uploadedAt || new Date().toISOString()),
         });
       }
 

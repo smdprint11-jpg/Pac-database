@@ -115,15 +115,19 @@ export function normalizeCanonicalRole(role?: string | null): CanonicalRole {
   return 'operator_ranting';
 }
 
+export function getSessionCanonicalRole(session: ServerSession | null): CanonicalRole {
+  if (!session || typeof session !== 'object') return 'operator_ranting';
+  return normalizeCanonicalRole(session.canonicalRole || session.role);
+}
+
 export function isSuperAdminSession(session: ServerSession | null): boolean {
-  return !!session && session.canonicalRole === 'super_admin';
+  return !!session && getSessionCanonicalRole(session) === 'super_admin';
 }
 
 export function isAdminSession(session: ServerSession | null): boolean {
-  return (
-    !!session &&
-    (session.canonicalRole === 'super_admin' || session.canonicalRole === 'admin_pac')
-  );
+  if (!session) return false;
+  const role = getSessionCanonicalRole(session);
+  return role === 'super_admin' || role === 'admin_pac';
 }
 
 export function isBranchSession(session: ServerSession | null): boolean {
@@ -316,36 +320,56 @@ export function validateUsersMutationBySession(
 
 export const SESSION_COOKIE_NAME = 'pac_nu_session';
 
-function parseCookieValue(cookieHeader: string | null, name: string): string | null {
-  if (!cookieHeader) return null;
+function parseAllCookieValues(cookieHeader: string | null, name: string): string[] {
+  const values: string[] = [];
+  if (!cookieHeader) return values;
+  const seen = new Set<string>();
   const parts = cookieHeader.split(';');
   for (const part of parts) {
     const eqIdx = part.indexOf('=');
     if (eqIdx === -1) continue;
     const key = part.slice(0, eqIdx).trim();
     if (key === name) {
-      const val = part.slice(eqIdx + 1).trim();
+      const rawVal = part.slice(eqIdx + 1).trim();
+      let decoded = rawVal;
       try {
-        return decodeURIComponent(val) || null;
+        decoded = decodeURIComponent(rawVal);
       } catch {
-        return val || null;
+        decoded = rawVal;
+      }
+      if (decoded && !seen.has(decoded)) {
+        seen.add(decoded);
+        values.push(decoded);
       }
     }
   }
-  return null;
+  return values;
 }
 
-export function extractBearerToken(request: Request): string | null {
+export function extractBearerCandidates(request: Request): string[] {
+  const candidates: string[] = [];
+  const seen = new Set<string>();
   const authHeader = request.headers.get('Authorization') || '';
   if (authHeader.startsWith('Bearer ')) {
     const token = authHeader.slice(7).trim();
-    if (token.length > 0) return token;
+    if (token.length > 0 && !seen.has(token)) {
+      seen.add(token);
+      candidates.push(token);
+    }
   }
-  const cookieToken = parseCookieValue(request.headers.get('Cookie'), SESSION_COOKIE_NAME);
-  if (cookieToken && /^[a-f0-9]{32,128}$/i.test(cookieToken)) {
-    return cookieToken;
+  const cookieTokens = parseAllCookieValues(request.headers.get('Cookie'), SESSION_COOKIE_NAME);
+  for (const cookieToken of cookieTokens) {
+    if (/^[a-f0-9]{32,128}$/i.test(cookieToken) && !seen.has(cookieToken)) {
+      seen.add(cookieToken);
+      candidates.push(cookieToken);
+    }
   }
-  return null;
+  return candidates;
+}
+
+export function extractBearerToken(request: Request): string | null {
+  const candidates = extractBearerCandidates(request);
+  return candidates.length > 0 ? candidates[0] : null;
 }
 
 function isHttpsRequest(request: Request): boolean {
@@ -1013,8 +1037,7 @@ export async function createSession(
   return session;
 }
 
-export async function getSession(request: Request, env: Env): Promise<ServerSession | null> {
-  const token = extractBearerToken(request);
+async function readSessionByToken(token: string, env: Env): Promise<ServerSession | null> {
   if (!token) return null;
 
   let session: ServerSession | null = null;
@@ -1046,11 +1069,21 @@ export async function getSession(request: Request, env: Env): Promise<ServerSess
   }
 
   if (!session) return null;
-  if (new Date(session.expiresAt).getTime() <= Date.now()) {
+  if (!session.expiresAt || new Date(session.expiresAt).getTime() <= Date.now()) {
     await destroySession(token, env);
     return null;
   }
   return session;
+}
+
+export async function getSession(request: Request, env: Env): Promise<ServerSession | null> {
+  const candidates = extractBearerCandidates(request);
+  if (candidates.length === 0) return null;
+  for (const token of candidates) {
+    const session = await readSessionByToken(token, env);
+    if (session) return session;
+  }
+  return null;
 }
 
 export async function destroySession(token: string | null, env: Env): Promise<void> {

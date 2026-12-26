@@ -46,7 +46,7 @@ export async function onRequestPost(context: PagesContext) {
   const { request, env } = context;
   const session = await getSession(request, env);
   if (!session) {
-    return jsonResponse(request, { ok: false, error: 'Autentikasi diperlukan (401).' }, 401, env);
+    return jsonResponse(request, { ok: false, error: 'Unauthorized' }, 401, env);
   }
 
   const gasUrl = String(env.GAS_UPLOAD_URL || '').trim();
@@ -54,7 +54,11 @@ export async function onRequestPost(context: PagesContext) {
   if (!gasUrl || !gasSecret) {
     return jsonResponse(
       request,
-      { ok: false, error: 'GAS_UPLOAD_URL atau GAS_UPLOAD_SECRET belum diatur di server.' },
+      {
+        ok: false,
+        code: 'GAS_CONFIG_INVALID',
+        error: 'GAS_UPLOAD_URL atau GAS_UPLOAD_SECRET belum diatur di server.',
+      },
       503,
       env
     );
@@ -62,8 +66,12 @@ export async function onRequestPost(context: PagesContext) {
   if (!isAllowedGasUrl(gasUrl)) {
     return jsonResponse(
       request,
-      { ok: false, error: 'Konfigurasi GAS_UPLOAD_URL tidak valid (wajib HTTPS script.google.com).' },
-      500,
+      {
+        ok: false,
+        code: 'GAS_CONFIG_INVALID',
+        error: 'Konfigurasi GAS_UPLOAD_URL tidak valid (wajib HTTPS script.google.com).',
+      },
+      503,
       env
     );
   }
@@ -81,6 +89,9 @@ export async function onRequestPost(context: PagesContext) {
 
   if (!ALLOWED_FOLDERS.has(folder)) {
     return jsonResponse(request, { ok: false, error: 'Folder media tidak valid.' }, 400, env);
+  }
+  if ((folder === 'avatars' || folder === 'news') && !isAdminSession(session)) {
+    return jsonResponse(request, { ok: false, error: 'Akses upload ditolak (403).' }, 403, env);
   }
   if (!file || typeof (file as File).arrayBuffer !== 'function') {
     return jsonResponse(request, { ok: false, error: 'File wajib dikirim (field: file).' }, 400, env);
@@ -133,34 +144,74 @@ export async function onRequestPost(context: PagesContext) {
 
   const safeFilename = `${scopePart}-${entityId}-${Date.now()}.${ext}`;
 
-  const gasRes = await fetch(gasUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      secret: gasSecret,
-      folder,
-      scopePart,
-      entityId,
-      filename: safeFilename,
-      mimeType: mime,
-      base64,
-    }),
-  });
-
-  const rawText = await gasRes.text();
-  let gasData: any = null;
+  let gasRes: Response;
   try {
-    gasData = JSON.parse(rawText);
-  } catch {
-    gasData = null;
-  }
-
-  if (!gasRes.ok || !gasData?.ok) {
+    gasRes = await fetch(gasUrl, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'upload_media',
+        secret: gasSecret,
+        folder,
+        scopePart,
+        entityId,
+        filename: safeFilename,
+        mimeType: mime,
+        base64,
+      }),
+    });
+  } catch (fetchErr: any) {
     return jsonResponse(
       request,
       {
         ok: false,
-        error: gasData?.error || 'Gagal menyimpan file ke Google Drive (respons GAS tidak valid).',
+        code: 'GAS_UPSTREAM_UNREACHABLE',
+        error: `Gagal menghubungi upstream Google Apps Script: ${fetchErr?.message || 'network error'}`,
+      },
+      502,
+      env
+    );
+  }
+
+  const rawText = await gasRes.text().catch(() => '');
+  let gasData: any = null;
+  try {
+    gasData = rawText ? JSON.parse(rawText) : null;
+  } catch {
+    gasData = null;
+  }
+
+  if (!gasData || typeof gasData !== 'object') {
+    const preview = rawText.replace(/\s+/g, ' ').trim().slice(0, 160);
+    return jsonResponse(
+      request,
+      {
+        ok: false,
+        code: 'GAS_UPSTREAM_INVALID_RESPONSE',
+        upstreamStatus: gasRes.status,
+        error: `Upstream GAS mengembalikan respons non-JSON (HTTP ${gasRes.status}). Pastikan Web App Apps Script di-deploy dengan akses publik ("Anyone") dan URL /exec benar.${preview ? ` Cuplikan: ${preview}` : ''}`,
+      },
+      502,
+      env
+    );
+  }
+
+  if (!gasRes.ok || !gasData.ok) {
+    const upstreamErr = String(gasData.error || '').trim();
+    const isGasAuthErr =
+      /unauthorized|secret|401|forbidden/i.test(upstreamErr) || gasRes.status === 401 || gasRes.status === 403;
+    return jsonResponse(
+      request,
+      {
+        ok: false,
+        code: isGasAuthErr ? 'GAS_UPSTREAM_UNAUTHORIZED' : 'GAS_UPSTREAM_ERROR',
+        upstreamStatus: gasRes.status,
+        error: isGasAuthErr
+          ? `Upstream GAS menolak permintaan (${upstreamErr || `HTTP ${gasRes.status}`}). Periksa kecocokan secret GAS_UPLOAD_SECRET dan izin deploy Web App Apps Script.`
+          : upstreamErr
+          ? `Upstream GAS gagal (HTTP ${gasRes.status}): ${upstreamErr}`
+          : `Upstream GAS gagal menyimpan media ke Google Drive (HTTP ${gasRes.status}).`,
       },
       502,
       env
