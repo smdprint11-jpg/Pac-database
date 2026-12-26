@@ -180,37 +180,35 @@ export async function onRequestPost(context: PagesContext) {
     );
   }
 
-  const normalizedUsername = normalizeLoginIdentifier(body?.username ?? '');
+  const normalizedUsername = normalizeLoginIdentifier(body?.username ?? '').replace(/^@+/, '');
   const hasExplicitUsername = Boolean(normalizedUsername);
   const targetUsername = normalizedUsername || 'adminsuper';
   const storedUsers = await readCollection(env, 'users');
-  const users = Array.isArray(storedUsers) ? storedUsers : [];
+  const rawUsers = Array.isArray(storedUsers) ? storedUsers : [];
   const passwordHash = await hashPasswordPbkdf2(newPassword);
   const nowIso = new Date().toISOString();
 
-  let idx = -1;
-  if (users.length > 0) {
-    if (hasExplicitUsername) {
-      idx = users.findIndex(
-        (u: any) =>
-          normalizeCanonicalRole(u?.role) === 'super_admin' &&
-          (matchesUserRecord(u, targetUsername) ||
-            normalizeLoginIdentifier(u?.id ?? '') === targetUsername)
-      );
-      if (idx === -1) {
-        idx = users.findIndex(
-          (u: any) =>
-            matchesUserRecord(u, targetUsername) ||
-            normalizeLoginIdentifier(u?.id ?? '') === targetUsername
-        );
-      }
-    } else {
-      idx = users.findIndex((u: any) => normalizeCanonicalRole(u?.role) === 'super_admin');
-    }
+  const normUname = (v: unknown) => normalizeLoginIdentifier(v ?? '').replace(/^@+/, '');
+
+  const matchedEntries: Array<{ idx: number; user: any }> = [];
+  for (let i = 0; i < rawUsers.length; i++) {
+    const u = rawUsers[i];
+    if (!u || typeof u !== 'object') continue;
+    const uName = normUname(u.username);
+    const uId = normalizeLoginIdentifier(u.id ?? '');
+    const match =
+      (Boolean(uName) && uName === targetUsername) ||
+      (hasExplicitUsername && (uId === targetUsername || matchesUserRecord(u, targetUsername))) ||
+      (!hasExplicitUsername && normalizeCanonicalRole(u.role) === 'super_admin');
+    if (match) matchedEntries.push({ idx: i, user: u });
+  }
+  if (matchedEntries.length === 0 && !hasExplicitUsername) {
+    const defIdx = rawUsers.findIndex((u: any) => String(u?.id || '').trim() === 'user-superadmin');
+    if (defIdx !== -1) matchedEntries.push({ idx: defIdx, user: rawUsers[defIdx] });
   }
 
-  if (idx === -1) {
-    const hasDefaultId = users.some((u: any) => String(u?.id || '').trim() === 'user-superadmin');
+  if (matchedEntries.length === 0) {
+    const hasDefaultId = rawUsers.some((u: any) => String(u?.id || '').trim() === 'user-superadmin');
     const createdUser: any = {
       id: hasDefaultId ? `user-superadmin-${Date.now()}` : 'user-superadmin',
       username: targetUsername,
@@ -225,7 +223,7 @@ export async function onRequestPost(context: PagesContext) {
     delete createdUser.password;
     delete createdUser.password_hash;
 
-    const nextUsers = [...users, createdUser];
+    const nextUsers = [...rawUsers, createdUser];
     await writeCollection(env, 'users', nextUsers);
     await revokeUserSessions(env, String(createdUser.id));
 
@@ -237,6 +235,7 @@ export async function onRequestPost(context: PagesContext) {
         id: createdUser.id,
         username: createdUser.username,
         role: createdUser.role,
+        removedDuplicateIds: [],
         updatedAt: createdUser.passwordUpdatedAt,
         message: `Akun super_admin "${createdUser.username}" berhasil dibuat dan disimpan.`,
       },
@@ -245,35 +244,98 @@ export async function onRequestPost(context: PagesContext) {
     );
   }
 
-  const target = users[idx] && typeof users[idx] === 'object' ? users[idx] : {};
-  const resolvedId = String(target.id || '').trim() || 'user-superadmin';
+  const primaryEntry =
+    matchedEntries.find((m) => String(m.user?.id || '').trim() === 'user-superadmin') ||
+    matchedEntries.find((m) => normalizeCanonicalRole(m.user?.role) === 'super_admin') ||
+    matchedEntries[0];
+
+  const existingPrimary = primaryEntry.user && typeof primaryEntry.user === 'object' ? primaryEntry.user : {};
+  const metaKeys = [
+    'fullName',
+    'email',
+    'phone',
+    'avatar',
+    'scopeId',
+    'targetUnitId',
+    'targetUnitName',
+    'targetUnitType',
+    'unitPenugasan',
+    'createdAt',
+    'lastLogin',
+  ];
+  const mergedMeta: Record<string, any> = {};
+  for (const rec of [
+    existingPrimary,
+    ...matchedEntries.filter((m) => m !== primaryEntry).map((m) => m.user),
+  ]) {
+    if (!rec || typeof rec !== 'object') continue;
+    for (const k of metaKeys) {
+      if (
+        (mergedMeta[k] === undefined || mergedMeta[k] === null || mergedMeta[k] === '') &&
+        rec[k] !== undefined &&
+        rec[k] !== null &&
+        String(rec[k]).trim() !== ''
+      ) {
+        mergedMeta[k] = rec[k];
+      }
+    }
+  }
+
+  const resolvedId = String(existingPrimary.id || '').trim() || 'user-superadmin';
   const resolvedUsername = hasExplicitUsername
     ? targetUsername
-    : normalizeLoginIdentifier(target.username ?? '') || 'adminsuper';
+    : normUname(existingPrimary.username) || 'adminsuper';
+
+  const removedDuplicateIds: string[] = [];
+  for (const m of matchedEntries) {
+    if (m === primaryEntry) continue;
+    const dupId = String(m.user?.id || '').trim();
+    if (dupId && dupId !== resolvedId) removedDuplicateIds.push(dupId);
+  }
+
   const updatedUser: any = {
-    ...target,
+    ...existingPrimary,
+    ...mergedMeta,
     id: resolvedId,
     username: resolvedUsername,
-    passwordHash,
+    fullName:
+      String(body?.fullName || '').trim() ||
+      String(mergedMeta.fullName || existingPrimary.fullName || 'Super Admin PAC').trim(),
+    role: 'super_admin',
     isActive: true,
+    passwordHash,
     passwordUpdatedAt: nowIso,
     updatedAt: nowIso,
   };
-  if (
-    !updatedUser.role ||
-    normalizeCanonicalRole(updatedUser.role) === 'super_admin' ||
-    resolvedUsername === 'adminsuper' ||
-    resolvedId === 'user-superadmin'
-  ) {
-    updatedUser.role = 'super_admin';
-  }
   delete updatedUser.password;
   delete updatedUser.password_hash;
 
-  const nextUsers = [...users];
-  nextUsers[idx] = updatedUser;
+  const matchedIndices = new Set(matchedEntries.map((m) => m.idx));
+  const keptIds = new Set([resolvedId]);
+  const nextUsers: any[] = [];
+  for (let i = 0; i < rawUsers.length; i++) {
+    const cur = rawUsers[i];
+    if (i === primaryEntry.idx) {
+      nextUsers.push(updatedUser);
+      continue;
+    }
+    if (matchedIndices.has(i)) continue;
+    const curId = String(cur?.id || '').trim();
+    const curUser = normUname(cur?.username);
+    if (curUser && curUser === resolvedUsername) {
+      if (curId && curId !== resolvedId) removedDuplicateIds.push(curId);
+      continue;
+    }
+    if (curId && keptIds.has(curId)) continue;
+    if (curId) keptIds.add(curId);
+    nextUsers.push(cur);
+  }
+
   await writeCollection(env, 'users', nextUsers);
-  await revokeUserSessions(env, String(updatedUser.id));
+  await revokeUserSessions(env, resolvedId);
+  for (const dupId of removedDuplicateIds) {
+    await revokeUserSessions(env, dupId);
+  }
 
   return jsonResponse(
     request,
@@ -283,8 +345,12 @@ export async function onRequestPost(context: PagesContext) {
       id: updatedUser.id,
       username: updatedUser.username,
       role: updatedUser.role,
+      removedDuplicateIds,
       updatedAt: updatedUser.passwordUpdatedAt,
-      message: 'Password admin berhasil direset dan sesi lama telah dicabut.',
+      message:
+        removedDuplicateIds.length > 0
+          ? `Password admin berhasil direset, ${removedDuplicateIds.length} record duplikat digabung/dihapus, dan sesi lama telah dicabut.`
+          : 'Password admin berhasil direset dan sesi lama telah dicabut.',
     },
     200,
     env

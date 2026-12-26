@@ -220,18 +220,225 @@ function canSessionWriteCollection(session, collectionKey) {
   return { ok: true };
 }
 
+const VALID_USER_ROLES = new Set([
+  "super_admin",
+  "admin_pac",
+  "operator_ranting",
+  "user_ranting",
+  "user_pk",
+]);
+
+function normalizeAccountUsername(value) {
+  return String(value ?? "").trim().replace(/^@+/, "").toLowerCase();
+}
+
+function isBranchUserRole(role) {
+  const clean = String(role || "").trim().toLowerCase();
+  return clean === "operator_ranting" || clean === "user_ranting" || clean === "user_pk";
+}
+
+function resolveUnitAssignment(units, input, role, existingUser) {
+  const list = Array.isArray(units) ? units : [];
+  const hasUnitField =
+    Object.prototype.hasOwnProperty.call(input, "unitPenugasan") ||
+    Object.prototype.hasOwnProperty.call(input, "targetUnitId") ||
+    Object.prototype.hasOwnProperty.call(input, "scopeId") ||
+    Object.prototype.hasOwnProperty.call(input, "targetUnitName");
+
+  const rawUnitObj =
+    input.unitPenugasan && typeof input.unitPenugasan === "object" ? input.unitPenugasan : null;
+  const rawCandidate = hasUnitField
+    ? String(
+        rawUnitObj?.id ??
+          input.targetUnitId ??
+          input.scopeId ??
+          (typeof input.unitPenugasan === "string" ? input.unitPenugasan : "") ??
+          ""
+      ).trim()
+    : String(existingUser?.targetUnitId || existingUser?.scopeId || "").trim();
+
+  const rawNameCandidate = hasUnitField
+    ? String(rawUnitObj?.name ?? input.targetUnitName ?? "").trim()
+    : String(existingUser?.targetUnitName || existingUser?.unitPenugasan || "").trim();
+
+  const isGlobalCleared =
+    hasUnitField &&
+    (rawCandidate === "" || rawCandidate.toUpperCase() === "GLOBAL") &&
+    !rawNameCandidate;
+
+  if (isGlobalCleared) {
+    return {
+      cleared: true,
+      targetUnitId: undefined,
+      targetUnitName: undefined,
+      targetUnitType: undefined,
+      unitPenugasan: undefined,
+      scopeId: undefined,
+    };
+  }
+
+  let matchedUnit = null;
+  if (rawCandidate) {
+    matchedUnit = list.find(
+      (u) =>
+        String(u?.id || "").trim() === rawCandidate ||
+        String(u?.name || "").trim().toLowerCase() === rawCandidate.toLowerCase()
+    );
+  }
+  if (!matchedUnit && rawNameCandidate) {
+    matchedUnit = list.find(
+      (u) => String(u?.name || "").trim().toLowerCase() === rawNameCandidate.toLowerCase()
+    );
+  }
+
+  const finalUnitId = matchedUnit ? String(matchedUnit.id) : rawCandidate || undefined;
+  const finalUnitName =
+    matchedUnit?.name ||
+    rawNameCandidate ||
+    (typeof input.unitPenugasan === "string" && !matchedUnit ? input.unitPenugasan.trim() : "") ||
+    existingUser?.targetUnitName ||
+    undefined;
+  const finalUnitType = matchedUnit?.type || input.targetUnitType || rawUnitObj?.type || existingUser?.targetUnitType || undefined;
+
+  return {
+    cleared: false,
+    targetUnitId: finalUnitId,
+    targetUnitName: finalUnitName || undefined,
+    targetUnitType: finalUnitType,
+    unitPenugasan: finalUnitName || finalUnitId || undefined,
+    scopeId: isBranchUserRole(role) ? finalUnitId : undefined,
+  };
+}
+
+function validateSuperAdminSafety(users, target, nextRole, nextIsActive, session) {
+  const prevRole = normalizeCanonicalRole(target?.role);
+  if (prevRole !== "super_admin") return { ok: true };
+
+  const targetId = String(target?.id || "").trim();
+  const targetUser = normalizeAccountUsername(target?.username);
+  const sessionId = String(session?.userId || "").trim();
+  const sessionUser = normalizeAccountUsername(session?.username);
+  const isSelf =
+    (Boolean(targetId) && Boolean(sessionId) && targetId === sessionId) ||
+    (Boolean(targetUser) && Boolean(sessionUser) && targetUser === sessionUser);
+
+  const nextCanon = normalizeCanonicalRole(nextRole);
+  const isDemoting = nextCanon !== "super_admin";
+  const wasActive = target?.isActive !== false;
+  const isDeactivating = wasActive && nextIsActive === false;
+
+  if (isDemoting && isSelf) {
+    return {
+      ok: false,
+      status: 400,
+      code: "CANNOT_DEMOTE_SELF",
+      error: "Role akun Super Admin yang sedang aktif Anda gunakan tidak dapat diturunkan.",
+    };
+  }
+  if (isDeactivating && isSelf) {
+    return {
+      ok: false,
+      status: 400,
+      code: "CANNOT_DEACTIVATE_SELF",
+      error: "Akun yang sedang aktif Anda gunakan tidak dapat dinonaktifkan.",
+    };
+  }
+
+  const allSuper = users.filter((u) => normalizeCanonicalRole(u?.role) === "super_admin");
+  const activeSuper = allSuper.filter((u) => u?.isActive !== false);
+
+  if (isDemoting && (activeSuper.length <= 1 || allSuper.length <= 1) && wasActive) {
+    return {
+      ok: false,
+      status: 409,
+      code: "LAST_SUPER_ADMIN",
+      error: "Tidak dapat menurunkan role akun Super Admin terakhir. Minimal harus ada satu akun Super Admin aktif.",
+    };
+  }
+  if (isDemoting && allSuper.length <= 1) {
+    return {
+      ok: false,
+      status: 409,
+      code: "LAST_SUPER_ADMIN",
+      error: "Tidak dapat menurunkan role akun Super Admin terakhir. Minimal harus ada satu akun Super Admin.",
+    };
+  }
+  if (isDeactivating && activeSuper.length <= 1) {
+    return {
+      ok: false,
+      status: 409,
+      code: "LAST_SUPER_ADMIN",
+      error: "Tidak dapat menonaktifkan akun Super Admin terakhir. Minimal harus ada satu akun Super Admin aktif.",
+    };
+  }
+  return { ok: true };
+}
+
 function validateUsersMutationBySession(incomingUsers, existingUsers, session) {
-  if (isSuperAdmin(session)) return { ok: true };
-  if (!isAdmin(session) || !canSessionAccessTab(session, "user-management")) {
-    return { ok: false, error: "Akses ditolak (403): Anda tidak memiliki izin mengelola akun pengguna." };
-  }
   if (!Array.isArray(incomingUsers)) {
-    return { ok: false, error: "Format data pengguna tidak valid." };
+    return { ok: false, status: 400, error: "Format data pengguna tidak valid." };
   }
+
   const prevList = Array.isArray(existingUsers) ? existingUsers : [];
   const prevById = new Map();
   for (const prev of prevList) {
     if (prev && prev.id) prevById.set(String(prev.id), prev);
+  }
+
+  // Integritas global (berlaku untuk semua role termasuk super_admin)
+  const seenUsernames = new Map();
+  for (const u of incomingUsers) {
+    if (!u || typeof u !== "object") continue;
+    const normU = normalizeAccountUsername(u.username);
+    const uid = String(u.id || "").trim();
+    if (normU) {
+      const existingOwner = seenUsernames.get(normU);
+      if (existingOwner && existingOwner !== uid) {
+        return {
+          ok: false,
+          status: 409,
+          code: "DUPLICATE_USERNAME",
+          error: `Username "${normU}" duplikat. Gunakan username yang berbeda untuk setiap akun.`,
+        };
+      }
+      seenUsernames.set(normU, uid);
+    }
+  }
+
+  const incomingActiveSupers = incomingUsers.filter(
+    (u) => u && normalizeCanonicalRole(u.role) === "super_admin" && u.isActive !== false
+  );
+  const prevActiveSupers = prevList.filter(
+    (u) => u && normalizeCanonicalRole(u.role) === "super_admin" && u.isActive !== false
+  );
+  if (prevActiveSupers.length > 0 && incomingActiveSupers.length === 0) {
+    return {
+      ok: false,
+      status: 409,
+      code: "LAST_SUPER_ADMIN",
+      error: "Tidak dapat menurunkan role atau menonaktifkan akun Super Admin terakhir. Minimal harus ada satu akun Super Admin aktif.",
+    };
+  }
+
+  for (const u of incomingUsers) {
+    if (!u || typeof u !== "object") continue;
+    const uid = String(u.id || "").trim();
+    const prev = uid ? prevById.get(uid) : null;
+    if (prev && normalizeCanonicalRole(prev.role) === "super_admin") {
+      const safety = validateSuperAdminSafety(
+        prevList,
+        prev,
+        u.role ?? prev.role,
+        u.isActive !== undefined ? Boolean(u.isActive) : prev.isActive !== false,
+        session
+      );
+      if (!safety.ok) return safety;
+    }
+  }
+
+  if (isSuperAdmin(session)) return { ok: true };
+  if (!isAdmin(session) || !canSessionAccessTab(session, "user-management")) {
+    return { ok: false, status: 403, error: "Akses ditolak (403): Anda tidak memiliki izin mengelola akun pengguna." };
   }
   const incomingById = new Map();
   for (const u of incomingUsers) {
@@ -242,17 +449,17 @@ function validateUsersMutationBySession(incomingUsers, existingUsers, session) {
     const prevRole = prev ? normalizeCanonicalRole(prev.role) : null;
     const nextRole = normalizeCanonicalRole(u.role);
     if (nextRole === "super_admin" && prevRole !== "super_admin") {
-      return { ok: false, error: "Akses ditolak (403): Hanya Super Admin yang dapat menetapkan peran Super Admin." };
+      return { ok: false, status: 403, error: "Akses ditolak (403): Hanya Super Admin yang dapat menetapkan peran Super Admin." };
     }
     if (prev && prevRole === "super_admin") {
       const sameUser =
-        normalizeLoginIdentifier(prev.username) === normalizeLoginIdentifier(u.username) &&
+        normalizeAccountUsername(prev.username) === normalizeAccountUsername(u.username) &&
         String(prev.fullName || "") === String(u.fullName || "") &&
         nextRole === "super_admin" &&
         Boolean(prev.isActive) === Boolean(u.isActive) &&
         !(typeof u.password === "string" && u.password.trim());
       if (!sameUser) {
-        return { ok: false, error: "Akses ditolak (403): Hanya Super Admin yang dapat mengubah akun Super Admin." };
+        return { ok: false, status: 403, error: "Akses ditolak (403): Hanya Super Admin yang dapat mengubah akun Super Admin." };
       }
     }
     const prevRestricted = JSON.stringify(prev?.restrictedTabs || []);
@@ -267,12 +474,12 @@ function validateUsersMutationBySession(incomingUsers, existingUsers, session) {
         (Array.isArray(u.allowedTabs) && u.allowedTabs.length > 0) ||
         (u.permissions && Object.keys(u.permissions).length > 0);
     if (hasAccessFieldChange) {
-      return { ok: false, error: "Akses ditolak (403): Hanya Super Admin yang dapat mengatur pembatasan akses per akun." };
+      return { ok: false, status: 403, error: "Akses ditolak (403): Hanya Super Admin yang dapat mengatur pembatasan akses per akun." };
     }
   }
   for (const prev of prevList) {
     if (normalizeCanonicalRole(prev?.role) === "super_admin" && !incomingById.has(String(prev.id))) {
-      return { ok: false, error: "Akses ditolak (403): Akun Super Admin tidak dapat dihapus oleh Admin PAC." };
+      return { ok: false, status: 403, error: "Akses ditolak (403): Akun Super Admin tidak dapat dihapus oleh Admin PAC." };
     }
   }
   return { ok: true };
@@ -1743,37 +1950,78 @@ export default {
           if (newPassword.length < 6) {
             return json(request, env, { ok: false, error: "Password baru minimal 6 karakter." }, 400);
           }
-          const normalizedUsername = normalizeLoginIdentifier(body?.username);
+          const normalizedUsername = normalizeAccountUsername(body?.username);
           const hasExplicitUsername = Boolean(normalizedUsername);
           const targetUsername = normalizedUsername || "adminsuper";
           const storedUsers = await readCol(env, "users");
-          const users = Array.isArray(storedUsers) ? storedUsers : [];
+          const rawUsers = Array.isArray(storedUsers) ? storedUsers : [];
           const passwordHash = await hashPassword(newPassword);
           const nowIso = new Date().toISOString();
 
-          let idx = -1;
-          if (users.length > 0) {
-            if (hasExplicitUsername) {
-              idx = users.findIndex(
-                (u) =>
-                  normalizeCanonicalRole(u?.role) === "super_admin" &&
-                  (matchesUserRecord(u, targetUsername) ||
-                    normalizeLoginIdentifier(u?.id) === targetUsername)
-              );
-              if (idx === -1) {
-                idx = users.findIndex(
-                  (u) =>
-                    matchesUserRecord(u, targetUsername) ||
-                    normalizeLoginIdentifier(u?.id) === targetUsername
-                );
-              }
-            } else {
-              idx = users.findIndex((u) => normalizeCanonicalRole(u?.role) === "super_admin");
+          // Cari semua record yang cocok dengan targetUsername (cegah duplikasi @adminsuper ganda)
+          const matchesTarget = (u) => {
+            if (!u || typeof u !== "object") return false;
+            const uName = normalizeAccountUsername(u.username);
+            const uId = normalizeLoginIdentifier(u.id);
+            if (uName && uName === targetUsername) return true;
+            if (hasExplicitUsername && (uId === targetUsername || matchesUserRecord(u, targetUsername))) {
+              return true;
+            }
+            if (!hasExplicitUsername && normalizeCanonicalRole(u.role) === "super_admin") {
+              return true;
+            }
+            return false;
+          };
+
+          const matchedEntries = [];
+          for (let i = 0; i < rawUsers.length; i++) {
+            if (matchesTarget(rawUsers[i])) {
+              matchedEntries.push({ idx: i, user: rawUsers[i] });
             }
           }
 
-          if (idx === -1) {
-            const hasDefaultId = users.some(
+          // Jika belum ketemu, periksa juga fallback record dengan id === "user-superadmin"
+          if (matchedEntries.length === 0 && !hasExplicitUsername) {
+            const defIdx = rawUsers.findIndex((u) => String(u?.id || "").trim() === "user-superadmin");
+            if (defIdx !== -1) matchedEntries.push({ idx: defIdx, user: rawUsers[defIdx] });
+          }
+
+          const mergeNonEmptyFields = (records) => {
+            const merged = {};
+            const metaKeys = [
+              "fullName",
+              "email",
+              "phone",
+              "avatar",
+              "scopeId",
+              "targetUnitId",
+              "targetUnitName",
+              "targetUnitType",
+              "unitPenugasan",
+              "createdAt",
+              "lastLogin",
+            ];
+            for (const rec of records) {
+              if (!rec || typeof rec !== "object") continue;
+              for (const k of metaKeys) {
+                if (
+                  (merged[k] === undefined || merged[k] === null || merged[k] === "") &&
+                  rec[k] !== undefined &&
+                  rec[k] !== null &&
+                  String(rec[k]).trim() !== ""
+                ) {
+                  merged[k] = rec[k];
+                }
+              }
+            }
+            return merged;
+          };
+
+          const removedDuplicateIds = [];
+          const matchedIndices = new Set(matchedEntries.map((m) => m.idx));
+
+          if (matchedEntries.length === 0) {
+            const hasDefaultId = rawUsers.some(
               (u) => String(u?.id || "").trim() === "user-superadmin"
             );
             const createdUser = {
@@ -1790,7 +2038,7 @@ export default {
             delete createdUser.password;
             delete createdUser.password_hash;
 
-            const nextUsers = [...users, createdUser];
+            const nextUsers = [...rawUsers, createdUser];
             await writeCol(env, "users", nextUsers);
             await revokeUserSessions(env, createdUser.id);
 
@@ -1800,40 +2048,82 @@ export default {
               id: createdUser.id,
               username: createdUser.username,
               role: createdUser.role,
+              removedDuplicateIds: [],
               updatedAt: createdUser.passwordUpdatedAt,
               message: `Akun super_admin "${createdUser.username}" berhasil dibuat dan disimpan.`,
             });
           }
 
-          const existingUser = users[idx] && typeof users[idx] === "object" ? users[idx] : {};
-          const resolvedId = String(existingUser.id || "").trim() || "user-superadmin";
+          // Pilih 1 record utama (prioritas id "user-superadmin", lalu role super_admin, lalu pertama)
+          const primaryEntry =
+            matchedEntries.find((m) => String(m.user?.id || "").trim() === "user-superadmin") ||
+            matchedEntries.find((m) => normalizeCanonicalRole(m.user?.role) === "super_admin") ||
+            matchedEntries[0];
+
+          const existingPrimary = primaryEntry.user && typeof primaryEntry.user === "object" ? primaryEntry.user : {};
+          const mergedMeta = mergeNonEmptyFields([
+            existingPrimary,
+            ...matchedEntries.filter((m) => m !== primaryEntry).map((m) => m.user),
+          ]);
+
+          const resolvedId = String(existingPrimary.id || "").trim() || "user-superadmin";
           const resolvedUsername = hasExplicitUsername
             ? targetUsername
-            : normalizeLoginIdentifier(existingUser.username) || "adminsuper";
+            : normalizeAccountUsername(existingPrimary.username) || "adminsuper";
+
+          // Gabungkan & bersihkan duplikat yang punya username sama (atau match set)
+          for (const m of matchedEntries) {
+            if (m === primaryEntry) continue;
+            const dupId = String(m.user?.id || "").trim();
+            if (dupId && dupId !== resolvedId) {
+              removedDuplicateIds.push(dupId);
+            }
+          }
+
           const updatedUser = {
-            ...existingUser,
+            ...existingPrimary,
+            ...mergedMeta,
             id: resolvedId,
             username: resolvedUsername,
-            passwordHash,
+            fullName:
+              String(body?.fullName || "").trim() ||
+              String(mergedMeta.fullName || existingPrimary.fullName || "Super Admin PAC").trim(),
+            role: "super_admin",
             isActive: true,
+            passwordHash,
             passwordUpdatedAt: nowIso,
             updatedAt: nowIso,
           };
-          if (
-            !updatedUser.role ||
-            normalizeCanonicalRole(updatedUser.role) === "super_admin" ||
-            resolvedUsername === "adminsuper" ||
-            resolvedId === "user-superadmin"
-          ) {
-            updatedUser.role = "super_admin";
-          }
           delete updatedUser.password;
           delete updatedUser.password_hash;
 
-          const nextUsers = [...users];
-          nextUsers[idx] = updatedUser;
+          const keptIds = new Set([resolvedId]);
+          const nextUsers = [];
+          for (let i = 0; i < rawUsers.length; i++) {
+            const cur = rawUsers[i];
+            if (i === primaryEntry.idx) {
+              nextUsers.push(updatedUser);
+              continue;
+            }
+            if (matchedIndices.has(i)) continue;
+            const curId = String(cur?.id || "").trim();
+            const curUser = normalizeAccountUsername(cur?.username);
+            if (curUser && curUser === resolvedUsername) {
+              if (curId && curId !== resolvedId) removedDuplicateIds.push(curId);
+              continue;
+            }
+            if (curId && keptIds.has(curId)) {
+              continue;
+            }
+            if (curId) keptIds.add(curId);
+            nextUsers.push(cur);
+          }
+
           await writeCol(env, "users", nextUsers);
-          await revokeUserSessions(env, updatedUser.id);
+          await revokeUserSessions(env, resolvedId);
+          for (const dupId of removedDuplicateIds) {
+            await revokeUserSessions(env, dupId);
+          }
 
           return json(request, env, {
             ok: true,
@@ -1841,8 +2131,12 @@ export default {
             id: updatedUser.id,
             username: updatedUser.username,
             role: updatedUser.role,
+            removedDuplicateIds,
             updatedAt: updatedUser.passwordUpdatedAt,
-            message: "Password admin berhasil direset dan sesi lama telah dicabut.",
+            message:
+              removedDuplicateIds.length > 0
+                ? `Password admin berhasil direset, ${removedDuplicateIds.length} record duplikat digabung/dihapus, dan sesi lama telah dicabut.`
+                : "Password admin berhasil direset dan sesi lama telah dicabut.",
           });
         }
 
@@ -2083,7 +2377,12 @@ export default {
           if (key === "users") {
             const checkUsers = validateUsersMutationBySession(nextVal, existing, session);
             if (!checkUsers.ok) {
-              return json(request, env, { ok: false, error: checkUsers.error }, 403);
+              return json(
+                request,
+                env,
+                { ok: false, code: checkUsers.code, error: checkUsers.error },
+                checkUsers.status || 403
+              );
             }
             const prevList = Array.isArray(existing) ? existing : [];
             const prevById = new Map(prevList.map((u) => [String(u?.id || ""), u]));
@@ -2114,6 +2413,191 @@ export default {
           version: result.version,
           updatedAt: result.updatedAt,
           savedKeys: result.savedKeys,
+        });
+      }
+
+      // 4c-2. Update User Satuan: PUT/PATCH /api/users/:id
+      const userUpdateMatch = pathname.match(/^\/api\/users\/([^/]+)$/);
+      if (userUpdateMatch && (request.method === "PUT" || request.method === "PATCH")) {
+        const session = await getSession(request, env);
+        if (!session) {
+          return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
+        }
+        if (!isSuperAdmin(session) && (!isAdmin(session) || !canSessionAccessTab(session, "user-management"))) {
+          return json(
+            request,
+            env,
+            { ok: false, error: "Akses ditolak (403): Anda tidak memiliki izin mengelola akun pengguna." },
+            403
+          );
+        }
+
+        const targetId = safeDecodeParam(userUpdateMatch[1]).trim();
+        const body = await request.json().catch(() => null);
+        if (!body || typeof body !== "object") {
+          return json(request, env, { ok: false, error: "Format payload JSON tidak valid." }, 400);
+        }
+
+        const storedUsers = await readCol(env, "users");
+        const users = Array.isArray(storedUsers) ? storedUsers : [];
+        const idx = users.findIndex((u) => String(u?.id || "").trim() === targetId);
+        if (idx === -1) {
+          return json(request, env, { ok: false, error: "Akun pengguna tidak ditemukan." }, 404);
+        }
+
+        const existingUser = users[idx] && typeof users[idx] === "object" ? users[idx] : {};
+        const prevRoleRaw = String(existingUser.role || "user_ranting").trim().toLowerCase();
+        const prevRoleCanon = normalizeCanonicalRole(prevRoleRaw);
+        const callerIsSuper = isSuperAdmin(session);
+
+        if (!callerIsSuper && prevRoleCanon === "super_admin") {
+          return json(
+            request,
+            env,
+            { ok: false, error: "Akses ditolak (403): Hanya Super Admin yang dapat mengubah akun Super Admin." },
+            403
+          );
+        }
+
+        const hasRoleField = Object.prototype.hasOwnProperty.call(body, "role");
+        const nextRoleRaw = hasRoleField
+          ? String(body.role || "").trim().toLowerCase()
+          : prevRoleRaw;
+        if (!VALID_USER_ROLES.has(nextRoleRaw)) {
+          return json(request, env, { ok: false, error: `Role "${nextRoleRaw}" tidak valid.` }, 400);
+        }
+        if (!callerIsSuper && normalizeCanonicalRole(nextRoleRaw) === "super_admin") {
+          return json(
+            request,
+            env,
+            { ok: false, error: "Akses ditolak (403): Hanya Super Admin yang dapat menetapkan peran Super Admin." },
+            403
+          );
+        }
+
+        const nextIsActive =
+          body.isActive !== undefined ? Boolean(body.isActive) : existingUser.isActive !== false;
+
+        // Cegah penurunan role / penonaktifan akun super_admin terakhir atau akun aktif sendiri
+        const safety = validateSuperAdminSafety(users, existingUser, nextRoleRaw, nextIsActive, session);
+        if (!safety.ok) {
+          return json(
+            request,
+            env,
+            { ok: false, code: safety.code, error: safety.error },
+            safety.status || 409
+          );
+        }
+
+        // Validasi username unik
+        const nextUsername =
+          body.username !== undefined
+            ? normalizeAccountUsername(body.username)
+            : normalizeAccountUsername(existingUser.username);
+        if (!nextUsername) {
+          return json(request, env, { ok: false, error: "Username tidak boleh kosong." }, 400);
+        }
+        const dupUser = users.find(
+          (u, i) => i !== idx && normalizeAccountUsername(u?.username) === nextUsername
+        );
+        if (dupUser) {
+          return json(
+            request,
+            env,
+            {
+              ok: false,
+              code: "DUPLICATE_USERNAME",
+              error: `Username "${nextUsername}" sudah digunakan oleh akun lain (${dupUser.fullName || dupUser.id}).`,
+            },
+            409
+          );
+        }
+
+        const hasAccessChange =
+          body.allowedTabs !== undefined ||
+          body.restrictedTabs !== undefined ||
+          body.permissions !== undefined ||
+          body.accessNotes !== undefined;
+        if (hasAccessChange && !callerIsSuper) {
+          return json(
+            request,
+            env,
+            { ok: false, error: "Akses ditolak (403): Hanya Super Admin yang dapat mengatur pembatasan akses per akun." },
+            403
+          );
+        }
+
+        const units = await readCol(env, "units");
+        const unitInfo = resolveUnitAssignment(units, body, nextRoleRaw, existingUser);
+        if (isBranchUserRole(nextRoleRaw) && !unitInfo.targetUnitId) {
+          return json(
+            request,
+            env,
+            { ok: false, error: "Unit Penugasan / Ranting wajib dipilih untuk role Ranting/PK." },
+            400
+          );
+        }
+
+        const nowIso = new Date().toISOString();
+        const updatedUser = {
+          ...existingUser,
+          username: nextUsername,
+          fullName:
+            body.fullName !== undefined
+              ? String(body.fullName || "").trim() || existingUser.fullName || nextUsername
+              : existingUser.fullName,
+          role: nextRoleRaw,
+          isActive: nextIsActive,
+          email:
+            body.email !== undefined ? String(body.email || "").trim() || undefined : existingUser.email,
+          phone:
+            body.phone !== undefined ? String(body.phone || "").trim() || undefined : existingUser.phone,
+          scopeId: unitInfo.scopeId,
+          targetUnitId: unitInfo.targetUnitId,
+          targetUnitName: unitInfo.targetUnitName,
+          targetUnitType: unitInfo.targetUnitType,
+          unitPenugasan: unitInfo.unitPenugasan,
+          updatedAt: nowIso,
+        };
+
+        if (callerIsSuper) {
+          if (body.allowedTabs !== undefined) updatedUser.allowedTabs = body.allowedTabs;
+          if (body.restrictedTabs !== undefined) updatedUser.restrictedTabs = body.restrictedTabs;
+          if (body.permissions !== undefined) updatedUser.permissions = body.permissions;
+          if (body.accessNotes !== undefined) updatedUser.accessNotes = body.accessNotes;
+        }
+
+        let passwordChanged = false;
+        if (typeof body.password === "string" && body.password.trim().length > 0) {
+          const cleanPw = body.password.trim();
+          if (cleanPw.length < 4) {
+            return json(request, env, { ok: false, error: "Kata sandi minimal 4 karakter." }, 400);
+          }
+          updatedUser.passwordHash = await hashPassword(cleanPw);
+          updatedUser.passwordUpdatedAt = nowIso;
+          passwordChanged = true;
+        }
+        delete updatedUser.password;
+        delete updatedUser.password_hash;
+
+        const nextUsers = [...users];
+        nextUsers[idx] = updatedUser;
+        await writeCol(env, "users", nextUsers, { skipVersionBump: true });
+        const meta = await bumpStateVersion(env);
+
+        const isSelf =
+          String(updatedUser.id) === String(session.userId) ||
+          normalizeAccountUsername(updatedUser.username) === normalizeAccountUsername(session.username);
+        if (!isSelf && (passwordChanged || !nextIsActive || prevRoleRaw !== nextRoleRaw)) {
+          await revokeUserSessions(env, updatedUser.id);
+        }
+
+        return json(request, env, {
+          ok: true,
+          user: toSafeUser(updatedUser),
+          version: meta.version,
+          updatedAt: meta.updatedAt,
+          message: `Akun "${updatedUser.username}" berhasil diperbarui.`,
         });
       }
 

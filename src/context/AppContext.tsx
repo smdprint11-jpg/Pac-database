@@ -185,7 +185,10 @@ interface AppContextType {
 
   // Users
   addUser: (user: Omit<UserAccount, 'id' | 'createdAt'>) => void;
-  updateUser: (id: string, user: Partial<UserAccount>) => void;
+  updateUser: (
+    id: string,
+    user: Partial<UserAccount>
+  ) => Promise<{ ok: boolean; error?: string; message?: string; user?: UserAccount }>;
   updateUserAccess: (
     userId: string,
     accessPatch: {
@@ -3042,12 +3045,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     showToast(`Akun pengguna ${newUser.username} berhasil dibuat`, 'success');
   };
 
-  const updateUser = (id: string, user: Partial<UserAccount>) => {
-    if (!ensureMutationAllowed('edit', 'user-management')) return;
+  const updateUser = async (
+    id: string,
+    user: Partial<UserAccount>
+  ): Promise<{ ok: boolean; error?: string; message?: string; user?: UserAccount }> => {
+    if (!ensureMutationAllowed('edit', 'user-management')) {
+      return { ok: false, error: 'Anda tidak memiliki izin untuk mengubah akun pengguna.' };
+    }
     const target = users.find((u) => u.id === id);
     if (!isSuperAdmin(currentUser) && (target?.role === 'super_admin' || user.role === 'super_admin')) {
-      showToast('Hanya Super Admin yang dapat mengubah akun Super Admin', 'error');
-      return;
+      const msg = 'Hanya Super Admin yang dapat mengubah akun Super Admin.';
+      showToast(msg, 'error');
+      return { ok: false, error: msg };
     }
     const sanitizedPatch = { ...user };
     if (!isSuperAdmin(currentUser)) {
@@ -3056,11 +3065,49 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       delete sanitizedPatch.permissions;
       delete sanitizedPatch.accessNotes;
     }
-    setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, ...sanitizedPatch } : u)));
-    if (currentUser?.id === id) {
-      setCurrentUser((prev) => (prev ? { ...prev, ...sanitizedPatch } : null));
+
+    try {
+      const res = await fetchWithAuth(`/api/users/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(sanitizedPatch),
+      });
+      const contentType = res.headers.get('content-type') || '';
+      const payload = contentType.includes('application/json')
+        ? await res.json().catch(() => null)
+        : null;
+      if (!res.ok || !payload?.ok) {
+        const errMsg =
+          payload?.error ||
+          `Gagal memperbarui akun pengguna (HTTP ${res.status}).`;
+        showToast(errMsg, 'error');
+        return { ok: false, error: errMsg };
+      }
+
+      const savedUser: UserAccount = payload.user
+        ? { ...(target || {}), ...payload.user }
+        : { ...(target as UserAccount), ...sanitizedPatch, id };
+      const nextUsers = users.map((u) => (u.id === id ? savedUser : u));
+      lastRemoteRef.current['users'] = nextUsers;
+      setUsers(nextUsers);
+
+      if (currentUser?.id === id) {
+        setCurrentUser((prev) => (prev ? { ...prev, ...savedUser } : null));
+      }
+      if (payload.version) {
+        commitVersion(String(payload.version), {
+          stateEtag: '',
+          updatedAt: String(payload.updatedAt || new Date().toISOString()),
+        });
+      }
+      const okMsg = payload.message || 'Data akun pengguna berhasil diperbarui.';
+      showToast(okMsg, 'success');
+      return { ok: true, message: okMsg, user: savedUser };
+    } catch (err: any) {
+      const errMsg = err?.message || 'Koneksi terputus saat menyimpan akun pengguna.';
+      showToast(errMsg, 'error');
+      return { ok: false, error: errMsg };
     }
-    showToast('Data akun pengguna berhasil diperbarui', 'success');
   };
 
   const updateUserAccess = (

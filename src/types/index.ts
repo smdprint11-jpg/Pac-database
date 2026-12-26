@@ -41,6 +41,7 @@ export interface UserAccount {
   targetUnitId?: string; // Backward-compatible alias for scopeId
   targetUnitName?: string;
   targetUnitType?: UnitType;
+  unitPenugasan?: string;
   email?: string;
   phone?: string;
   avatar?: string;

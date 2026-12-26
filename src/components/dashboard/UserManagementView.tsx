@@ -69,6 +69,13 @@ export const UserManagementView: React.FC = () => {
   const [accessScopeUnitId, setAccessScopeUnitId] = useState('');
   const [accessNotes, setAccessNotes] = useState('');
 
+  // Feedback & saving state inside Add/Edit modal
+  const [modalFeedback, setModalFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [isSavingUser, setIsSavingUser] = useState(false);
+
   // Form state
   const [formData, setFormData] = useState({
     username: '',
@@ -93,6 +100,8 @@ export const UserManagementView: React.FC = () => {
 
   const handleOpenAdd = () => {
     setSelectedUser(null);
+    setModalFeedback(null);
+    setIsSavingUser(false);
     setFormData({
       username: '',
       fullName: '',
@@ -112,14 +121,17 @@ export const UserManagementView: React.FC = () => {
       return;
     }
     setSelectedUser(user);
+    setModalFeedback(null);
+    setIsSavingUser(false);
+    const isGlobal = user.role === 'super_admin' || user.role === 'admin_pac';
     setFormData({
       username: user.username,
       fullName: user.fullName,
       role: user.role,
-      targetUnitId: user.scopeId || user.targetUnitId || units[0]?.id || '',
+      targetUnitId: user.scopeId || user.targetUnitId || (isGlobal ? '' : units[0]?.id || ''),
       email: user.email || '',
       phone: user.phone || '',
-      password: user.password || '',
+      password: '',
       isActive: user.isActive,
     });
     setIsModalOpen(true);
@@ -288,45 +300,106 @@ export const UserManagementView: React.FC = () => {
     setNewPasswordValue(`${randPrefix}${randNum}`);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setModalFeedback(null);
+
+    const cleanUsername = formData.username.trim().replace(/^@+/, '').toLowerCase();
+    if (!cleanUsername) {
+      setModalFeedback({ type: 'error', message: 'Username tidak boleh kosong.' });
+      return;
+    }
+
+    const isBranch =
+      formData.role === 'operator_ranting' ||
+      formData.role === 'user_ranting' ||
+      formData.role === 'user_pk';
     const assignedUnit = units.find((u) => u.id === formData.targetUnitId);
+    if (isBranch && !assignedUnit) {
+      setModalFeedback({
+        type: 'error',
+        message: 'Unit Penugasan / Ranting wajib dipilih untuk role Ranting atau PK.',
+      });
+      return;
+    }
+
+    const payload: Partial<UserAccount> = {
+      username: cleanUsername,
+      fullName: formData.fullName.trim(),
+      role: formData.role,
+      email: formData.email.trim(),
+      phone: formData.phone.trim(),
+      isActive: formData.isActive,
+      scopeId: isBranch ? assignedUnit?.id || formData.targetUnitId : undefined,
+      targetUnitId: assignedUnit?.id || (formData.targetUnitId ? formData.targetUnitId : ''),
+      targetUnitName: assignedUnit?.name || '',
+      targetUnitType: assignedUnit?.type,
+      unitPenugasan: assignedUnit?.name || '',
+    };
+    if (formData.password.trim()) {
+      payload.password = formData.password.trim();
+    }
 
     if (selectedUser) {
-      updateUser(selectedUser.id, {
-        ...formData,
-        scopeId:
-          formData.role === 'operator_ranting' ||
-          formData.role === 'user_ranting' ||
-          formData.role === 'user_pk'
-            ? formData.targetUnitId
-            : undefined,
-        targetUnitName: assignedUnit?.name,
-        targetUnitType: assignedUnit?.type,
-      });
+      setIsSavingUser(true);
+      try {
+        const res = await updateUser(selectedUser.id, payload);
+        if (!res.ok) {
+          setModalFeedback({
+            type: 'error',
+            message: res.error || 'Gagal memperbarui akun pengguna.',
+          });
+          return;
+        }
+        setModalFeedback({
+          type: 'success',
+          message: res.message || `Akun "${cleanUsername}" berhasil diperbarui.`,
+        });
+        setTimeout(() => {
+          setIsModalOpen(false);
+          setModalFeedback(null);
+        }, 850);
+      } finally {
+        setIsSavingUser(false);
+      }
     } else {
+      const dup = users.some(
+        (u) => u.username.trim().replace(/^@+/, '').toLowerCase() === cleanUsername
+      );
+      if (dup) {
+        setModalFeedback({
+          type: 'error',
+          message: `Username "${cleanUsername}" sudah digunakan oleh akun lain.`,
+        });
+        return;
+      }
       addUser({
         ...formData,
-        scopeId:
-          formData.role === 'operator_ranting' ||
-          formData.role === 'user_ranting' ||
-          formData.role === 'user_pk'
-            ? formData.targetUnitId
-            : undefined,
+        username: cleanUsername,
+        fullName: formData.fullName.trim(),
+        scopeId: isBranch ? assignedUnit?.id || formData.targetUnitId : undefined,
+        targetUnitId: assignedUnit?.id || undefined,
         targetUnitName: assignedUnit?.name,
         targetUnitType: assignedUnit?.type,
+        unitPenugasan: assignedUnit?.name,
       });
+      setModalFeedback({
+        type: 'success',
+        message: `Akun "${cleanUsername}" berhasil dibuat.`,
+      });
+      setTimeout(() => {
+        setIsModalOpen(false);
+        setModalFeedback(null);
+      }, 650);
     }
-    setIsModalOpen(false);
   };
 
-  const handleToggleStatus = (user: UserAccount) => {
+  const handleToggleStatus = async (user: UserAccount) => {
     if (user.role === 'super_admin' && !callerIsSuperAdmin) {
       showToast('Hanya Super Admin yang dapat mengubah status akun Super Admin.', 'error');
       return;
     }
-    updateUser(user.id, { isActive: !user.isActive });
-    showToast(`Status akun ${user.username} diubah`, 'info');
+    await updateUser(user.id, { isActive: !user.isActive });
   };
 
   const renderAccessSummary = (user: UserAccount) => {
@@ -502,7 +575,7 @@ export const UserManagementView: React.FC = () => {
                       </span>
                     </td>
                     <td className="py-3 px-4 text-slate-700">
-                      {user.targetUnitName || <span className="text-slate-400 italic">Akses Global PAC</span>}
+                      {user.targetUnitName || user.unitPenugasan || <span className="text-slate-400 italic">Akses Global PAC</span>}
                     </td>
                     <td className="py-3 px-4">{renderAccessSummary(user)}</td>
                     <td className="py-3 px-4">
@@ -589,12 +662,32 @@ export const UserManagementView: React.FC = () => {
       {/* Modal Add / Edit User */}
       <Modal
         isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
+        onClose={() => {
+          setIsModalOpen(false);
+          setModalFeedback(null);
+        }}
         title={selectedUser ? 'Edit Akun Pengguna' : 'Buat Akun Pengguna Baru'}
-        subtitle="Kelola kredensial login pimpinan ranting dan komisariat"
+        subtitle="Kelola kredensial login, role, dan unit penugasan pimpinan"
         maxWidth="md"
       >
         <form onSubmit={handleSave} className="space-y-4">
+          {modalFeedback && (
+            <div
+              role={modalFeedback.type === 'error' ? 'alert' : 'status'}
+              className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 text-xs font-medium ${
+                modalFeedback.type === 'error'
+                  ? 'border-rose-200 bg-rose-50 text-rose-800'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              }`}
+            >
+              {modalFeedback.type === 'error' ? (
+                <XCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              )}
+              <span className="leading-snug">{modalFeedback.message}</span>
+            </div>
+          )}
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
               Nama Lengkap Pengguna / Operator *
@@ -629,7 +722,21 @@ export const UserManagementView: React.FC = () => {
             </label>
             <select
               value={formData.role}
-              onChange={(e) => setFormData({ ...formData, role: e.target.value as UserRole })}
+              onChange={(e) => {
+                const nextRole = e.target.value as UserRole;
+                const nextIsBranch =
+                  nextRole === 'operator_ranting' ||
+                  nextRole === 'user_ranting' ||
+                  nextRole === 'user_pk';
+                setFormData((prev) => ({
+                  ...prev,
+                  role: nextRole,
+                  targetUnitId:
+                    nextIsBranch && !prev.targetUnitId
+                      ? units[0]?.id || ''
+                      : prev.targetUnitId,
+                }));
+              }}
               className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 font-semibold"
             >
               <option value="operator_ranting">Operator Ranting (Terkunci ke scopeId Ranting)</option>
@@ -642,26 +749,38 @@ export const UserManagementView: React.FC = () => {
             </select>
           </div>
 
-          {(formData.role === 'operator_ranting' ||
-            formData.role === 'user_ranting' ||
-            formData.role === 'user_pk') && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Tautkan ke Pangkalan Ranting / PK *
-              </label>
-              <select
-                value={formData.targetUnitId}
-                onChange={(e) => setFormData({ ...formData, targetUnitId: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
-              >
-                {units.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name} ({u.type})
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Unit Penugasan / Ranting{' '}
+              {(formData.role === 'operator_ranting' ||
+                formData.role === 'user_ranting' ||
+                formData.role === 'user_pk') && <span className="text-rose-600">*</span>}
+            </label>
+            <select
+              value={formData.targetUnitId}
+              onChange={(e) => setFormData({ ...formData, targetUnitId: e.target.value })}
+              required={
+                formData.role === 'operator_ranting' ||
+                formData.role === 'user_ranting' ||
+                formData.role === 'user_pk'
+              }
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 bg-white"
+            >
+              {(formData.role === 'super_admin' || formData.role === 'admin_pac') && (
+                <option value="">Akses Global PAC (Tanpa Unit Spesifik)</option>
+              )}
+              {units.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name} ({u.type})
+                </option>
+              ))}
+            </select>
+            <p className="text-[10px] text-slate-500 mt-1">
+              {formData.role === 'super_admin' || formData.role === 'admin_pac'
+                ? 'Opsional untuk Admin PAC / Super Admin. Kosongkan untuk akses global PAC.'
+                : 'Akun operator akan dikunci ke data milik unit yang dipilih.'}
+            </p>
+          </div>
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Alamat Email</label>
@@ -703,16 +822,21 @@ export const UserManagementView: React.FC = () => {
           <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => setIsModalOpen(false)}
-              className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              disabled={isSavingUser}
+              onClick={() => {
+                setIsModalOpen(false);
+                setModalFeedback(null);
+              }}
+              className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer disabled:opacity-60"
             >
               Batal
             </button>
             <button
               type="submit"
-              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+              disabled={isSavingUser}
+              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-60"
             >
-              Simpan Akun
+              {isSavingUser ? 'Menyimpan...' : 'Simpan Akun'}
             </button>
           </div>
         </form>
