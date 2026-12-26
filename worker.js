@@ -1743,62 +1743,88 @@ export default {
           if (newPassword.length < 6) {
             return json(request, env, { ok: false, error: "Password baru minimal 6 karakter." }, 400);
           }
-          const rawUsername = String(body?.username ?? "").trim();
-          const targetIdentifier = normalizeLoginIdentifier(rawUsername);
+          const normalizedUsername = normalizeLoginIdentifier(body?.username);
+          const hasExplicitUsername = Boolean(normalizedUsername);
+          const targetUsername = normalizedUsername || "adminsuper";
           const storedUsers = await readCol(env, "users");
           const users = Array.isArray(storedUsers) ? storedUsers : [];
           const passwordHash = await hashPassword(newPassword);
           const nowIso = new Date().toISOString();
 
-          if (users.length === 0) {
-            const createdUsername = rawUsername || "adminsuper";
+          let idx = -1;
+          if (users.length > 0) {
+            if (hasExplicitUsername) {
+              idx = users.findIndex(
+                (u) =>
+                  normalizeCanonicalRole(u?.role) === "super_admin" &&
+                  (matchesUserRecord(u, targetUsername) ||
+                    normalizeLoginIdentifier(u?.id) === targetUsername)
+              );
+              if (idx === -1) {
+                idx = users.findIndex(
+                  (u) =>
+                    matchesUserRecord(u, targetUsername) ||
+                    normalizeLoginIdentifier(u?.id) === targetUsername
+                );
+              }
+            } else {
+              idx = users.findIndex((u) => normalizeCanonicalRole(u?.role) === "super_admin");
+            }
+          }
+
+          if (idx === -1) {
+            const hasDefaultId = users.some(
+              (u) => String(u?.id || "").trim() === "user-superadmin"
+            );
             const createdUser = {
-              id: `user-super-admin-${Date.now()}`,
-              username: createdUsername,
+              id: hasDefaultId ? `user-superadmin-${Date.now()}` : "user-superadmin",
+              username: targetUsername,
               fullName: String(body?.fullName || "Super Admin PAC").trim() || "Super Admin PAC",
               role: "super_admin",
               isActive: true,
               passwordHash,
+              passwordUpdatedAt: nowIso,
               createdAt: nowIso,
               updatedAt: nowIso,
             };
-            await writeCol(env, "users", [createdUser]);
+            delete createdUser.password;
+            delete createdUser.password_hash;
+
+            const nextUsers = [...users, createdUser];
+            await writeCol(env, "users", nextUsers);
+            await revokeUserSessions(env, createdUser.id);
+
             return json(request, env, {
               ok: true,
               created: true,
+              id: createdUser.id,
               username: createdUser.username,
-              message: `Akun super_admin "${createdUser.username}" berhasil dibuat.`,
+              role: createdUser.role,
+              updatedAt: createdUser.passwordUpdatedAt,
+              message: `Akun super_admin "${createdUser.username}" berhasil dibuat dan disimpan.`,
             });
           }
 
-          let idx = users.findIndex((u) => {
-            const isSuper = normalizeCanonicalRole(u?.role) === "super_admin";
-            if (!targetIdentifier) return isSuper;
-            return (
-              isSuper &&
-              (matchesUserRecord(u, targetIdentifier) ||
-                normalizeLoginIdentifier(u?.id) === targetIdentifier)
-            );
-          });
-          if (idx === -1 && targetIdentifier) {
-            idx = users.findIndex(
-              (u) =>
-                matchesUserRecord(u, targetIdentifier) ||
-                normalizeLoginIdentifier(u?.id) === targetIdentifier
-            );
-          }
-          if (idx === -1) {
-            return json(request, env, { ok: false, error: "Akun super_admin tidak ditemukan." }, 404);
-          }
-
           const existingUser = users[idx] && typeof users[idx] === "object" ? users[idx] : {};
+          const resolvedId = String(existingUser.id || "").trim() || "user-superadmin";
+          const resolvedUsername = hasExplicitUsername
+            ? targetUsername
+            : normalizeLoginIdentifier(existingUser.username) || "adminsuper";
           const updatedUser = {
             ...existingUser,
+            id: resolvedId,
+            username: resolvedUsername,
             passwordHash,
             isActive: true,
+            passwordUpdatedAt: nowIso,
             updatedAt: nowIso,
           };
-          if (!updatedUser.role || normalizeCanonicalRole(updatedUser.role) === "super_admin") {
+          if (
+            !updatedUser.role ||
+            normalizeCanonicalRole(updatedUser.role) === "super_admin" ||
+            resolvedUsername === "adminsuper" ||
+            resolvedId === "user-superadmin"
+          ) {
             updatedUser.role = "super_admin";
           }
           delete updatedUser.password;
@@ -1812,7 +1838,10 @@ export default {
           return json(request, env, {
             ok: true,
             created: false,
-            username: updatedUser.username || rawUsername || "adminsuper",
+            id: updatedUser.id,
+            username: updatedUser.username,
+            role: updatedUser.role,
+            updatedAt: updatedUser.passwordUpdatedAt,
             message: "Password admin berhasil direset dan sesi lama telah dicabut.",
           });
         }

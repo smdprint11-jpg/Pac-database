@@ -180,61 +180,91 @@ export async function onRequestPost(context: PagesContext) {
     );
   }
 
-  const rawUsername = String(body?.username ?? '').trim();
-  const targetIdentifier = normalizeLoginIdentifier(rawUsername);
+  const normalizedUsername = normalizeLoginIdentifier(body?.username ?? '');
+  const hasExplicitUsername = Boolean(normalizedUsername);
+  const targetUsername = normalizedUsername || 'adminsuper';
   const storedUsers = await readCollection(env, 'users');
   const users = Array.isArray(storedUsers) ? storedUsers : [];
   const passwordHash = await hashPasswordPbkdf2(newPassword);
   const nowIso = new Date().toISOString();
 
-  if (users.length === 0) {
-    const createdUsername = rawUsername || 'adminsuper';
-    const createdUser = {
-      id: `user-super-admin-${Date.now()}`,
-      username: createdUsername,
+  let idx = -1;
+  if (users.length > 0) {
+    if (hasExplicitUsername) {
+      idx = users.findIndex(
+        (u: any) =>
+          normalizeCanonicalRole(u?.role) === 'super_admin' &&
+          (matchesUserRecord(u, targetUsername) ||
+            normalizeLoginIdentifier(u?.id ?? '') === targetUsername)
+      );
+      if (idx === -1) {
+        idx = users.findIndex(
+          (u: any) =>
+            matchesUserRecord(u, targetUsername) ||
+            normalizeLoginIdentifier(u?.id ?? '') === targetUsername
+        );
+      }
+    } else {
+      idx = users.findIndex((u: any) => normalizeCanonicalRole(u?.role) === 'super_admin');
+    }
+  }
+
+  if (idx === -1) {
+    const hasDefaultId = users.some((u: any) => String(u?.id || '').trim() === 'user-superadmin');
+    const createdUser: any = {
+      id: hasDefaultId ? `user-superadmin-${Date.now()}` : 'user-superadmin',
+      username: targetUsername,
       fullName: String(body?.fullName || 'Super Admin PAC').trim() || 'Super Admin PAC',
       role: 'super_admin',
       isActive: true,
       passwordHash,
+      passwordUpdatedAt: nowIso,
       createdAt: nowIso,
       updatedAt: nowIso,
     };
-    await writeCollection(env, 'users', [createdUser]);
+    delete createdUser.password;
+    delete createdUser.password_hash;
+
+    const nextUsers = [...users, createdUser];
+    await writeCollection(env, 'users', nextUsers);
+    await revokeUserSessions(env, String(createdUser.id));
+
     return jsonResponse(
       request,
       {
         ok: true,
         created: true,
+        id: createdUser.id,
         username: createdUser.username,
-        role: 'super_admin',
-        message: `Akun super_admin "${createdUser.username}" berhasil dibuat.`,
+        role: createdUser.role,
+        updatedAt: createdUser.passwordUpdatedAt,
+        message: `Akun super_admin "${createdUser.username}" berhasil dibuat dan disimpan.`,
       },
       200,
       env
     );
   }
 
-  let idx = users.findIndex((u: any) => {
-    const isSuper = normalizeCanonicalRole(u?.role) === 'super_admin';
-    if (!targetIdentifier) return isSuper;
-    return isSuper && matchesUserRecord(u, targetIdentifier);
-  });
-  if (idx === -1 && targetIdentifier) {
-    idx = users.findIndex((u: any) => matchesUserRecord(u, targetIdentifier));
-  }
-  if (idx === -1) {
-    return jsonResponse(request, { ok: false, error: 'Akun super_admin tidak ditemukan.' }, 404, env);
-  }
-
-  const target = users[idx];
+  const target = users[idx] && typeof users[idx] === 'object' ? users[idx] : {};
+  const resolvedId = String(target.id || '').trim() || 'user-superadmin';
+  const resolvedUsername = hasExplicitUsername
+    ? targetUsername
+    : normalizeLoginIdentifier(target.username ?? '') || 'adminsuper';
   const updatedUser: any = {
     ...target,
+    id: resolvedId,
+    username: resolvedUsername,
     passwordHash,
     isActive: true,
     passwordUpdatedAt: nowIso,
     updatedAt: nowIso,
   };
-  if (!updatedUser.role || normalizeCanonicalRole(updatedUser.role) === 'super_admin') {
+  if (
+    !updatedUser.role ||
+    normalizeCanonicalRole(updatedUser.role) === 'super_admin' ||
+    resolvedUsername === 'adminsuper' ||
+    resolvedId === 'user-superadmin'
+  ) {
     updatedUser.role = 'super_admin';
   }
   delete updatedUser.password;
@@ -243,13 +273,14 @@ export async function onRequestPost(context: PagesContext) {
   const nextUsers = [...users];
   nextUsers[idx] = updatedUser;
   await writeCollection(env, 'users', nextUsers);
-  await revokeUserSessions(env, String(target.id));
+  await revokeUserSessions(env, String(updatedUser.id));
 
   return jsonResponse(
     request,
     {
       ok: true,
       created: false,
+      id: updatedUser.id,
       username: updatedUser.username,
       role: updatedUser.role,
       updatedAt: updatedUser.passwordUpdatedAt,
