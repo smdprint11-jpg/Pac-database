@@ -991,7 +991,7 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
                   className="glass-card rounded-2xl p-4 hover:-translate-y-0.5 flex flex-col justify-between group cursor-pointer"
                 >
                   <div className="space-y-3">
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-start gap-3">
                       <img
                         src={resolveImageUrl(
                           officer.photoUrl || officer.avatar,
@@ -1001,7 +1001,7 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
                         onError={(e) =>
                           handleImageError(e, getOfficerFallbackAvatar(officer.organization))
                         }
-                        className="w-14 h-16 rounded-xl object-cover border border-white/80 bg-white/40 shrink-0"
+                        className="w-20 h-24 sm:w-24 sm:h-28 rounded-xl object-cover object-top border border-white/80 bg-white/40 shrink-0"
                       />
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <div className="text-[11px] font-semibold text-[#0F6B43] truncate">
