@@ -262,10 +262,10 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
       onPointerLeave={() => setIsHeroHovered(false)}
       onTouchEnd={() => setIsHeroHovered(false)}
     >
-      {/* Mobile layout: Full-bleed panorama with translucent mountain wave connector + borderless text below */}
+      {/* Mobile layout: Full-bleed panorama with translucent mountain wave + partial text overlay & 1-row minimalist stats */}
       <div className="sm:hidden">
         {/* Full-width Panoramic Illustration Stage (no enclosing box) */}
-        <div className="relative w-full aspect-[16/9] bg-[#0B2B1E] overflow-hidden">
+        <div className="relative w-full aspect-[16/10] min-h-[235px] bg-[#0B2B1E] overflow-hidden">
           <motion.div
             style={
               prefersReduced
@@ -343,8 +343,8 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
             </svg>
           </motion.div>
 
-          {/* Discreet compact prev/dots/next controls above mountain wave crest */}
-          <div className="absolute bottom-7 right-3 z-20 flex items-center gap-1 opacity-65 hover:opacity-100 transition-opacity duration-200">
+          {/* Discreet compact prev/dots/next controls tucked at top-right so lower overlap stays unobstructed */}
+          <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1 opacity-60 hover:opacity-100 transition-opacity duration-200">
             <button
               type="button"
               onClick={() =>
@@ -352,19 +352,19 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
                   (sceneIdx - 1 + HERO_LANDMARK_SCENES.length) % HERO_LANDMARK_SCENES.length
                 )
               }
-              className="w-5 h-5 rounded-full bg-black/15 hover:bg-black/30 border border-white/20 text-white/85 flex items-center justify-center cursor-pointer transition-colors"
+              className="w-5 h-5 rounded-full bg-black/15 hover:bg-black/30 border border-white/25 text-white/90 flex items-center justify-center cursor-pointer transition-colors"
               aria-label="Slide hero sebelumnya"
             >
               <ChevronLeft className="w-3 h-3" />
             </button>
-            <div className="flex items-center gap-1 px-1.5 py-1 rounded-full bg-black/15 border border-white/20">
+            <div className="flex items-center gap-1 px-1.5 py-1 rounded-full bg-black/15 border border-white/25">
               {HERO_LANDMARK_SCENES.map((scene, i) => (
                 <button
                   key={`mobile-dot-${scene.id}`}
                   type="button"
                   onClick={() => handleSelectScene(i)}
                   className={`h-1 rounded-full transition-all duration-300 cursor-pointer ${
-                    i === sceneIdx ? 'w-3.5 bg-white/90' : 'w-1 bg-white/45 hover:bg-white/75'
+                    i === sceneIdx ? 'w-3 bg-white/95' : 'w-1 bg-white/45 hover:bg-white/75'
                   }`}
                   aria-label={scene.label}
                   title={scene.label}
@@ -376,19 +376,25 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
               onClick={() =>
                 handleSelectScene((sceneIdx + 1) % HERO_LANDMARK_SCENES.length)
               }
-              className="w-5 h-5 rounded-full bg-black/15 hover:bg-black/30 border border-white/20 text-white/85 flex items-center justify-center cursor-pointer transition-colors"
+              className="w-5 h-5 rounded-full bg-black/15 hover:bg-black/30 border border-white/25 text-white/90 flex items-center justify-center cursor-pointer transition-colors"
               aria-label="Slide hero berikutnya"
             >
               <ChevronRight className="w-3 h-3" />
             </button>
           </div>
 
+          {/* Soft lower mist so partial overlapping headline reads cleanly against the image edge */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 bottom-0 h-[44%] bg-gradient-to-t from-[#E5F1EB] via-[#E5F1EB]/75 to-transparent pointer-events-none z-[5]"
+          />
+
           {/* Layered Translucent Overlapping Mountain Wave Connector (edge-to-edge) */}
           <svg
             aria-hidden="true"
             viewBox="0 0 1440 220"
             preserveAspectRatio="none"
-            className="absolute -bottom-px left-0 w-full h-16 pointer-events-none z-10"
+            className="absolute -bottom-px left-0 w-full h-20 pointer-events-none z-10"
           >
             <path
               d="M0,128 C160,62 320,76 490,126 C670,178 820,54 1030,68 C1210,80 1320,48 1440,118 L1440,220 L0,220 Z"
@@ -405,34 +411,38 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
           </svg>
         </div>
 
-        {/* Borderless Clean Text & Buttons directly below */}
-        <div className={`px-4 pt-3 pb-4 space-y-3 ${isCenteredHero ? 'text-center' : ''}`}>
+        {/* Borderless Headline rising partway onto lower image + compact pills & 1-row stats */}
+        <div
+          className={`relative z-20 -mt-14 px-3.5 pb-3 space-y-2.5 ${
+            isCenteredHero ? 'text-center' : ''
+          }`}
+        >
           <motion.div
             key={`mobile-slide-${currentSlide.id}`}
             initial={prefersReduced ? false : { opacity: 0.01, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-            className="space-y-2"
+            className="space-y-1.5"
           >
-            <h1 className="text-[1.45rem] font-extrabold tracking-[-0.025em] leading-[1.18] text-[#12211A]">
+            <h1 className="text-[1.24rem] font-extrabold tracking-[-0.025em] leading-[1.16] text-[#0B5D3A] drop-shadow-[0_1px_2px_rgba(255,255,255,0.9)]">
               {effectiveTitle}
             </h1>
 
-            <p className="text-[13px] text-[#3B5246] leading-relaxed line-clamp-3">
+            <p className="text-[11.5px] text-[#176843] leading-snug line-clamp-2 max-w-md mx-auto">
               {effectiveDescription}
             </p>
 
             <div
-              className={`flex items-center gap-2.5 pt-1 ${
+              className={`flex items-center gap-2 pt-1 ${
                 isCenteredHero ? 'justify-center' : ''
               }`}
             >
               <button
                 type="button"
                 onClick={onOpenLogin}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full glass-btn-primary text-xs font-semibold cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-full glass-btn-primary text-[11px] font-semibold cursor-pointer whitespace-nowrap shadow-sm"
               >
-                <LogIn className="w-3.5 h-3.5" />
+                <LogIn className="w-3 h-3" />
                 <span>Login</span>
               </button>
 
@@ -440,33 +450,31 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
                 <a
                   href={currentSlide.ctaLink}
                   onClick={(e) => handleSlideCtaClick(e, currentSlide.ctaLink)}
-                  className="flex-1 inline-flex items-center justify-center gap-1 px-4 py-2.5 rounded-full glass-btn-secondary text-xs font-semibold whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1 px-4 py-1.5 rounded-full glass-btn-secondary text-[11px] font-semibold whitespace-nowrap max-w-[165px]"
                 >
                   <span className="truncate">{currentSlide.ctaText}</span>
-                  <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                  <ArrowRight className="w-3 h-3 shrink-0" />
                 </a>
               )}
             </div>
           </motion.div>
 
-          <div className="grid grid-cols-2 gap-2 pt-1 pb-4">
+          <div className="grid grid-cols-4 gap-1.5 pt-0.5 pb-1">
             {heroStats.map((stat) => {
               const Icon = stat.icon;
               return (
                 <div
                   key={`mobile-stat-${stat.label}`}
-                  className="glass-card rounded-2xl px-3 py-2.5 flex items-center gap-2"
+                  className="rounded-2xl px-1.5 py-1.5 flex flex-col items-center text-center bg-white/65 backdrop-blur-md border border-white/85 shadow-[0_4px_14px_-8px_rgba(12,54,36,0.16),inset_0_1px_0_rgba(255,255,255,0.9)] min-w-0"
                 >
-                  <span className="glass-icon w-7 h-7 rounded-xl shrink-0">
-                    <Icon className="w-3.5 h-3.5 text-[#0F6B43]" />
+                  <span className="glass-icon w-5 h-5 rounded-full shrink-0">
+                    <Icon className="w-2.5 h-2.5 text-[#0F6B43]" />
                   </span>
-                  <div className="min-w-0">
-                    <div className="text-[10px] text-[#465950] truncate leading-tight">
-                      {stat.label}
-                    </div>
-                    <div className="text-xs font-bold text-[#12211A] tabular-nums truncate leading-tight mt-0.5">
-                      {stat.value}
-                    </div>
+                  <div className="text-[10.5px] font-extrabold text-[#0B5D3A] tabular-nums truncate w-full leading-tight mt-1">
+                    {stat.value}
+                  </div>
+                  <div className="text-[8.5px] text-[#1D6B47] truncate w-full leading-tight mt-0.5">
+                    {stat.label}
                   </div>
                 </div>
               );
@@ -635,7 +643,7 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
               </motion.div>
             </div>
 
-            {/* Right-side Balanced Live Stat Glass Grid */}
+            {/* Right-side Balanced Translucent Glass Pill Stats */}
             {!isCenteredHero && (
               <div className="lg:col-span-5 grid grid-cols-2 gap-3">
                 {heroStats.map((stat) => {
@@ -643,14 +651,16 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
                   return (
                     <div
                       key={stat.label}
-                      className="glass-dark rounded-2xl p-4 flex items-center gap-3 hover:bg-white/15 transition-all duration-300"
+                      className="rounded-full px-4 py-2.5 flex items-center gap-3 bg-[#0B4A2E]/32 hover:bg-[#0E5D3A]/44 backdrop-blur-md border border-white/28 shadow-[0_8px_24px_-12px_rgba(4,24,15,0.45),inset_0_1px_0_rgba(255,255,255,0.28)] transition-all duration-300"
                     >
-                      <span className="glass-icon-dark w-10 h-10 rounded-xl shrink-0">
-                        <Icon className="w-4 h-4 text-emerald-200" />
+                      <span className="w-9 h-9 rounded-full bg-white/15 border border-white/30 flex items-center justify-center shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]">
+                        <Icon className="w-4 h-4 text-emerald-100" />
                       </span>
                       <div className="min-w-0">
-                        <div className="text-[11px] text-[#CFE7DA] truncate">{stat.label}</div>
-                        <div className="text-sm sm:text-base font-bold text-white tabular-nums truncate">
+                        <div className="text-[11px] text-[#DCF2E6]/90 truncate leading-tight">
+                          {stat.label}
+                        </div>
+                        <div className="text-sm sm:text-base font-bold text-white tabular-nums truncate leading-tight mt-0.5 hero-text-shadow">
                           {stat.value}
                         </div>
                       </div>
@@ -662,20 +672,22 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
           </div>
 
           {isCenteredHero && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 max-w-4xl mx-auto w-full">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-4xl mx-auto w-full">
               {heroStats.map((stat) => {
                 const Icon = stat.icon;
                 return (
                   <div
                     key={stat.label}
-                    className="glass-dark rounded-2xl p-3 flex items-center justify-center gap-2.5"
+                    className="rounded-full px-3.5 py-2.5 flex items-center gap-2.5 bg-[#0B4A2E]/32 hover:bg-[#0E5D3A]/44 backdrop-blur-md border border-white/28 shadow-[0_8px_24px_-12px_rgba(4,24,15,0.45),inset_0_1px_0_rgba(255,255,255,0.28)] transition-all duration-300"
                   >
-                    <span className="glass-icon-dark w-8 h-8 rounded-lg shrink-0">
-                      <Icon className="w-3.5 h-3.5 text-emerald-200" />
+                    <span className="w-8 h-8 rounded-full bg-white/15 border border-white/30 flex items-center justify-center shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]">
+                      <Icon className="w-3.5 h-3.5 text-emerald-100" />
                     </span>
                     <div className="text-left min-w-0">
-                      <div className="text-[10px] text-[#CFE7DA] truncate">{stat.label}</div>
-                      <div className="text-xs sm:text-sm font-bold text-white tabular-nums truncate">
+                      <div className="text-[10px] text-[#DCF2E6]/90 truncate leading-tight">
+                        {stat.label}
+                      </div>
+                      <div className="text-xs sm:text-sm font-bold text-white tabular-nums truncate leading-tight mt-0.5 hero-text-shadow">
                         {stat.value}
                       </div>
                     </div>

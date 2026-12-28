@@ -286,16 +286,16 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
   };
 
   return (
-    <section id="profil" className="band-clean-frost perf-section py-12 sm:py-16">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-10">
+    <section id="profil" className="band-clean-frost perf-section py-7 sm:py-16">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 space-y-5 sm:space-y-10">
         {showProfil && (
           <>
             {/* Clean Centered Section Header */}
-            <FadeUp className="text-center max-w-2xl mx-auto space-y-2">
-              <p className="text-xs font-semibold uppercase tracking-wider text-[#0F6B43]">
+            <FadeUp className="text-center max-w-2xl mx-auto space-y-1 sm:space-y-2">
+              <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-[#0F6B43]">
                 Profil Organisasi
               </p>
-              <h2 className="text-xl sm:text-3xl font-bold text-[#12211A] tracking-tight leading-snug">
+              <h2 className="text-lg sm:text-3xl font-bold text-[#12211A] tracking-tight leading-snug">
                 {settings.sectionTitles?.profilTitle ||
                   'Bergerak, Berilmu, dan Berkhidmat untuk Pelajar Nahdliyin'}
               </h2>
@@ -306,42 +306,42 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
             </FadeUp>
 
             {/* 2-Column Balanced Glass Feature Blocks */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6 items-stretch">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-6 items-stretch">
               <div
-                className={`glass-surface rounded-3xl p-5 sm:p-7 flex flex-col justify-between gap-5 ${
+                className={`glass-surface rounded-2xl sm:rounded-3xl p-3.5 sm:p-7 flex flex-col justify-between gap-3 sm:gap-5 ${
                   layout.aboutColumnsOrder === 'vision_first' ? 'lg:order-2' : 'lg:order-1'
                 }`}
               >
-                <div className="space-y-3">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-[#0F6B43]">
+                <div className="space-y-1.5 sm:space-y-3">
+                  <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-[#0F6B43]">
                     Sejarah &amp; Identitas
                   </p>
-                  <h3 className="text-base sm:text-xl font-bold text-[#12211A] leading-snug">
+                  <h3 className="text-sm sm:text-xl font-bold text-[#12211A] leading-snug">
                     Pilar Pengkaderan Generasi Muda NU di Kecamatan Dukun
                   </h3>
-                  <p className="text-xs sm:text-sm text-[#465950] leading-relaxed whitespace-pre-line line-clamp-3 sm:line-clamp-5">
+                  <p className="text-[11.5px] sm:text-sm text-[#465950] leading-relaxed whitespace-pre-line line-clamp-2 sm:line-clamp-5">
                     {settings.historyText || settings.history}
                   </p>
                 </div>
 
-                <div className="space-y-3.5">
-                  <div className="grid grid-cols-2 gap-3 pt-3.5 border-t border-white/70">
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <span className="w-8 h-8 rounded-xl glass-icon shrink-0">
-                        <Calendar className="w-4 h-4" />
+                <div className="space-y-2.5 sm:space-y-3.5">
+                  <div className="grid grid-cols-2 gap-2 sm:gap-3 pt-2.5 sm:pt-3.5 border-t border-white/70">
+                    <div className="flex items-start gap-2 sm:gap-2.5 min-w-0">
+                      <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl glass-icon shrink-0">
+                        <Calendar className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                       </span>
                       <div className="min-w-0">
-                        <div className="text-[11px] text-[#465950]">Periode</div>
-                        <div className="text-xs font-semibold text-[#12211A] truncate">{cleanPeriod}</div>
+                        <div className="text-[10px] sm:text-[11px] text-[#465950]">Periode</div>
+                        <div className="text-[11px] sm:text-xs font-semibold text-[#12211A] truncate">{cleanPeriod}</div>
                       </div>
                     </div>
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <span className="w-8 h-8 rounded-xl glass-icon shrink-0">
-                        <MapPin className="w-4 h-4" />
+                    <div className="flex items-start gap-2 sm:gap-2.5 min-w-0">
+                      <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl glass-icon shrink-0">
+                        <MapPin className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                       </span>
                       <div className="min-w-0">
-                        <div className="text-[11px] text-[#465950]">Wilayah</div>
-                        <div className="text-xs font-semibold text-[#12211A] truncate">
+                        <div className="text-[10px] sm:text-[11px] text-[#465950]">Wilayah</div>
+                        <div className="text-[11px] sm:text-xs font-semibold text-[#12211A] truncate">
                           {settings.workArea || 'Kec. Dukun, Gresik'}
                         </div>
                       </div>
@@ -352,33 +352,33 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                     <button
                       type="button"
                       onClick={() => onOpenDedicatedPage('profil-pac')}
-                      className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-[#0F6B43] hover:text-[#0B5635] transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 sm:gap-1.5 text-[11.5px] sm:text-sm font-semibold text-[#0F6B43] hover:text-[#0B5635] transition-colors cursor-pointer"
                     >
                       <span>Baca profil lengkap</span>
-                      <ArrowRight className="w-4 h-4" />
+                      <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                     </button>
                   )}
                 </div>
               </div>
 
               <div
-                className={`glass-tint rounded-3xl p-5 sm:p-7 flex flex-col justify-between gap-5 ${
+                className={`glass-tint rounded-2xl sm:rounded-3xl p-3.5 sm:p-7 flex flex-col justify-between gap-3 sm:gap-5 ${
                   layout.aboutColumnsOrder === 'vision_first' ? 'lg:order-1' : 'lg:order-2'
                 }`}
               >
-                <div className="space-y-3">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-[#0F6B43]">
+                <div className="space-y-1.5 sm:space-y-3">
+                  <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-[#0F6B43]">
                     Visi &amp; Misi
                   </p>
-                  <blockquote className="text-sm sm:text-lg font-semibold text-[#12211A] leading-snug line-clamp-3 sm:line-clamp-none">
+                  <blockquote className="text-xs sm:text-lg font-semibold text-[#12211A] leading-snug line-clamp-2 sm:line-clamp-none">
                     &ldquo;{settings.vision}&rdquo;
                   </blockquote>
 
-                  <div className="pt-3.5 border-t border-white/65 space-y-2.5">
+                  <div className="pt-2.5 sm:pt-3.5 border-t border-white/65 space-y-1.5 sm:space-y-2.5">
                     {settings.missions.slice(0, 3).map((misi, idx) => (
-                      <div key={idx} className="flex items-start gap-2.5 text-xs sm:text-sm text-[#12211A]">
-                        <span className="w-6 h-6 rounded-lg glass-icon-emerald shrink-0 mt-0.5">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
+                      <div key={idx} className="flex items-start gap-2 sm:gap-2.5 text-[11.5px] sm:text-sm text-[#12211A]">
+                        <span className="w-5 h-5 sm:w-6 sm:h-6 rounded-md sm:rounded-lg glass-icon-emerald shrink-0 mt-0.5">
+                          <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                         </span>
                         <span className="leading-snug text-[#465950] line-clamp-1 sm:line-clamp-2">{misi}</span>
                       </div>
@@ -386,7 +386,7 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                   </div>
                 </div>
 
-                <div className="pt-4 border-t border-white/65 flex items-center justify-between gap-2 text-xs">
+                <div className="pt-2.5 sm:pt-4 border-t border-white/65 flex items-center justify-between gap-2 text-[11px] sm:text-xs">
                   <span className="text-[#465950]">Motto Perjuangan</span>
                   <span className="font-semibold text-[#0F6B43]">Belajar, Berjuang, Bertaqwa</span>
                 </div>
@@ -395,12 +395,12 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
           </>
         )}
 
-        {/* 2-Column Larger Portrait Slideshows: Ketua Estafet & Dewan Pelindung/Pembina */}
+        {/* Single-Row Side-by-Side on Mobile & Desktop: Ketua Estafet & Dewan Pelindung/Pembina */}
         {(showKetua || showPatron) && (
           <div
-            className={`grid grid-cols-1 ${
-              showKetua && showPatron ? 'lg:grid-cols-2' : 'lg:grid-cols-1 max-w-4xl mx-auto w-full'
-            } gap-5 sm:gap-6 items-stretch`}
+            className={`grid ${
+              showKetua && showPatron ? 'grid-cols-2' : 'grid-cols-1 max-w-4xl mx-auto w-full'
+            } gap-2.5 sm:gap-6 items-stretch`}
           >
             {/* Card 1: Foto dan Data Ketua IPNU IPPNU (Estafet) */}
             {showKetua && (
@@ -410,17 +410,17 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                 onMouseLeave={() => setIsLeaderHovered(false)}
                 onPointerLeave={() => setIsLeaderHovered(false)}
                 onTouchEnd={() => setIsLeaderHovered(false)}
-                className={`glass-surface rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4 scroll-mt-20 ${
+                className={`glass-surface rounded-2xl sm:rounded-3xl p-2.5 sm:p-6 flex flex-col justify-between gap-2.5 sm:gap-4 scroll-mt-20 min-w-0 ${
                   layout.leadershipColumnsOrder === 'patron_first' ? 'lg:order-2' : 'lg:order-1'
                 }`}
               >
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-3">
+                <div className="space-y-2 sm:space-y-4">
+                  <div className="flex items-start sm:items-center justify-between gap-1.5 sm:gap-3">
                     <div className="min-w-0">
-                      <h3 className="text-base sm:text-lg font-bold text-[#12211A] leading-snug">
-                        {settings.sectionTitles?.ketuaTitle || 'Foto dan Data Ketua IPNU IPPNU'}
+                      <h3 className="text-[11.5px] sm:text-lg font-bold text-[#12211A] leading-tight line-clamp-2">
+                        {settings.sectionTitles?.ketuaTitle || 'Estafet Ketua'}
                       </h3>
-                      <p className="text-xs text-[#465950] mt-0.5">
+                      <p className="hidden sm:block text-xs text-[#465950] mt-0.5">
                         {settings.sectionTitles?.ketuaSubtitle ||
                           'Kepemimpinan aktif dan estafet masa khidmat'}
                       </p>
@@ -429,10 +429,10 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                       <button
                         type="button"
                         onClick={() => onOpenDedicatedPage('profil-pac')}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl glass-btn-secondary text-xs font-semibold shrink-0 cursor-pointer"
+                        className="inline-flex items-center gap-0.5 sm:gap-1 px-2 py-1 sm:px-3 sm:py-1.5 rounded-full sm:rounded-xl glass-btn-secondary text-[10px] sm:text-xs font-semibold shrink-0 cursor-pointer"
                       >
                         <span>Detail</span>
-                        <ArrowRight className="w-3.5 h-3.5 text-[#0F6B43]" />
+                        <ArrowRight className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 text-[#0F6B43]" />
                       </button>
                     )}
                   </div>
@@ -441,7 +441,7 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                     <div
                       className={`grid grid-cols-1 ${
                         configuredKetuaPerSlide === 2 ? 'sm:grid-cols-2' : ''
-                      } gap-3.5`}
+                      } gap-2.5 sm:gap-3.5`}
                     >
                       {visibleLeaders.map((leader) => {
                         const fallback = getOfficerFallbackAvatar(leader.organization);
@@ -451,11 +451,11 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                             key={leader.id}
                             type="button"
                             onClick={() => openLeaderModal(leader)}
-                            className={`text-left ${ketuaSizeStyle.pad} rounded-2xl glass-card flex flex-col justify-between cursor-pointer group hover:-translate-y-0.5`}
+                            className={`text-left p-2 sm:p-3.5 gap-2 sm:gap-3 rounded-xl sm:rounded-2xl glass-card flex flex-col justify-between cursor-pointer group hover:-translate-y-0.5`}
                           >
-                            <div className="space-y-3">
+                            <div className="space-y-2 sm:space-y-3">
                               <div
-                                className={`${ketuaAspectClass} ${ketuaSizeStyle.maxHeight} w-full rounded-xl overflow-hidden border border-white/85 bg-white/60`}
+                                className={`${ketuaAspectClass} max-h-[135px] sm:max-h-none ${ketuaSizeStyle.maxHeight} w-full rounded-lg sm:rounded-xl overflow-hidden border border-white/85 bg-white/60`}
                               >
                                 <img
                                   src={resolveImageUrl(leader.photo, fallback)}
@@ -468,31 +468,31 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                                 />
                               </div>
 
-                              <div className="space-y-1">
-                                <p className="text-[11px] font-semibold text-[#0F6B43] truncate">
+                              <div className="space-y-0.5 sm:space-y-1">
+                                <p className="text-[9.5px] sm:text-[11px] font-semibold text-[#0F6B43] truncate">
                                   {leader.organization} · {leader.status}
                                 </p>
-                                <h4 className="text-sm font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors line-clamp-1">
+                                <h4 className="text-[11.5px] sm:text-sm font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors line-clamp-1">
                                   {leader.name}
                                 </h4>
-                                <p className="text-xs font-medium text-[#465950] truncate">
-                                  Masa Khidmat {cleanLeaderPeriod}
+                                <p className="text-[10px] sm:text-xs font-medium text-[#465950] truncate">
+                                  {cleanLeaderPeriod}
                                 </p>
                                 {leader.originUnit && (
-                                  <p className="text-[11px] text-[#5B7066] truncate">
+                                  <p className="hidden sm:block text-[11px] text-[#5B7066] truncate">
                                     {leader.originUnit}
                                   </p>
                                 )}
                               </div>
                             </div>
 
-                            <div className="pt-2.5 border-t border-white/65 flex items-center justify-between text-xs">
-                              <span className="text-[11px] text-[#465950] truncate">
-                                Profil &amp; Estafet
+                            <div className="pt-1.5 sm:pt-2.5 border-t border-white/65 flex items-center justify-between text-[10px] sm:text-xs">
+                              <span className="text-[9.5px] sm:text-[11px] text-[#465950] truncate">
+                                Estafet
                               </span>
-                              <span className="inline-flex items-center gap-1 font-semibold text-[#0F6B43] shrink-0">
+                              <span className="inline-flex items-center gap-0.5 sm:gap-1 font-semibold text-[#0F6B43] shrink-0">
                                 <span>Buka</span>
-                                <ChevronRight className="w-3.5 h-3.5" />
+                                <ChevronRight className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                               </span>
                             </div>
                           </button>
@@ -500,7 +500,7 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                       })}
                     </div>
                   ) : (
-                    <div className="p-8 rounded-2xl glass-tint text-center text-xs text-[#465950]">
+                    <div className="p-4 sm:p-8 rounded-2xl glass-tint text-center text-[11px] sm:text-xs text-[#465950]">
                       Data estafet ketua belum tersedia.
                     </div>
                   )}
@@ -508,27 +508,27 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
 
                 {/* Slideshow Controls for Ketua Estafet */}
                 {totalLeaderSlides > 1 && (
-                  <div className="pt-3 border-t border-white/65 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-1.5">
+                  <div className="pt-2 sm:pt-3 border-t border-white/65 flex items-center justify-between gap-1.5 sm:gap-3">
+                    <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
                       {Array.from({ length: totalLeaderSlides }).map((_, idx) => (
                         <button
                           key={idx}
                           type="button"
                           onClick={() => setLeaderSlideIdx(idx)}
-                          className={`h-2 rounded-full transition-all cursor-pointer ${
+                          className={`h-1.5 sm:h-2 rounded-full transition-all cursor-pointer ${
                             idx === leaderSlideIdx
-                              ? 'w-6 bg-[#0F6B43]'
-                              : 'w-2 bg-[#0F6B43]/25 hover:bg-[#0F6B43]/50'
+                              ? 'w-3.5 sm:w-6 bg-[#0F6B43]'
+                              : 'w-1.5 sm:w-2 bg-[#0F6B43]/25 hover:bg-[#0F6B43]/50'
                           }`}
                           aria-label={`Slide ketua ${idx + 1}`}
                         />
                       ))}
-                      <span className="text-[11px] text-[#465950] tabular-nums ml-1.5">
+                      <span className="text-[10px] sm:text-[11px] text-[#465950] tabular-nums ml-1 hidden sm:inline">
                         {leaderSlideIdx + 1}/{totalLeaderSlides}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-1 sm:gap-2 shrink-0">
                       <button
                         type="button"
                         onClick={() =>
@@ -536,20 +536,20 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                             (prev) => (prev - 1 + totalLeaderSlides) % totalLeaderSlides
                           )
                         }
-                        className="w-8 h-8 rounded-xl glass-icon hover:scale-105 transition cursor-pointer"
+                        className="w-6 h-6 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl glass-icon hover:scale-105 transition cursor-pointer"
                         aria-label="Slide ketua sebelumnya"
                       >
-                        <ChevronLeft className="w-4 h-4" />
+                        <ChevronLeft className="w-3 h-3 sm:w-4 sm:h-4" />
                       </button>
                       <button
                         type="button"
                         onClick={() =>
                           setLeaderSlideIdx((prev) => (prev + 1) % totalLeaderSlides)
                         }
-                        className="w-8 h-8 rounded-xl glass-icon hover:scale-105 transition cursor-pointer"
+                        className="w-6 h-6 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl glass-icon hover:scale-105 transition cursor-pointer"
                         aria-label="Slide ketua berikutnya"
                       >
-                        <ChevronRight className="w-4 h-4" />
+                        <ChevronRight className="w-3 h-3 sm:w-4 sm:h-4" />
                       </button>
                     </div>
                   </div>
@@ -565,22 +565,22 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                 onMouseLeave={() => setIsPatronHovered(false)}
                 onPointerLeave={() => setIsPatronHovered(false)}
                 onTouchEnd={() => setIsPatronHovered(false)}
-                className={`glass-surface rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4 scroll-mt-20 ${
+                className={`glass-surface rounded-2xl sm:rounded-3xl p-2.5 sm:p-6 flex flex-col justify-between gap-2.5 sm:gap-4 scroll-mt-20 min-w-0 ${
                   layout.leadershipColumnsOrder === 'patron_first' ? 'lg:order-1' : 'lg:order-2'
                 }`}
               >
                 <div id="pembina" className="hidden" />
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-3">
+                <div className="space-y-2 sm:space-y-4">
+                  <div className="flex items-start sm:items-center justify-between gap-1.5 sm:gap-3">
                     <div className="min-w-0">
-                      <h3 className="text-base sm:text-lg font-bold text-[#12211A] leading-snug">
+                      <h3 className="text-[11.5px] sm:text-lg font-bold text-[#12211A] leading-tight line-clamp-2">
                         {patronCategory === 'PEMBINA'
                           ? settings.sectionTitles?.pembinaTitle ||
                             settings.sectionTitles?.pelindungTitle ||
-                            'Dewan Pelindung & Pembina'
+                            'Dewan Pembina'
                           : settings.sectionTitles?.pelindungTitle || 'Dewan Pelindung & Pembina'}
                       </h3>
-                      <p className="text-xs text-[#465950] mt-0.5">
+                      <p className="hidden sm:block text-xs text-[#465950] mt-0.5">
                         {patronCategory === 'PEMBINA'
                           ? settings.sectionTitles?.pembinaSubtitle ||
                             settings.sectionTitles?.pelindungSubtitle ||
@@ -594,49 +594,49 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                       <button
                         type="button"
                         onClick={() => onOpenDedicatedPage('pelindung-pembina')}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl glass-btn-secondary text-xs font-semibold shrink-0 cursor-pointer"
+                        className="inline-flex items-center gap-0.5 sm:gap-1 px-2 py-1 sm:px-3 sm:py-1.5 rounded-full sm:rounded-xl glass-btn-secondary text-[10px] sm:text-xs font-semibold shrink-0 cursor-pointer"
                       >
                         <span>Detail</span>
-                        <ArrowRight className="w-3.5 h-3.5 text-[#0F6B43]" />
+                        <ArrowRight className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 text-[#0F6B43]" />
                       </button>
                     )}
                   </div>
 
                   {/* Preserved Filter Controls (Semua / Pelindung / Pembina) */}
-                  <div className="inline-flex items-center gap-1 p-1 rounded-xl glass-tint">
+                  <div className="flex items-center gap-0.5 sm:gap-1 p-0.5 sm:p-1 rounded-full sm:rounded-xl glass-tint overflow-x-auto no-scrollbar max-w-full">
                     <button
                       type="button"
                       onClick={() => setPatronCategory('ALL')}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                      className={`px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full sm:rounded-lg text-[9.5px] sm:text-xs font-semibold transition-all cursor-pointer shrink-0 ${
                         patronCategory === 'ALL'
                           ? 'glass-btn-secondary text-[#12211A]'
                           : 'text-[#465950] hover:text-[#12211A]'
                       }`}
                     >
-                      Semua ({unifiedPatrons.length})
+                      Semua
                     </button>
                     <button
                       type="button"
                       onClick={() => setPatronCategory('PELINDUNG')}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                      className={`inline-flex items-center gap-0.5 sm:gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full sm:rounded-lg text-[9.5px] sm:text-xs font-semibold transition-all cursor-pointer shrink-0 ${
                         patronCategory === 'PELINDUNG'
                           ? 'glass-btn-primary'
                           : 'text-[#465950] hover:text-[#12211A]'
                       }`}
                     >
-                      <Shield className="w-3 h-3" />
+                      <Shield className="w-2.5 h-2.5 sm:w-3 sm:h-3 hidden sm:inline" />
                       <span>Pelindung</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setPatronCategory('PEMBINA')}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                      className={`inline-flex items-center gap-0.5 sm:gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full sm:rounded-lg text-[9.5px] sm:text-xs font-semibold transition-all cursor-pointer shrink-0 ${
                         patronCategory === 'PEMBINA'
                           ? 'glass-btn-primary'
                           : 'text-[#465950] hover:text-[#12211A]'
                       }`}
                     >
-                      <GraduationCap className="w-3 h-3" />
+                      <GraduationCap className="w-2.5 h-2.5 sm:w-3 sm:h-3 hidden sm:inline" />
                       <span>Pembina</span>
                     </button>
                   </div>
@@ -645,7 +645,7 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                     <div
                       className={`grid grid-cols-1 ${
                         configuredPatronPerSlide === 2 ? 'sm:grid-cols-2' : ''
-                      } gap-3.5`}
+                      } gap-2.5 sm:gap-3.5`}
                     >
                       {visiblePatrons.map((item) => {
                         const waDigits = item.phone
@@ -663,11 +663,11 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                                 openPatronModal(item);
                               }
                             }}
-                            className={`text-left ${patronSizeStyle.pad} rounded-2xl glass-card flex flex-col justify-between cursor-pointer group hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6B43]`}
+                            className={`text-left p-2 sm:p-3.5 gap-2 sm:gap-3 rounded-xl sm:rounded-2xl glass-card flex flex-col justify-between cursor-pointer group hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6B43]`}
                           >
-                            <div className="space-y-3">
+                            <div className="space-y-2 sm:space-y-3">
                               <div
-                                className={`${patronAspectClass} ${patronSizeStyle.maxHeight} w-full rounded-xl overflow-hidden border border-white/85 bg-white/60`}
+                                className={`${patronAspectClass} max-h-[135px] sm:max-h-none ${patronSizeStyle.maxHeight} w-full rounded-lg sm:rounded-xl overflow-hidden border border-white/85 bg-white/60`}
                               >
                                 <img
                                   src={resolveImageUrl(item.photo, LOCAL_FALLBACK_IMAGES.avatarDefault)}
@@ -682,38 +682,38 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                                 />
                               </div>
 
-                              <div className="space-y-1">
-                                <p className="text-[11px] font-semibold text-[#0F6B43] truncate">
+                              <div className="space-y-0.5 sm:space-y-1">
+                                <p className="text-[9.5px] sm:text-[11px] font-semibold text-[#0F6B43] truncate">
                                   {item.categoryLabel}
                                   {item.period ? ` · ${item.period}` : ''}
                                 </p>
-                                <h4 className="text-sm font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors line-clamp-1">
+                                <h4 className="text-[11.5px] sm:text-sm font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors line-clamp-1">
                                   {item.fullName}
                                 </h4>
-                                <p className="text-xs font-medium text-[#465950] line-clamp-2 leading-snug">
+                                <p className="text-[10px] sm:text-xs font-medium text-[#465950] line-clamp-1 sm:line-clamp-2 leading-snug">
                                   {item.subtitle}
                                 </p>
                               </div>
                             </div>
 
-                            <div className="pt-2.5 border-t border-white/65 flex items-center justify-between gap-2 text-xs">
+                            <div className="pt-1.5 sm:pt-2.5 border-t border-white/65 flex items-center justify-between gap-1 text-[10px] sm:text-xs">
                               {waDigits ? (
                                 <a
                                   href={`https://wa.me/${waDigits}`}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   onClick={(e) => e.stopPropagation()}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg glass-btn-secondary text-[#0F6B43] text-[11px] font-semibold shrink-0"
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 sm:px-2.5 sm:py-1 rounded-full sm:rounded-lg glass-btn-secondary text-[#0F6B43] text-[9.5px] sm:text-[11px] font-semibold shrink-0"
                                 >
-                                  <MessageCircle className="w-3 h-3" />
+                                  <MessageCircle className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
                                   <span>WA</span>
                                 </a>
                               ) : (
-                                <span className="text-[11px] text-[#465950]">Profil khidmat</span>
+                                <span className="text-[9.5px] sm:text-[11px] text-[#465950] truncate">Profil</span>
                               )}
-                              <span className="inline-flex items-center gap-1 font-semibold text-[#0F6B43] shrink-0">
+                              <span className="inline-flex items-center gap-0.5 sm:gap-1 font-semibold text-[#0F6B43] shrink-0">
                                 <span>Buka</span>
-                                <ChevronRight className="w-3.5 h-3.5" />
+                                <ChevronRight className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                               </span>
                             </div>
                           </div>
@@ -721,7 +721,7 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                       })}
                     </div>
                   ) : (
-                    <div className="p-8 rounded-2xl glass-tint text-center text-xs text-[#465950]">
+                    <div className="p-4 sm:p-8 rounded-2xl glass-tint text-center text-[11px] sm:text-xs text-[#465950]">
                       Belum ada data pada kategori ini.
                     </div>
                   )}
@@ -729,27 +729,27 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
 
                 {/* Slideshow Controls for Dewan Pelindung & Pembina */}
                 {totalPatronSlides > 1 && (
-                  <div className="pt-3 border-t border-white/65 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-1.5">
+                  <div className="pt-2 sm:pt-3 border-t border-white/65 flex items-center justify-between gap-1.5 sm:gap-3">
+                    <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
                       {Array.from({ length: totalPatronSlides }).map((_, idx) => (
                         <button
                           key={idx}
                           type="button"
                           onClick={() => setPatronSlideIdx(idx)}
-                          className={`h-2 rounded-full transition-all cursor-pointer ${
+                          className={`h-1.5 sm:h-2 rounded-full transition-all cursor-pointer ${
                             idx === patronSlideIdx
-                              ? 'w-6 bg-[#0F6B43]'
-                              : 'w-2 bg-[#0F6B43]/25 hover:bg-[#0F6B43]/50'
+                              ? 'w-3.5 sm:w-6 bg-[#0F6B43]'
+                              : 'w-1.5 sm:w-2 bg-[#0F6B43]/25 hover:bg-[#0F6B43]/50'
                           }`}
                           aria-label={`Slide pelindung pembina ${idx + 1}`}
                         />
                       ))}
-                      <span className="text-[11px] text-[#465950] tabular-nums ml-1.5">
+                      <span className="text-[10px] sm:text-[11px] text-[#465950] tabular-nums ml-1 hidden sm:inline">
                         {patronSlideIdx + 1}/{totalPatronSlides}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-1 sm:gap-2 shrink-0">
                       <button
                         type="button"
                         onClick={() =>
@@ -757,20 +757,20 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                             (prev) => (prev - 1 + totalPatronSlides) % totalPatronSlides
                           )
                         }
-                        className="w-8 h-8 rounded-xl glass-icon hover:scale-105 transition cursor-pointer"
+                        className="w-6 h-6 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl glass-icon hover:scale-105 transition cursor-pointer"
                         aria-label="Slide pelindung dan pembina sebelumnya"
                       >
-                        <ChevronLeft className="w-4 h-4" />
+                        <ChevronLeft className="w-3 h-3 sm:w-4 sm:h-4" />
                       </button>
                       <button
                         type="button"
                         onClick={() =>
                           setPatronSlideIdx((prev) => (prev + 1) % totalPatronSlides)
                         }
-                        className="w-8 h-8 rounded-xl glass-icon hover:scale-105 transition cursor-pointer"
+                        className="w-6 h-6 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl glass-icon hover:scale-105 transition cursor-pointer"
                         aria-label="Slide pelindung dan pembina berikutnya"
                       >
-                        <ChevronRight className="w-4 h-4" />
+                        <ChevronRight className="w-3 h-3 sm:w-4 sm:h-4" />
                       </button>
                     </div>
                   </div>

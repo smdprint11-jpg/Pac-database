@@ -113,44 +113,44 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
   ];
 
   return (
-    <div className="space-y-5 sm:space-y-6">
+    <div className="space-y-3.5 sm:space-y-6">
       {/* Header Banner with Quick Actions */}
       <FadeUp distance={14}>
-        <div className="glass-surface rounded-3xl p-4 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5 min-w-0">
-          <div className="glass-icon-emerald w-12 h-12 rounded-2xl shrink-0">
+        <div className="glass-surface rounded-2xl sm:rounded-3xl p-3.5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
+        <div className="flex items-center gap-3 sm:gap-3.5 min-w-0">
+          <div className="glass-icon-emerald w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl shrink-0">
             {unit.type === 'RANTING' ? (
-              <Building2 className="w-5 h-5" />
+              <Building2 className="w-4 h-4 sm:w-5 sm:h-5" />
             ) : (
-              <School className="w-5 h-5" />
+              <School className="w-4 h-4 sm:w-5 sm:h-5" />
             )}
           </div>
           <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#0F6B43] truncate">
+            <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-[#0F6B43] truncate">
               {unit.type} · {unit.villageOrSchool}
             </p>
-            <h2 className="text-lg sm:text-2xl font-bold text-[#12211A] tracking-tight truncate">
+            <h2 className="text-base sm:text-2xl font-bold text-[#12211A] tracking-tight truncate">
               {unit.name}
             </h2>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={() => onNavigateTab('members')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 glass-btn-secondary glass-hover-emerald text-[#0F6B43] font-semibold rounded-xl text-xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 glass-btn-secondary glass-hover-emerald text-[#0F6B43] font-semibold rounded-full sm:rounded-xl text-[11px] sm:text-xs cursor-pointer"
           >
-            <UserPlus className="w-3.5 h-3.5" />
+            <UserPlus className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
             <span>Input Anggota</span>
           </button>
 
           <button
             type="button"
             onClick={() => onNavigateTab('sp')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 glass-btn-secondary glass-hover-emerald text-[#12211A] font-semibold rounded-xl text-xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 glass-btn-secondary glass-hover-emerald text-[#12211A] font-semibold rounded-full sm:rounded-xl text-[11px] sm:text-xs cursor-pointer"
           >
-            <Upload className="w-3.5 h-3.5" />
+            <Upload className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
             <span>Upload SP</span>
           </button>
 
@@ -162,9 +162,9 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
             )}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 glass-btn-primary font-semibold rounded-xl text-xs"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 glass-btn-primary font-semibold rounded-full sm:rounded-xl text-[11px] sm:text-xs"
           >
-            <MessageCircle className="w-3.5 h-3.5" />
+            <MessageCircle className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
             <span>Konfirmasi WA</span>
           </a>
         </div>
@@ -172,20 +172,20 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
       </FadeUp>
 
       {/* 4 Soft-Colored KPI Tiles */}
-      <div ref={kpiGridRef} className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+      <div ref={kpiGridRef} className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
         <div
           data-gsap-card
-          className="p-4 sm:p-5 rounded-2xl kpi-emerald text-white flex items-center justify-between gap-2"
+          className="p-3 sm:p-5 rounded-xl sm:rounded-2xl kpi-emerald text-white flex items-center justify-between gap-2"
         >
-          <div>
-            <p className="text-[11px] font-medium text-emerald-50/90">Kelengkapan</p>
-            <div className="text-2xl sm:text-3xl font-bold tabular-nums mt-0.5">
+          <div className="min-w-0">
+            <p className="text-[10px] sm:text-[11px] font-medium text-emerald-50/90 truncate">Kelengkapan</p>
+            <div className="text-xl sm:text-3xl font-bold tabular-nums mt-0.5">
               {unit.completenessScore}%
             </div>
-            <p className="text-[11px] text-emerald-50/85 mt-1">Grade {unit.completenessGrade}</p>
+            <p className="text-[10px] sm:text-[11px] text-emerald-50/85 mt-0.5 sm:mt-1">Grade {unit.completenessGrade}</p>
           </div>
-          <div className="w-10 h-10 rounded-full bg-white/25 border border-white/40 flex items-center justify-center shrink-0">
-            <Award className="w-5 h-5 text-white" />
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-white/25 border border-white/40 flex items-center justify-center shrink-0">
+            <Award className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
           </div>
         </div>
 
@@ -193,17 +193,17 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
           type="button"
           data-gsap-card
           onClick={() => onNavigateTab('members')}
-          className="text-left p-4 sm:p-5 rounded-2xl kpi-teal text-white flex items-center justify-between gap-2 hover:-translate-y-0.5 transition-all cursor-pointer"
+          className="text-left p-3 sm:p-5 rounded-xl sm:rounded-2xl kpi-teal text-white flex items-center justify-between gap-2 hover:-translate-y-0.5 transition-all cursor-pointer"
         >
-          <div>
-            <p className="text-[11px] font-medium text-teal-50/90">Anggota Aktif</p>
-            <div className="text-2xl sm:text-3xl font-bold tabular-nums mt-0.5">
+          <div className="min-w-0">
+            <p className="text-[10px] sm:text-[11px] font-medium text-teal-50/90 truncate">Anggota Aktif</p>
+            <div className="text-xl sm:text-3xl font-bold tabular-nums mt-0.5">
               {activeMembers.length}
             </div>
-            <p className="text-[11px] text-teal-50/85 mt-1">{unitMembers.length} total</p>
+            <p className="text-[10px] sm:text-[11px] text-teal-50/85 mt-0.5 sm:mt-1">{unitMembers.length} total</p>
           </div>
-          <div className="w-10 h-10 rounded-full bg-white/25 border border-white/40 flex items-center justify-center shrink-0">
-            <Users className="w-5 h-5 text-white" />
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-white/25 border border-white/40 flex items-center justify-center shrink-0">
+            <Users className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
           </div>
         </button>
 
@@ -211,17 +211,17 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
           type="button"
           data-gsap-card
           onClick={() => onNavigateTab('pac-officers')}
-          className="text-left p-4 sm:p-5 rounded-2xl kpi-sage text-white flex items-center justify-between gap-2 hover:-translate-y-0.5 transition-all cursor-pointer"
+          className="text-left p-3 sm:p-5 rounded-xl sm:rounded-2xl kpi-sage text-white flex items-center justify-between gap-2 hover:-translate-y-0.5 transition-all cursor-pointer"
         >
-          <div>
-            <p className="text-[11px] font-medium text-emerald-50/90">Pengurus Unit</p>
-            <div className="text-2xl sm:text-3xl font-bold tabular-nums mt-0.5">
+          <div className="min-w-0">
+            <p className="text-[10px] sm:text-[11px] font-medium text-emerald-50/90 truncate">Pengurus Unit</p>
+            <div className="text-xl sm:text-3xl font-bold tabular-nums mt-0.5">
               {unitOfficers.length}
             </div>
-            <p className="text-[11px] text-emerald-50/85 mt-1">Target 5 kader</p>
+            <p className="text-[10px] sm:text-[11px] text-emerald-50/85 mt-0.5 sm:mt-1">Target 5 kader</p>
           </div>
-          <div className="w-10 h-10 rounded-full bg-white/25 border border-white/40 flex items-center justify-center shrink-0">
-            <UserCheck className="w-5 h-5 text-white" />
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-white/25 border border-white/40 flex items-center justify-center shrink-0">
+            <UserCheck className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
           </div>
         </button>
 
@@ -229,43 +229,43 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
           type="button"
           data-gsap-card
           onClick={() => onNavigateTab('activities')}
-          className="text-left p-4 sm:p-5 rounded-2xl kpi-amber text-white flex items-center justify-between gap-2 hover:-translate-y-0.5 transition-all cursor-pointer"
+          className="text-left p-3 sm:p-5 rounded-xl sm:rounded-2xl kpi-amber text-white flex items-center justify-between gap-2 hover:-translate-y-0.5 transition-all cursor-pointer"
         >
-          <div>
-            <p className="text-[11px] font-medium text-amber-50/95">Kegiatan</p>
-            <div className="text-2xl sm:text-3xl font-bold tabular-nums mt-0.5">
+          <div className="min-w-0">
+            <p className="text-[10px] sm:text-[11px] font-medium text-amber-50/95 truncate">Kegiatan</p>
+            <div className="text-xl sm:text-3xl font-bold tabular-nums mt-0.5">
               {unitActs.length}
             </div>
-            <p className="text-[11px] text-amber-50/90 mt-1">Target 3 agenda</p>
+            <p className="text-[10px] sm:text-[11px] text-amber-50/90 mt-0.5 sm:mt-1">Target 3 agenda</p>
           </div>
-          <div className="w-10 h-10 rounded-full bg-white/25 border border-white/40 flex items-center justify-center shrink-0">
-            <Calendar className="w-5 h-5 text-white" />
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-white/25 border border-white/40 flex items-center justify-center shrink-0">
+            <Calendar className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
           </div>
         </button>
       </div>
 
       {/* Middle Row: Proportional Progress + Elevated Donut Chart */}
       <FadeUp delay={0.05} distance={18}>
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
-        <div className="lg:col-span-7 glass-surface rounded-3xl p-5 space-y-4">
-          <div className="flex items-center justify-between">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-5 items-stretch">
+        <div className="lg:col-span-7 glass-surface rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 space-y-3 sm:space-y-4">
+          <div className="flex items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm sm:text-base font-bold text-[#12211A]">
+              <h3 className="text-xs sm:text-base font-bold text-[#12211A]">
                 Capaian Indikator Proporsional
               </h3>
-              <p className="text-[11px] text-[#465950]">
+              <p className="text-[10.5px] sm:text-[11px] text-[#465950]">
                 Dihitung dari anggota aktif, SP aktif, keaktifan kegiatan, pengurus &amp; profil
               </p>
             </div>
-            <span className="text-[11px] font-semibold text-[#0F6B43]">{statusStyle.label}</span>
+            <span className="text-[11px] font-semibold text-[#0F6B43] shrink-0">{statusStyle.label}</span>
           </div>
 
-          <div className="space-y-3">
+          <div className="space-y-2.5 sm:space-y-3">
             {checklistItems.map((item) => {
               const pct = Math.round(item.ratio * 100);
               return (
                 <div key={item.title} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex items-center justify-between text-[11px] sm:text-xs">
                     <span className="font-semibold text-[#12211A]">
                       {item.title}{' '}
                       <span className="text-[10px] font-normal text-[#465950]">
@@ -274,7 +274,7 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
                     </span>
                     <span className="font-bold text-[#0F6B43] tabular-nums">{pct}%</span>
                   </div>
-                  <div className="w-full h-2 bg-white/70 rounded-full overflow-hidden">
+                  <div className="w-full h-1.5 sm:h-2 bg-white/70 rounded-full overflow-hidden">
                     <div
                       className="h-full rounded-full bg-gradient-to-r from-[#0F6B43] to-[#209E68] transition-all duration-500"
                       style={{ width: `${pct}%` }}
@@ -286,20 +286,20 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
           </div>
         </div>
 
-        <div className="lg:col-span-5 glass-surface-strong rounded-3xl p-5 flex flex-col justify-between shadow-[0_18px_38px_-20px_rgba(12,72,44,0.28)]">
+        <div className="lg:col-span-5 glass-surface-strong rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 flex flex-col justify-between shadow-[0_18px_38px_-20px_rgba(12,72,44,0.28)]">
           <div>
-            <h3 className="text-sm sm:text-base font-bold text-[#12211A]">Skor Total Unit</h3>
-            <p className="text-[11px] text-[#465950]">Evaluasi administrasi mandiri</p>
+            <h3 className="text-xs sm:text-base font-bold text-[#12211A]">Skor Total Unit</h3>
+            <p className="text-[10.5px] sm:text-[11px] text-[#465950]">Evaluasi administrasi mandiri</p>
           </div>
-          <div className="relative h-48 w-full my-2">
+          <div className="relative h-40 sm:h-48 w-full my-1.5 sm:my-2">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
                   data={donutData}
                   cx="50%"
                   cy="50%"
-                  innerRadius={56}
-                  outerRadius={78}
+                  innerRadius={52}
+                  outerRadius={72}
                   startAngle={90}
                   endAngle={-270}
                   dataKey="value"
@@ -313,16 +313,16 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
               </PieChart>
             </ResponsiveContainer>
             <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-              <span className="text-3xl font-extrabold text-[#12211A] tabular-nums leading-none">
+              <span className="text-2xl sm:text-3xl font-extrabold text-[#12211A] tabular-nums leading-none">
                 {unit.completenessScore}%
               </span>
-              <span className="text-[11px] font-semibold text-[#0F6B43] mt-1">
+              <span className="text-[10.5px] sm:text-[11px] font-semibold text-[#0F6B43] mt-1">
                 Grade {unit.completenessGrade}
               </span>
             </div>
           </div>
           {unit.statusNotes && (
-            <p className="text-xs text-[#465950] glass-tint p-3 rounded-xl leading-relaxed">
+            <p className="text-[11px] sm:text-xs text-[#465950] glass-tint p-2.5 sm:p-3 rounded-xl leading-relaxed">
               <strong className="text-[#12211A]">Catatan PAC:</strong> {unit.statusNotes}
             </p>
           )}
@@ -332,8 +332,8 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
 
       {/* Bottom Summary Checklist Table */}
       <FadeUp delay={0.08} distance={18}>
-        <div className="glass-surface rounded-3xl p-5 space-y-3">
-        <h3 className="text-sm sm:text-base font-bold text-[#12211A]">
+        <div className="glass-surface rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 space-y-2.5 sm:space-y-3">
+        <h3 className="text-xs sm:text-base font-bold text-[#12211A]">
           Rincian Penilaian Administrasi
         </h3>
         <div className="overflow-x-auto">

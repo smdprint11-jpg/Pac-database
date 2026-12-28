@@ -227,7 +227,7 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
 
   const [viewportCols, setViewportCols] = useState<number>(() => {
     if (typeof window === 'undefined') return configuredPerRow;
-    if (window.innerWidth < 640) return 1;
+    if (window.innerWidth < 640) return 2;
     if (window.innerWidth < 1024) return Math.min(2, configuredPerRow);
     return configuredPerRow;
   });
@@ -235,7 +235,7 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
 
   useEffect(() => {
     const onResize = () => {
-      if (window.innerWidth < 640) setViewportCols(1);
+      if (window.innerWidth < 640) setViewportCols(2);
       else if (window.innerWidth < 1024) setViewportCols(Math.min(2, configuredPerRow));
       else setViewportCols(configuredPerRow);
     };
@@ -277,47 +277,44 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
 
   const pageGridColsClass =
     configuredPerRow === 2
-      ? 'grid-cols-1 sm:grid-cols-2'
+      ? 'grid-cols-2'
       : configuredPerRow === 3
-      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
-      : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4';
+      ? 'grid-cols-2 lg:grid-cols-3'
+      : 'grid-cols-2 lg:grid-cols-4';
 
   return (
-    <section id="ranting-pk" className="band-soft-emerald perf-section py-12 sm:py-16">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
+    <section id="ranting-pk" className="band-soft-emerald perf-section py-7 sm:py-16">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 space-y-4 sm:space-y-8">
         {/* Header */}
-        <div className="text-center max-w-2xl mx-auto space-y-2">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#0F6B43]">
-            Direktori Basis &amp; Pangkalan
-          </p>
-          <h2 className="text-2xl sm:text-3xl font-bold text-[#12211A] tracking-tight leading-snug">
+        <div className="text-center max-w-2xl mx-auto space-y-1 sm:space-y-2">
+          <h2 className="text-lg sm:text-3xl font-bold text-[#12211A] tracking-tight leading-snug">
             {settings.sectionTitles?.rantingPkTitle || 'Ranting Desa & Komisariat'}
           </h2>
-          <p className="text-sm text-[#465950] leading-relaxed">
+          <p className="text-xs sm:text-sm text-[#465950] leading-relaxed line-clamp-2 sm:line-clamp-none">
             {settings.sectionTitles?.rantingPkSubtitle ||
               'Data kelengkapan administrasi, pimpinan unit, serta riwayat dokumen Surat Pengesahan (SP) di setiap Ranting dan PK.'}
           </p>
         </div>
 
         {/* Search & Filter Toolbar */}
-        <div className="glass-surface p-3 sm:p-4 rounded-2xl flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+        <div className="glass-surface p-2.5 sm:p-4 rounded-2xl flex flex-col lg:flex-row gap-2 sm:gap-3 items-stretch lg:items-center justify-between">
           <div className="relative flex-1 lg:max-w-sm">
-            <Search className="w-4 h-4 text-[#465950] absolute left-3 top-1/2 -translate-y-1/2 z-10 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#465950] absolute left-3 top-1/2 -translate-y-1/2 z-10 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari nama ranting, sekolah, atau ketua..."
-              className="w-full pl-9 pr-3 py-2 rounded-xl glass-input text-sm text-[#12211A] placeholder:text-[#667870]"
+              className="w-full pl-8 sm:pl-9 pr-3 py-1.5 sm:py-2 rounded-xl glass-input text-xs sm:text-sm text-[#12211A] placeholder:text-[#667870]"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-1 p-1 glass-tint rounded-xl">
+          <div className="flex flex-wrap items-center justify-between sm:justify-start gap-1.5 sm:gap-2">
+            <div className="inline-flex items-center gap-0.5 sm:gap-1 p-0.5 sm:p-1 glass-tint rounded-full sm:rounded-xl">
               <button
                 type="button"
                 onClick={() => setSelectedType('ALL')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                className={`px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full sm:rounded-lg text-[11px] sm:text-xs font-semibold transition-all cursor-pointer ${
                   selectedType === 'ALL'
                     ? 'glass-btn-secondary text-[#0F6B43]'
                     : 'text-[#465950] hover:text-[#12211A]'
@@ -328,7 +325,7 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedType('RANTING')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                className={`px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full sm:rounded-lg text-[11px] sm:text-xs font-semibold transition-all cursor-pointer ${
                   selectedType === 'RANTING'
                     ? 'glass-btn-primary'
                     : 'text-[#465950] hover:text-[#12211A]'
@@ -339,7 +336,7 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedType('KOMISARIAT')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                className={`px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full sm:rounded-lg text-[11px] sm:text-xs font-semibold transition-all cursor-pointer ${
                   selectedType === 'KOMISARIAT'
                     ? 'glass-btn-primary'
                     : 'text-[#465950] hover:text-[#12211A]'
@@ -352,7 +349,7 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'AKTIF' | 'PERLU_PERHATIAN')}
-              className="px-3 py-2 rounded-xl glass-input text-xs font-medium text-[#12211A]"
+              className="px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-full sm:rounded-xl glass-input text-[11px] sm:text-xs font-medium text-[#12211A]"
               aria-label="Filter status unit"
             >
               <option value="ALL">Semua Status</option>
@@ -365,7 +362,7 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
         {/* Strictly 2-Row Smooth Horizontal Slideshow */}
         {pages.length > 0 ? (
           <div
-            className="overflow-hidden rounded-3xl"
+            className="overflow-hidden rounded-2xl sm:rounded-3xl"
             onMouseEnter={() => setIsCarouselHovered(true)}
             onMouseLeave={() => setIsCarouselHovered(false)}
             onPointerLeave={() => setIsCarouselHovered(false)}
@@ -378,7 +375,7 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
               {pages.map((pageUnits, pageIdx) => (
                 <div
                   key={`unit-page-${pageIdx}`}
-                  className={`w-full shrink-0 grid ${pageGridColsClass} gap-3.5 sm:gap-4 p-0.5`}
+                  className={`w-full shrink-0 grid ${pageGridColsClass} gap-2.5 sm:gap-4 p-0.5`}
                 >
                   {pageUnits.map((unit) => {
                     const statusStyle = getActiveStatusBadge(unit.activeStatus);
@@ -389,58 +386,58 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
                         key={unit.id}
                         type="button"
                         onClick={() => openUnitDetail(unit)}
-                        className="text-left glass-card glass-hover-emerald rounded-2xl p-4 hover:-translate-y-0.5 flex flex-col justify-between gap-3.5 cursor-pointer group transition-all duration-300"
+                        className="text-left glass-card glass-hover-emerald rounded-xl sm:rounded-2xl p-2.5 sm:p-4 hover:-translate-y-0.5 flex flex-col justify-between gap-2 sm:gap-3.5 cursor-pointer group transition-all duration-300"
                       >
-                        <div className="space-y-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="inline-flex items-center gap-2 text-[11px] font-semibold text-[#465950]">
-                              <span className="glass-icon w-7 h-7 rounded-lg shrink-0">
+                        <div className="space-y-1.5 sm:space-y-3">
+                          <div className="flex items-center justify-between gap-1.5 sm:gap-2">
+                            <span className="inline-flex items-center gap-1.5 sm:gap-2 text-[9.5px] sm:text-[11px] font-semibold text-[#465950] min-w-0">
+                              <span className="glass-icon w-5 h-5 sm:w-7 sm:h-7 rounded-md sm:rounded-lg shrink-0">
                                 {isRanting ? (
-                                  <Building2 className="w-3.5 h-3.5" />
+                                  <Building2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                                 ) : (
-                                  <School className="w-3.5 h-3.5" />
+                                  <School className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                                 )}
                               </span>
-                              <span>{isRanting ? 'Ranting' : 'Komisariat'}</span>
+                              <span className="truncate">{isRanting ? 'Ranting' : 'Komisariat'}</span>
                             </span>
-                            <span className="text-[11px] font-semibold text-[#0F6B43]">
+                            <span className="text-[9.5px] sm:text-[11px] font-semibold text-[#0F6B43] shrink-0">
                               {statusStyle.label}
                             </span>
                           </div>
 
                           <div>
-                            <h3 className="text-sm font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors line-clamp-1">
+                            <h3 className="text-xs sm:text-sm font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors line-clamp-1">
                               {unit.name}
                             </h3>
-                            <p className="text-xs text-[#465950] flex items-center gap-1 mt-0.5 truncate">
-                              <MapPin className="w-3 h-3 shrink-0" />
+                            <p className="text-[10px] sm:text-xs text-[#465950] flex items-center gap-1 mt-0.5 truncate">
+                              <MapPin className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
                               <span className="truncate">{unit.villageOrSchool}</span>
                             </p>
                           </div>
 
-                          <div className="space-y-1 text-xs glass-tint rounded-xl p-2.5">
-                            <div className="flex justify-between gap-2">
-                              <span className="text-[#465950]">IPNU</span>
+                          <div className="space-y-0.5 sm:space-y-1 text-[10px] sm:text-xs glass-tint rounded-lg sm:rounded-xl p-1.5 sm:p-2.5">
+                            <div className="flex justify-between gap-1.5 sm:gap-2">
+                              <span className="text-[#465950] shrink-0">IPNU</span>
                               <span className="font-medium text-[#12211A] truncate">
                                 {unit.leaderIpnu || '-'}
                               </span>
                             </div>
-                            <div className="flex justify-between gap-2">
-                              <span className="text-[#465950]">IPPNU</span>
+                            <div className="flex justify-between gap-1.5 sm:gap-2">
+                              <span className="text-[#465950] shrink-0">IPPNU</span>
                               <span className="font-medium text-[#12211A] truncate">
                                 {unit.leaderIppnu || '-'}
                               </span>
                             </div>
                           </div>
 
-                          <div className="space-y-1.5">
-                            <div className="flex items-center justify-between text-[11px]">
+                          <div className="space-y-1 sm:space-y-1.5">
+                            <div className="flex items-center justify-between text-[10px] sm:text-[11px]">
                               <span className="text-[#465950]">Kelengkapan</span>
                               <span className="font-semibold text-[#12211A] tabular-nums">
                                 {unit.completenessScore}%
                               </span>
                             </div>
-                            <div className="w-full h-1.5 bg-white/60 border border-white/80 rounded-full overflow-hidden">
+                            <div className="w-full h-1 sm:h-1.5 bg-white/60 border border-white/80 rounded-full overflow-hidden">
                               <div
                                 className="h-full rounded-full bg-gradient-to-r from-[#0F6B43] to-[#209E68] transition-all duration-500"
                                 style={{ width: `${unit.completenessScore}%` }}
@@ -449,17 +446,17 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
                           </div>
                         </div>
 
-                        <div className="pt-3 border-t border-white/60 flex items-center justify-between text-xs">
-                          <span className="text-[#465950] tabular-nums">
-                            {unit.membersCount} anggota ·{' '}
+                        <div className="pt-2 sm:pt-3 border-t border-white/60 flex items-center justify-between gap-1 text-[10px] sm:text-xs">
+                          <span className="text-[#465950] tabular-nums truncate">
+                            {unit.membersCount} ang ·{' '}
                             <span className="text-[#0F6B43] font-medium">
                               {unit.spIpnuStatus === 'AKTIF' ? 'SP Sah' : 'Proses'}
                             </span>
                           </span>
-                          <span className="inline-flex items-center gap-1 font-semibold text-[#0F6B43] shrink-0">
+                          <span className="inline-flex items-center gap-0.5 sm:gap-1 font-semibold text-[#0F6B43] shrink-0">
                             <span>Detail</span>
-                            <span className="glass-icon w-5 h-5 rounded-md">
-                              <ChevronRight className="w-3 h-3" />
+                            <span className="glass-icon w-4 h-4 sm:w-5 sm:h-5 rounded-md">
+                              <ChevronRight className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
                             </span>
                           </span>
                         </div>
@@ -471,12 +468,12 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
             </div>
           </div>
         ) : (
-          <div className="text-center py-12 glass-surface rounded-2xl">
-            <span className="glass-icon w-12 h-12 rounded-2xl mx-auto mb-3">
-              <Building2 className="w-6 h-6" />
+          <div className="text-center py-8 sm:py-12 glass-surface rounded-2xl">
+            <span className="glass-icon w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl mx-auto mb-2.5 sm:mb-3">
+              <Building2 className="w-5 h-5 sm:w-6 sm:h-6" />
             </span>
-            <h4 className="text-sm font-bold text-[#12211A]">Tidak ada data ranting/PK yang cocok</h4>
-            <p className="text-xs text-[#465950] mt-1">
+            <h4 className="text-xs sm:text-sm font-bold text-[#12211A]">Tidak ada data ranting/PK yang cocok</h4>
+            <p className="text-[11px] sm:text-xs text-[#465950] mt-1">
               Coba sesuaikan kata kunci pencarian atau filter status.
             </p>
           </div>
@@ -484,21 +481,21 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
 
         {/* Slideshow Dots & Arrow Controls */}
         {totalPages > 1 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div className="flex items-center gap-2.5">
-              <span className="text-xs text-[#465950] tabular-nums">
-                Slide {currentPage + 1} dari {totalPages} · {filteredUnits.length} unit
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 pt-0.5 sm:pt-1">
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] sm:text-xs text-[#465950] tabular-nums">
+                Slide {currentPage + 1}/{totalPages} · {filteredUnits.length} unit
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1 sm:gap-1.5">
                 {Array.from({ length: totalPages }).map((_, idx) => (
                   <button
                     key={idx}
                     type="button"
                     onClick={() => setCurrentPage(idx)}
-                    className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${
+                    className={`h-1.5 sm:h-2 rounded-full transition-all duration-300 cursor-pointer ${
                       idx === currentPage
-                        ? 'w-6 bg-[#0F6B43]'
-                        : 'w-2 bg-[#0F6B43]/25 hover:bg-[#0F6B43]/55'
+                        ? 'w-4 sm:w-6 bg-[#0F6B43]'
+                        : 'w-1.5 sm:w-2 bg-[#0F6B43]/25 hover:bg-[#0F6B43]/55'
                     }`}
                     aria-label={`Slide ranting ${idx + 1}`}
                   />
@@ -506,22 +503,22 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
               </div>
             </div>
             {showArrows && (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2">
                 <button
                   type="button"
                   onClick={() => setCurrentPage((prev) => (prev - 1 + totalPages) % totalPages)}
-                  className="glass-icon glass-hover-emerald w-9 h-9 rounded-xl hover:scale-105 transition-all cursor-pointer"
+                  className="glass-icon glass-hover-emerald w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl hover:scale-105 transition-all cursor-pointer"
                   aria-label="Halaman unit sebelumnya"
                 >
-                  <ChevronLeft className="w-4 h-4" />
+                  <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 </button>
                 <button
                   type="button"
                   onClick={() => setCurrentPage((prev) => (prev + 1) % totalPages)}
-                  className="glass-icon glass-hover-emerald w-9 h-9 rounded-xl hover:scale-105 transition-all cursor-pointer"
+                  className="glass-icon glass-hover-emerald w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl hover:scale-105 transition-all cursor-pointer"
                   aria-label="Halaman unit berikutnya"
                 >
-                  <ChevronRight className="w-4 h-4" />
+                  <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 </button>
               </div>
             )}

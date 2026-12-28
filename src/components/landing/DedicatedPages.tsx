@@ -908,46 +908,47 @@ export const PelindungPembinaDedicatedPage: React.FC<DedicatedPageProps> = ({
                 key={`${item.category}-${item.id}`}
                 className="glass-card rounded-2xl p-3 sm:p-4 hover:-translate-y-0.5 flex flex-col justify-between"
               >
-                <div>
-                  <div className="flex items-start gap-2 sm:gap-3.5 mb-2 sm:mb-3">
-                    {item.photo ? (
-                      <img
-                        src={resolveImageUrl(item.photo, LOCAL_FALLBACK_IMAGES.avatarDefault)}
-                        alt={item.fullName}
-                        onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.avatarDefault)}
-                        className="w-10 h-10 sm:w-14 sm:h-14 rounded-xl sm:rounded-2xl object-cover border border-slate-200 shrink-0"
-                      />
-                    ) : (
-                      <div
-                        className={`w-10 h-10 sm:w-14 sm:h-14 rounded-xl sm:rounded-2xl flex items-center justify-center font-extrabold text-xs sm:text-base shrink-0 ${
-                          isPelindung
-                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                            : 'bg-blue-100 text-blue-800 border border-blue-200'
-                        }`}
-                      >
-                        {item.fullName.charAt(0)}
-                      </div>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <span
-                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[8px] sm:text-[10px] font-bold mb-0.5 sm:mb-1 ${
-                          isPelindung
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : 'bg-blue-50 text-blue-700 border border-blue-200'
-                        }`}
-                      >
-                        {isPelindung ? 'Pelindung' : item.categoryLabel}
-                      </span>
-                      <h3 className="font-bold text-slate-900 text-xs sm:text-sm leading-snug line-clamp-1">
-                        {item.fullName}
-                      </h3>
-                      <p className="text-[10px] sm:text-xs font-semibold text-emerald-700 mt-0.5 line-clamp-1">
-                        {item.roleLabel}
-                      </p>
+                <div className="flex flex-col items-center text-center">
+                  {/* Enlarged Portrait Photo on Top */}
+                  {item.photo ? (
+                    <img
+                      src={resolveImageUrl(item.photo, LOCAL_FALLBACK_IMAGES.avatarDefault)}
+                      alt={item.fullName}
+                      onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.avatarDefault)}
+                      className="w-24 h-28 sm:w-32 sm:h-36 rounded-2xl object-cover object-top border-2 border-white shadow-sm shrink-0 mb-2.5 sm:mb-3"
+                    />
+                  ) : (
+                    <div
+                      className={`w-24 h-28 sm:w-32 sm:h-36 rounded-2xl flex items-center justify-center font-extrabold text-xl sm:text-2xl shrink-0 border-2 border-white shadow-sm mb-2.5 sm:mb-3 ${
+                        isPelindung
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-blue-100 text-blue-800'
+                      }`}
+                    >
+                      {item.fullName.charAt(0)}
                     </div>
+                  )}
+
+                  {/* Data Stacked Neatly Below Photo */}
+                  <div className="w-full min-w-0">
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[8px] sm:text-[10px] font-bold mb-1 ${
+                        isPelindung
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : 'bg-blue-50 text-blue-700 border border-blue-200'
+                      }`}
+                    >
+                      {isPelindung ? 'Pelindung' : item.categoryLabel}
+                    </span>
+                    <h3 className="font-bold text-slate-900 text-xs sm:text-sm leading-snug line-clamp-1">
+                      {item.fullName}
+                    </h3>
+                    <p className="text-[10px] sm:text-xs font-semibold text-emerald-700 mt-0.5 line-clamp-1">
+                      {item.roleLabel}
+                    </p>
                   </div>
 
-                  <div className="space-y-0.5 sm:space-y-1 text-[9px] sm:text-[11px] text-slate-600 bg-slate-50 p-1.5 sm:p-2.5 rounded-lg sm:rounded-xl border border-slate-100">
+                  <div className="w-full text-left mt-2.5 sm:mt-3 space-y-0.5 sm:space-y-1 text-[9px] sm:text-[11px] text-slate-600 bg-slate-50/90 p-2 sm:p-2.5 rounded-xl border border-slate-100">
                     <p className="truncate">
                       <span className="font-semibold text-slate-700">Kiprah:</span>{' '}
                       {item.subLabel}
@@ -967,7 +968,7 @@ export const PelindungPembinaDedicatedPage: React.FC<DedicatedPageProps> = ({
                       href={waLink}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 px-2 py-1 sm:px-3 sm:py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[9px] sm:text-[11px] font-bold transition"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[9px] sm:text-[11px] font-bold transition"
                     >
                       <MessageCircle className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                       <span>WA</span>

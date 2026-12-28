@@ -494,18 +494,18 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
       {/* Main Full-Width Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Full-width Frosted Glass Sticky Header */}
-        <header className="sticky top-0 z-30 glass-surface-strong rounded-none border-x-0 border-t-0 border-b border-white/75 px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 shrink-0">
+        <header className="sticky top-0 z-30 glass-surface-strong rounded-none border-x-0 border-t-0 border-b border-white/75 px-2.5 sm:px-6 h-12 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-2 shrink-0">
           {isScrollContainerReady && (
             <ScrollProgressBar
               containerRef={mainScrollRef}
               className="absolute bottom-0 left-0 right-0 z-20"
             />
           )}
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileSidebarOpen(true)}
-              className="lg:hidden glass-icon w-9 h-9 rounded-xl cursor-pointer shrink-0"
+              className="lg:hidden glass-icon w-8 h-8 sm:w-9 sm:h-9 rounded-xl cursor-pointer shrink-0"
               aria-label="Buka menu"
             >
               <Menu className="w-4 h-4" />
@@ -515,7 +515,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
               {(() => {
                 const headerLogo = resolveBrandingLogo(settings);
                 return headerLogo ? (
-                  <div className="glass-icon w-9 h-9 rounded-xl p-1">
+                  <div className="glass-icon w-8 h-8 sm:w-9 sm:h-9 rounded-xl p-1">
                     <img
                       key={`${headerLogo}-${stateVersion}`}
                       data-brand-logo="true"
@@ -529,7 +529,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
                     />
                   </div>
                 ) : (
-                  <div className="glass-icon-emerald w-9 h-9 rounded-xl font-bold text-xs">
+                  <div className="glass-icon-emerald w-8 h-8 sm:w-9 sm:h-9 rounded-xl font-bold text-xs">
                     <span>NU</span>
                   </div>
                 );
@@ -540,21 +540,21 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
               <div className="text-[10px] font-semibold uppercase tracking-wider text-[#0F6B43] hidden sm:block">
                 {settings.navbarBrandTitle || settings.siteTitle || 'PELAJAR NU DUKUN'}
               </div>
-              <h1 className="text-sm sm:text-base font-bold text-[#12211A] truncate leading-tight">
+              <h1 className="text-xs sm:text-base font-bold text-[#12211A] truncate leading-tight">
                 {activeMenuLabel}
               </h1>
             </div>
           </div>
 
           {/* Top Right Controls */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             {/* Sync Status & Manual Refresh */}
             <button
               type="button"
               onClick={() => void forceSyncFromServer()}
               disabled={syncStatus === 'syncing'}
               title={`Versi data: v${stateVersion}. Klik untuk menyinkronkan ulang dari server.`}
-              className={`px-2 sm:px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-70 ${
+              className={`px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg sm:rounded-xl border text-[11px] font-semibold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-70 ${
                 syncStatus === 'synced'
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
                   : syncStatus === 'syncing'
@@ -591,10 +591,10 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
                   <button
                     type="button"
                     onClick={() => setUserSwitcherOpen(!userSwitcherOpen)}
-                    className="px-2.5 py-1.5 rounded-xl glass-btn-secondary text-[#12211A] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg sm:rounded-xl glass-btn-secondary text-[#12211A] text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                     title="Ganti akun (khusus super_admin)"
                   >
-                    <strong className="truncate max-w-[85px] sm:max-w-[120px]">
+                    <strong className="truncate max-w-[75px] sm:max-w-[120px]">
                       {currentUser?.fullName.split(' ')[0]}
                     </strong>
                     <span className="hidden sm:inline text-[10px] px-1.5 py-0.5 rounded-md bg-[#0F6B43]/12 text-[#0F6B43] uppercase font-mono">
@@ -885,10 +885,10 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
                 logout();
                 onBackToLanding();
               }}
-              className="lg:hidden glass-icon w-9 h-9 rounded-xl text-red-600 cursor-pointer"
+              className="lg:hidden glass-icon w-8 h-8 sm:w-9 sm:h-9 rounded-xl text-red-600 cursor-pointer"
               title="Keluar Akun"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
           </div>
         </header>
@@ -896,7 +896,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
         {/* Scrollable Workspace Body */}
         <main
           ref={mainScrollRef}
-          className="flex-1 p-3 sm:p-5 lg:p-6 overflow-y-auto overscroll-contain"
+          className="flex-1 p-2.5 sm:p-5 lg:p-6 overflow-y-auto overscroll-contain"
         >
           <div ref={mainContentRef} className="max-w-7xl mx-auto">
             {hasCustomAccessRestrictions(currentUser) && (
@@ -985,11 +985,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
               animate={{ x: 0 }}
               exit={{ x: prefersReduced ? 0 : '-100%' }}
               transition={{ duration: prefersReduced ? 0 : 0.28, ease: [0.22, 1, 0.36, 1] }}
-              className="relative w-72 max-w-[82%] glass-dark text-white h-full shadow-2xl flex flex-col z-10 border-r border-white/25"
+              className="relative w-64 sm:w-72 max-w-[80%] glass-dark text-white h-full shadow-2xl flex flex-col z-10 border-r border-white/25"
             >
-              <div className="p-4 border-b border-white/15 flex items-center justify-between">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="glass-icon-dark w-9 h-9 rounded-xl font-bold text-sm shrink-0">
+              <div className="p-3 sm:p-4 border-b border-white/15 flex items-center justify-between">
+                <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                  <div className="glass-icon-dark w-8 h-8 sm:w-9 sm:h-9 rounded-xl font-bold text-xs sm:text-sm shrink-0">
                     <span>{currentUser?.fullName.charAt(0) || 'U'}</span>
                   </div>
                   <div className="min-w-0">
@@ -1004,13 +1004,13 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
                 <button
                   type="button"
                   onClick={() => setMobileSidebarOpen(false)}
-                  className="glass-icon-dark w-8 h-8 rounded-xl cursor-pointer"
+                  className="glass-icon-dark w-7 h-7 sm:w-8 sm:h-8 rounded-xl cursor-pointer"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 </button>
               </div>
 
-              <nav data-lenis-prevent className="flex-1 py-3 px-3 space-y-1 overflow-y-auto">
+              <nav data-lenis-prevent className="flex-1 py-2 px-2.5 sm:py-3 sm:px-3 space-y-0.5 sm:space-y-1 overflow-y-auto">
                 {navMenuItems.map((item) => {
                   const isActive = currentTab === item.id;
                   return (
@@ -1018,7 +1018,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
                       key={item.id}
                       type="button"
                       onClick={() => handleSelectTab(item.id)}
-                      className={`relative w-full flex items-center gap-3 px-3 py-2 text-xs rounded-full transition-colors cursor-pointer ${
+                      className={`relative w-full flex items-center gap-2.5 sm:gap-3 px-2.5 py-1.5 sm:px-3 sm:py-2 text-[11.5px] sm:text-xs rounded-full transition-colors cursor-pointer ${
                         isActive
                           ? 'text-[#0F6B43] font-bold'
                           : 'text-emerald-50/90 hover:bg-white/12 font-medium'
@@ -1035,7 +1035,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
                       <span
                         className={`relative z-10 ${
                           isActive ? 'glass-icon-emerald' : 'glass-icon-dark'
-                        } w-7 h-7 rounded-full shrink-0`}
+                        } w-6 h-6 sm:w-7 sm:h-7 rounded-full shrink-0`}
                       >
                         {item.icon}
                       </span>
@@ -1045,7 +1045,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
                 })}
               </nav>
 
-              <div className="p-4 border-t border-white/15 space-y-2">
+              <div className="p-3 sm:p-4 border-t border-white/15 space-y-1.5 sm:space-y-2">
                 {isAdmin && (
                   <button
                     type="button"

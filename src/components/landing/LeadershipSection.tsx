@@ -47,14 +47,14 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
 
   const [itemsPerSlide, setItemsPerSlide] = useState<number>(() => {
     if (typeof window === 'undefined') return 3;
-    if (window.innerWidth < 640) return 1;
+    if (window.innerWidth < 640) return 2;
     if (window.innerWidth < 1024) return 2;
     return 3;
   });
 
   useEffect(() => {
     const onResize = () => {
-      if (window.innerWidth < 640) setItemsPerSlide(1);
+      if (window.innerWidth < 640) setItemsPerSlide(2);
       else if (window.innerWidth < 1024) setItemsPerSlide(2);
       else setItemsPerSlide(3);
     };
@@ -213,32 +213,32 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
   return (
     <section
       id="pengurus"
-      className="band-soft-emerald perf-section py-12 sm:py-16 scroll-mt-16"
+      className="band-soft-emerald perf-section py-7 sm:py-16 scroll-mt-16"
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 space-y-4 sm:space-y-8">
         {/* Header matching Gambar 3 */}
-        <FadeUp className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div className="max-w-2xl space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#0F6B43]">
+        <FadeUp className="flex flex-col md:flex-row md:items-end justify-between gap-3 sm:gap-4">
+          <div className="max-w-2xl space-y-1 sm:space-y-2">
+            <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-[#0F6B43]">
               Kepengurusan
             </p>
-            <h2 className="text-2xl sm:text-3xl lg:text-[2rem] font-bold text-[#12211A] tracking-tight leading-snug">
+            <h2 className="text-lg sm:text-3xl lg:text-[2rem] font-bold text-[#12211A] tracking-tight leading-snug">
               {settings.sectionTitles?.pengurusTitle ||
                 'Pimpinan Harian PAC IPNU IPPNU DUKUN'}
             </h2>
-            <p className="text-sm text-[#465950] leading-relaxed">
+            <p className="text-xs sm:text-sm text-[#465950] leading-relaxed line-clamp-2 sm:line-clamp-none">
               {formattedPeriod}.{' '}
               {settings.sectionTitles?.pengurusSubtitle ||
                 'Berikhtiar mengayomi dan menggerakkan pelajar Nahdliyin dengan kepemimpinan yang amanah, cerdas, dan transformatif.'}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <div className="inline-flex items-center gap-1 p-1 rounded-xl glass-tint">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="inline-flex items-center gap-0.5 sm:gap-1 p-0.5 sm:p-1 rounded-full sm:rounded-xl glass-tint">
               <button
                 type="button"
                 onClick={() => setFilterOrg('ALL')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                className={`px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full sm:rounded-lg text-[11px] sm:text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                   filterOrg === 'ALL'
                     ? 'glass-btn-secondary text-[#0F6B43]'
                     : 'text-[#465950] hover:text-[#12211A]'
@@ -249,7 +249,7 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
               <button
                 type="button"
                 onClick={() => setFilterOrg('IPNU')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                className={`px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full sm:rounded-lg text-[11px] sm:text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                   filterOrg === 'IPNU'
                     ? 'glass-btn-primary'
                     : 'text-[#465950] hover:text-[#12211A]'
@@ -260,7 +260,7 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
               <button
                 type="button"
                 onClick={() => setFilterOrg('IPPNU')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                className={`px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full sm:rounded-lg text-[11px] sm:text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                   filterOrg === 'IPPNU'
                     ? 'glass-btn-primary'
                     : 'text-[#465950] hover:text-[#12211A]'
@@ -274,21 +274,21 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
               <button
                 type="button"
                 onClick={onViewAll}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl glass-btn-secondary glass-hover-emerald text-xs font-semibold cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1 sm:gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-full sm:rounded-xl glass-btn-secondary glass-hover-emerald text-[11px] sm:text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
-                <span>Lihat Semua</span>
-                <span className="glass-icon w-5 h-5 rounded-md">
-                  <ArrowRight className="w-3 h-3" />
+                <span>Semua</span>
+                <span className="glass-icon w-4 h-4 sm:w-5 sm:h-5 rounded-full sm:rounded-md">
+                  <ArrowRight className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
                 </span>
               </button>
             )}
           </div>
         </FadeUp>
 
-        {/* Smooth Larger Portrait Slideshow */}
+        {/* Smooth Larger Portrait Slideshow (2 cards side-by-side on mobile) */}
         {pages.length > 0 ? (
           <div
-            className="overflow-hidden rounded-3xl"
+            className="overflow-hidden rounded-2xl sm:rounded-3xl"
             onMouseEnter={() => setIsHovered(true)}
             onMouseLeave={() => setIsHovered(false)}
             onPointerLeave={() => setIsHovered(false)}
@@ -301,7 +301,7 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
               {pages.map((pageItems, pIdx) => (
                 <div
                   key={`lead-page-${pIdx}`}
-                  className={`w-full shrink-0 grid ${gridColsClass} gap-4 sm:gap-5 p-0.5`}
+                  className={`w-full shrink-0 grid ${gridColsClass} gap-2.5 sm:gap-5 p-0.5`}
                 >
                   {pageItems.map((officer) => {
                     const officerPhoto = officer.photoUrl || officer.avatar;
@@ -311,11 +311,11 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
                         key={officer.id}
                         type="button"
                         onClick={() => openOfficerDetail(officer)}
-                        className="text-left glass-card glass-hover-emerald rounded-3xl p-4 sm:p-5 hover:-translate-y-1 flex flex-col justify-between gap-4 cursor-pointer group transition-all duration-300"
+                        className="text-left glass-card glass-hover-emerald rounded-2xl sm:rounded-3xl p-2.5 sm:p-5 hover:-translate-y-1 flex flex-col justify-between gap-2 sm:gap-4 cursor-pointer group transition-all duration-300"
                       >
-                        <div className="space-y-4">
-                          {/* Slightly larger crisp portrait card */}
-                          <div className="aspect-[3/4] max-h-[340px] w-full rounded-2xl overflow-hidden bg-white/55 border border-white/80 shadow-xs">
+                        <div className="space-y-2 sm:space-y-4">
+                          {/* Portrait frame: compact on mobile 2-col, larger on desktop */}
+                          <div className="aspect-[3/4] max-h-[155px] sm:max-h-[340px] w-full rounded-xl sm:rounded-2xl overflow-hidden bg-white/55 border border-white/80 shadow-xs">
                             <img
                               src={resolveImageUrl(officerPhoto, fallback)}
                               alt={officer.fullName}
@@ -326,27 +326,27 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
                               className="w-full h-full object-cover object-top group-hover:scale-[1.04] transition-transform duration-500"
                             />
                           </div>
-                          <div className="space-y-1">
-                            <p className="text-[11px] font-semibold text-[#0F6B43] truncate">
-                              {officer.organization} · {officer.department || 'Badan Pengurus Harian'}
+                          <div className="space-y-0.5 sm:space-y-1">
+                            <p className="text-[9.5px] sm:text-[11px] font-semibold text-[#0F6B43] truncate">
+                              {officer.organization} · {officer.department || 'BPH'}
                             </p>
-                            <h3 className="text-base sm:text-[17px] font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors line-clamp-1">
+                            <h3 className="text-xs sm:text-[17px] font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors line-clamp-1">
                               {officer.fullName}
                             </h3>
-                            <p className="text-xs sm:text-sm text-[#465950] line-clamp-1">
+                            <p className="text-[10.5px] sm:text-sm text-[#465950] line-clamp-1">
                               {officer.position}
                             </p>
                           </div>
                         </div>
 
-                        <div className="pt-3 border-t border-white/65 flex items-center justify-between text-xs">
-                          <span className="text-[#465950] font-mono text-[11px] truncate tabular-nums">
+                        <div className="pt-2 sm:pt-3 border-t border-white/65 flex items-center justify-between gap-1 text-[10px] sm:text-xs">
+                          <span className="text-[#465950] font-mono text-[9.5px] sm:text-[11px] truncate tabular-nums">
                             {officer.nia ? `NIA ${officer.nia}` : formattedPeriod}
                           </span>
-                          <span className="inline-flex items-center gap-1 font-semibold text-[#0F6B43] shrink-0">
+                          <span className="inline-flex items-center gap-0.5 sm:gap-1 font-semibold text-[#0F6B43] shrink-0">
                             <span>Detail</span>
-                            <span className="glass-icon w-5 h-5 rounded-md">
-                              <ChevronRight className="w-3 h-3" />
+                            <span className="glass-icon w-4 h-4 sm:w-5 sm:h-5 rounded-md">
+                              <ChevronRight className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
                             </span>
                           </span>
                         </div>
@@ -358,48 +358,48 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
             </div>
           </div>
         ) : (
-          <div className="glass-surface rounded-2xl p-10 text-center text-sm text-[#465950]">
+          <div className="glass-surface rounded-2xl p-6 sm:p-10 text-center text-xs sm:text-sm text-[#465950]">
             Belum ada data pengurus pada filter ini.
           </div>
         )}
 
-        {/* Centered Slideshow Dots + Arrows (echoing reference 5 card carousel dots) */}
+        {/* Centered Slideshow Dots + Arrows */}
         {totalPages > 1 && (
-          <div className="flex items-center justify-between gap-3 pt-1">
+          <div className="flex items-center justify-between gap-2 sm:gap-3 pt-0.5 sm:pt-1">
             <span className="text-xs text-[#465950] tabular-nums hidden sm:inline">
               Slide {pageIndex + 1} dari {totalPages} · {filteredOfficers.length} pengurus
             </span>
-            <div className="flex items-center gap-1.5 mx-auto sm:mx-0">
+            <div className="flex items-center gap-1 sm:gap-1.5 mx-auto sm:mx-0">
               {Array.from({ length: totalPages }).map((_, idx) => (
                 <button
                   key={idx}
                   type="button"
                   onClick={() => setPageIndex(idx)}
-                  className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${
+                  className={`h-1.5 sm:h-2 rounded-full transition-all duration-300 cursor-pointer ${
                     idx === pageIndex
-                      ? 'w-6 bg-[#0F6B43]'
-                      : 'w-2 bg-[#0F6B43]/25 hover:bg-[#0F6B43]/55'
+                      ? 'w-4 sm:w-6 bg-[#0F6B43]'
+                      : 'w-1.5 sm:w-2 bg-[#0F6B43]/25 hover:bg-[#0F6B43]/55'
                   }`}
                   aria-label={`Slide pengurus ${idx + 1}`}
                 />
               ))}
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setPageIndex((prev) => (prev - 1 + totalPages) % totalPages)}
-                className="glass-icon glass-hover-emerald w-9 h-9 rounded-xl hover:scale-105 transition-transform cursor-pointer"
+                className="glass-icon glass-hover-emerald w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl hover:scale-105 transition-transform cursor-pointer"
                 aria-label="Slide pengurus sebelumnya"
               >
-                <ChevronLeft className="w-4 h-4" />
+                <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </button>
               <button
                 type="button"
                 onClick={() => setPageIndex((prev) => (prev + 1) % totalPages)}
-                className="glass-icon glass-hover-emerald w-9 h-9 rounded-xl hover:scale-105 transition-transform cursor-pointer"
+                className="glass-icon glass-hover-emerald w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl hover:scale-105 transition-transform cursor-pointer"
                 aria-label="Slide pengurus berikutnya"
               >
-                <ChevronRight className="w-4 h-4" />
+                <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </button>
             </div>
           </div>
