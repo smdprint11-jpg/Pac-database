@@ -452,6 +452,7 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
                     getOfficerFallbackAvatar(liveSelectedOfficer.organization)
                   )}
                   alt={liveSelectedOfficer.fullName}
+                  referrerPolicy="no-referrer"
                   onError={(e) =>
                     handleImageError(e, getOfficerFallbackAvatar(liveSelectedOfficer.organization))
                   }

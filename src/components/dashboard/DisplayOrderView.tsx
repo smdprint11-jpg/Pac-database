@@ -1343,6 +1343,7 @@ export const DisplayOrderView: React.FC = () => {
                     <img
                       src={off.photoUrl}
                       alt={off.fullName}
+                      referrerPolicy="no-referrer"
                       onError={(e) =>
                         handleImageError(e, getOfficerFallbackAvatar(off.organization))
                       }

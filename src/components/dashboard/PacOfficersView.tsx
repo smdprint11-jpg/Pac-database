@@ -14,7 +14,6 @@ import {
   slugifyIdentifier,
 } from '../../utils/rbac';
 import {
-  getSafeDriveImageUrl,
   uploadMediaFile,
 } from '../../lib/mediaUpload';
 import {
@@ -427,14 +426,14 @@ export const PacOfficersView: React.FC = () => {
                     <td className="py-3 px-4">
                       <div className="font-bold text-slate-900 flex items-center gap-2.5">
                         <img
-                          src={getSafeDriveImageUrl(
-                            resolveImageUrl(photoSrc, getOfficerFallbackAvatar(officer.organization)),
-                            getOfficerFallbackAvatar(officer.organization),
-                            256
+                          src={resolveImageUrl(
+                            photoSrc,
+                            getOfficerFallbackAvatar(officer.organization)
                           )}
                           alt={officer.fullName}
                           loading="lazy"
                           decoding="async"
+                          referrerPolicy="no-referrer"
                           onError={(e) => handleImageError(e, getOfficerFallbackAvatar(officer.organization))}
                           className="w-8 h-8 rounded-full object-cover border border-emerald-200 shrink-0"
                         />
@@ -615,6 +614,7 @@ export const PacOfficersView: React.FC = () => {
                     <img
                       src={resolveImageUrl(formData.photoUrl, getOfficerFallbackAvatar(formData.organization))}
                       alt="Pratinjau"
+                      referrerPolicy="no-referrer"
                       onError={(e) => handleImageError(e, getOfficerFallbackAvatar(formData.organization))}
                       className="w-full h-full object-cover"
                     />
@@ -748,6 +748,7 @@ export const PacOfficersView: React.FC = () => {
                   <img
                     src={resolveImageUrl(photo.url, LOCAL_FALLBACK_IMAGES.activity)}
                     alt={photo.title}
+                    referrerPolicy="no-referrer"
                     onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
                     className="w-full h-full object-cover group-hover:scale-105 transition"
                   />

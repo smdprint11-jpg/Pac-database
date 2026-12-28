@@ -998,6 +998,7 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
                           getOfficerFallbackAvatar(officer.organization)
                         )}
                         alt={officer.fullName}
+                        referrerPolicy="no-referrer"
                         onError={(e) =>
                           handleImageError(e, getOfficerFallbackAvatar(officer.organization))
                         }
@@ -1089,6 +1090,7 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
                   getOfficerFallbackAvatar(liveOfficer.organization)
                 )}
                 alt={liveOfficer.fullName}
+                referrerPolicy="no-referrer"
                 onError={(e) =>
                   handleImageError(e, getOfficerFallbackAvatar(liveOfficer.organization))
                 }

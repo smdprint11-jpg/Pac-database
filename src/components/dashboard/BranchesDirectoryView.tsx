@@ -542,6 +542,7 @@ export const BranchesDirectoryView: React.FC = () => {
                             <img
                               src={resolveImageUrl(off.photoUrl || off.avatar, fallbackAvatar)}
                               alt={off.fullName}
+                              referrerPolicy="no-referrer"
                               onError={(e) => handleImageError(e, fallbackAvatar)}
                               className="w-8 h-8 rounded-full object-cover border border-emerald-200 shrink-0"
                             />

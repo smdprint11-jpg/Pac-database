@@ -426,6 +426,36 @@ export function getOfficerFallbackAvatar(organization?: string | null): string {
   return LOCAL_FALLBACK_IMAGES.avatarDefault;
 }
 
+export function extractGoogleDriveFileId(url?: string | null): string | null {
+  const trimmed = String(url || '').trim();
+  if (!trimmed) return null;
+  const isGoogleDriveHost =
+    /(?:^|\/\/)(?:drive|docs)\.google\.com\//i.test(trimmed) ||
+    /(?:^|\/\/)lh\d+\.googleusercontent\.com\//i.test(trimmed);
+  if (!isGoogleDriveHost) return null;
+
+  const patterns = [
+    /\/file\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]{10,})/,
+    /\/d\/([a-zA-Z0-9_-]{10,})(?:[/?#=]|$)/,
+    /[?&]id=([a-zA-Z0-9_-]{10,})/,
+  ];
+  for (const pattern of patterns) {
+    const match = trimmed.match(pattern);
+    if (match?.[1]) return match[1];
+  }
+  return null;
+}
+
+export function normalizeGoogleDriveImageUrl(url?: string | null): string {
+  const trimmed = String(url || '').trim();
+  if (!trimmed) return '';
+  const fileId = extractGoogleDriveFileId(trimmed);
+  if (fileId) {
+    return `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}`;
+  }
+  return trimmed;
+}
+
 export function resolveImageUrl(
   url?: string | null,
   fallback: string = LOCAL_FALLBACK_IMAGES.activity
@@ -436,7 +466,9 @@ export function resolveImageUrl(
   if (trimmed.startsWith('data:image/') || (trimmed.startsWith('/') && !trimmed.startsWith('//'))) {
     return trimmed;
   }
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^https?:\/\//i.test(trimmed)) {
+    return normalizeGoogleDriveImageUrl(trimmed);
+  }
   return fallback;
 }
 
@@ -445,8 +477,22 @@ export function handleImageError(
   fallback: string = LOCAL_FALLBACK_IMAGES.activity
 ): void {
   const img = event.currentTarget;
-  if (img.dataset.fallbackApplied === '1') return;
-  img.dataset.fallbackApplied = '1';
+  const currentSrc = img.getAttribute('src') || img.currentSrc || img.src || '';
+  if (!currentSrc || currentSrc === fallback) return;
+
+  const driveFileId = extractGoogleDriveFileId(currentSrc);
+  if (
+    driveFileId &&
+    img.dataset.driveFallbackTried !== driveFileId &&
+    !/drive\.google\.com\/uc\?/i.test(currentSrc)
+  ) {
+    img.dataset.driveFallbackTried = driveFileId;
+    img.src = `https://drive.google.com/uc?export=view&id=${encodeURIComponent(driveFileId)}`;
+    return;
+  }
+
+  if (img.dataset.fallbackApplied === currentSrc) return;
+  img.dataset.fallbackApplied = currentSrc;
   img.src = fallback;
 }
 
