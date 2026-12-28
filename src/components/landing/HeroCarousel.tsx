@@ -262,10 +262,10 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
       onPointerLeave={() => setIsHeroHovered(false)}
       onTouchEnd={() => setIsHeroHovered(false)}
     >
-      {/* Mobile-only layout: Full unobstructed panorama + minimalist compact info */}
-      <div className="sm:hidden relative w-full bg-[#0B2B1E]">
-        {/* Full panoramic illustration stage */}
-        <div className="relative w-full aspect-[2912/1440] bg-[#0B2B1E] overflow-hidden">
+      {/* Mobile layout: Full-bleed panorama with translucent mountain wave connector + borderless text below */}
+      <div className="sm:hidden">
+        {/* Full-width Panoramic Illustration Stage (no enclosing box) */}
+        <div className="relative w-full aspect-[16/9] bg-[#0B2B1E] overflow-hidden">
           <motion.div
             style={
               prefersReduced
@@ -341,26 +341,10 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
                 fill="#FFFFFF"
               />
             </svg>
-            <svg
-              viewBox="0 0 150 48"
-              className="hero-cloud absolute top-[14%] left-0 w-14 opacity-50"
-              style={{ animationDuration: '70s', animationDelay: '-48s' }}
-            >
-              <path
-                d="M14 40h118c8 0 14-5 14-12s-6-12-14-12c-3-7-10-11-18-11-4 0-8 1-12 4-5-5-13-8-21-8-13 0-24 8-27 19-2 0-3-1-5-1-9 0-16 6-18 13-9 0-17 4-17 8z"
-                fill="#FFFFFF"
-              />
-            </svg>
           </motion.div>
 
-          {/* Gentle bottom edge blend into emerald panel */}
-          <div
-            aria-hidden="true"
-            className="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[#0E3F2C]/85 via-[#0E3F2C]/25 to-transparent pointer-events-none z-[3]"
-          />
-
-          {/* Minimal centered prev/dots/next controls */}
-          <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1.5">
+          {/* Discreet compact prev/dots/next controls above mountain wave crest */}
+          <div className="absolute bottom-7 right-3 z-20 flex items-center gap-1 opacity-65 hover:opacity-100 transition-opacity duration-200">
             <button
               type="button"
               onClick={() =>
@@ -368,19 +352,19 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
                   (sceneIdx - 1 + HERO_LANDMARK_SCENES.length) % HERO_LANDMARK_SCENES.length
                 )
               }
-              className="w-7 h-7 rounded-full bg-[#0A3122]/55 border border-white/25 text-white flex items-center justify-center cursor-pointer"
+              className="w-5 h-5 rounded-full bg-black/15 hover:bg-black/30 border border-white/20 text-white/85 flex items-center justify-center cursor-pointer transition-colors"
               aria-label="Slide hero sebelumnya"
             >
-              <ChevronLeft className="w-3.5 h-3.5" />
+              <ChevronLeft className="w-3 h-3" />
             </button>
-            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#0A3122]/45 border border-white/25">
+            <div className="flex items-center gap-1 px-1.5 py-1 rounded-full bg-black/15 border border-white/20">
               {HERO_LANDMARK_SCENES.map((scene, i) => (
                 <button
                   key={`mobile-dot-${scene.id}`}
                   type="button"
                   onClick={() => handleSelectScene(i)}
-                  className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
-                    i === sceneIdx ? 'w-5 bg-white' : 'w-1.5 bg-white/50 hover:bg-white/80'
+                  className={`h-1 rounded-full transition-all duration-300 cursor-pointer ${
+                    i === sceneIdx ? 'w-3.5 bg-white/90' : 'w-1 bg-white/45 hover:bg-white/75'
                   }`}
                   aria-label={scene.label}
                   title={scene.label}
@@ -392,80 +376,95 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
               onClick={() =>
                 handleSelectScene((sceneIdx + 1) % HERO_LANDMARK_SCENES.length)
               }
-              className="w-7 h-7 rounded-full bg-[#0A3122]/55 border border-white/25 text-white flex items-center justify-center cursor-pointer"
+              className="w-5 h-5 rounded-full bg-black/15 hover:bg-black/30 border border-white/20 text-white/85 flex items-center justify-center cursor-pointer transition-colors"
               aria-label="Slide hero berikutnya"
             >
-              <ChevronRight className="w-3.5 h-3.5" />
+              <ChevronRight className="w-3 h-3" />
             </button>
           </div>
+
+          {/* Layered Translucent Overlapping Mountain Wave Connector (edge-to-edge) */}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 1440 220"
+            preserveAspectRatio="none"
+            className="absolute -bottom-px left-0 w-full h-16 pointer-events-none z-10"
+          >
+            <path
+              d="M0,128 C160,62 320,76 490,126 C670,178 820,54 1030,68 C1210,80 1320,48 1440,118 L1440,220 L0,220 Z"
+              fill="rgba(229, 241, 235, 0.38)"
+            />
+            <path
+              d="M0,154 C140,104 285,152 440,118 C610,80 760,172 955,104 C1120,48 1295,124 1440,94 L1440,220 L0,220 Z"
+              fill="rgba(229, 241, 235, 0.62)"
+            />
+            <path
+              d="M0,156 C210,122 390,192 620,148 C830,108 1060,184 1265,134 C1355,112 1405,122 1440,136 L1440,220 L0,220 Z"
+              fill="#E5F1EB"
+            />
+          </svg>
         </div>
 
-        {/* Minimalist compact content band directly below panorama */}
-        <div className="relative bg-gradient-to-b from-[#0E3F2C] via-[#0C3324] to-[#0B2B1E] px-4 pt-3.5 pb-14">
-          <div
-            className={`glass-dark rounded-2xl p-4 space-y-2.5 ${
-              isCenteredHero ? 'text-center' : ''
-            }`}
+        {/* Borderless Clean Text & Buttons directly below */}
+        <div className={`px-4 pt-3 pb-4 space-y-3 ${isCenteredHero ? 'text-center' : ''}`}>
+          <motion.div
+            key={`mobile-slide-${currentSlide.id}`}
+            initial={prefersReduced ? false : { opacity: 0.01, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+            className="space-y-2"
           >
-            <motion.div
-              key={`mobile-slide-${currentSlide.id}`}
-              initial={prefersReduced ? false : { opacity: 0.01, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-              className="space-y-2"
+            <h1 className="text-[1.45rem] font-extrabold tracking-[-0.025em] leading-[1.18] text-[#12211A]">
+              {effectiveTitle}
+            </h1>
+
+            <p className="text-[13px] text-[#3B5246] leading-relaxed line-clamp-3">
+              {effectiveDescription}
+            </p>
+
+            <div
+              className={`flex items-center gap-2.5 pt-1 ${
+                isCenteredHero ? 'justify-center' : ''
+              }`}
             >
-              <h1 className="text-[1.125rem] font-bold tracking-[-0.02em] leading-snug text-white">
-                {effectiveTitle}
-              </h1>
-
-              <p className="text-xs text-[#E4F2EA] leading-relaxed line-clamp-2">
-                {effectiveDescription}
-              </p>
-
-              <div
-                className={`flex items-center gap-2 pt-0.5 ${
-                  isCenteredHero ? 'justify-center' : ''
-                }`}
+              <button
+                type="button"
+                onClick={onOpenLogin}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full glass-btn-primary text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
-                <button
-                  type="button"
-                  onClick={onOpenLogin}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl glass-btn-primary text-xs font-semibold cursor-pointer whitespace-nowrap"
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Login</span>
+              </button>
+
+              {secondaryLinkValid && (
+                <a
+                  href={currentSlide.ctaLink}
+                  onClick={(e) => handleSlideCtaClick(e, currentSlide.ctaLink)}
+                  className="flex-1 inline-flex items-center justify-center gap-1 px-4 py-2.5 rounded-full glass-btn-secondary text-xs font-semibold whitespace-nowrap"
                 >
-                  <LogIn className="w-3.5 h-3.5" />
-                  <span>Login</span>
-                </button>
+                  <span className="truncate">{currentSlide.ctaText}</span>
+                  <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                </a>
+              )}
+            </div>
+          </motion.div>
 
-                {secondaryLinkValid && (
-                  <a
-                    href={currentSlide.ctaLink}
-                    onClick={(e) => handleSlideCtaClick(e, currentSlide.ctaLink)}
-                    className="flex-1 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-white/15 hover:bg-emerald-400/25 border border-white/30 text-white text-xs font-semibold transition-colors duration-200 whitespace-nowrap"
-                  >
-                    <span className="truncate">{currentSlide.ctaText}</span>
-                    <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-                  </a>
-                )}
-              </div>
-            </motion.div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 mt-2.5">
+          <div className="grid grid-cols-2 gap-2 pt-1 pb-4">
             {heroStats.map((stat) => {
               const Icon = stat.icon;
               return (
                 <div
                   key={`mobile-stat-${stat.label}`}
-                  className="glass-dark rounded-xl px-2.5 py-2 flex items-center gap-2"
+                  className="glass-card rounded-2xl px-3 py-2.5 flex items-center gap-2"
                 >
-                  <span className="glass-icon-dark w-7 h-7 rounded-lg shrink-0">
-                    <Icon className="w-3.5 h-3.5 text-emerald-200" />
+                  <span className="glass-icon w-7 h-7 rounded-xl shrink-0">
+                    <Icon className="w-3.5 h-3.5 text-[#0F6B43]" />
                   </span>
                   <div className="min-w-0">
-                    <div className="text-[10px] text-[#CFE7DA] truncate leading-tight">
+                    <div className="text-[10px] text-[#465950] truncate leading-tight">
                       {stat.label}
                     </div>
-                    <div className="text-xs font-bold text-white tabular-nums truncate leading-tight mt-0.5">
+                    <div className="text-xs font-bold text-[#12211A] tabular-nums truncate leading-tight mt-0.5">
                       {stat.value}
                     </div>
                   </div>
@@ -473,25 +472,14 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
               );
             })}
           </div>
-
-          {/* Subtle Curved Bottom Wave matching desktop transition */}
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 1440 56"
-            preserveAspectRatio="none"
-            className="absolute bottom-0 left-0 w-full h-8 pointer-events-none z-10"
-          >
-            <path
-              d="M0,24 C320,64 1120,0 1440,32 L1440,56 L0,56 Z"
-              fill="rgba(229, 241, 235, 0.96)"
-            />
-          </svg>
         </div>
       </div>
 
-      {/* Tablet & Desktop layout (unchanged) */}
-      <div className={`hidden sm:flex relative w-full ${heroHeightClass} items-center bg-[#0B2B1E] overflow-hidden`}>
-        {/* Main Hero Panorama: Smooth Crossfade, Gentle Zoom, & Scroll Sink Parallax */}
+      {/* Tablet & Desktop layout: Full-width edge-to-edge hero panorama + layered translucent bottom wave connector */}
+      <div
+        className={`hidden sm:flex relative w-full ${heroHeightClass} items-center bg-[#0B2B1E] overflow-hidden`}
+      >
+        {/* Main Hero Panorama: Full-width, Smooth Crossfade, Gentle Zoom, & Scroll Sink Parallax */}
         <motion.div
           style={
             prefersReduced
@@ -579,30 +567,27 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
           </svg>
         </motion.div>
 
-        {/* Light NU-Emerald Atmospheric Scrim (keeps illustration bright & crisp while harmonizing with green theme) */}
+        {/* Open Atmospheric Scrim (keeps borderless typography high-contrast without any enclosing box) */}
         <div
           className="absolute inset-0 pointer-events-none z-[3]"
           style={{
-            background:
-              'radial-gradient(circle at 18% 30%, rgba(15, 107, 67, 0.24), transparent 48%), radial-gradient(circle at 86% 24%, rgba(16, 185, 129, 0.16), transparent 44%), linear-gradient(180deg, rgba(10, 44, 30, 0.22) 0%, rgba(10, 44, 30, 0.16) 54%, rgba(7, 30, 20, 0.56) 100%)',
+            background: isCenteredHero
+              ? 'radial-gradient(circle at 50% 42%, rgba(6, 32, 21, 0.62) 0%, rgba(8, 38, 25, 0.36) 56%, rgba(6, 28, 19, 0.48) 100%)'
+              : 'linear-gradient(100deg, rgba(6, 30, 19, 0.72) 0%, rgba(8, 38, 25, 0.48) 46%, rgba(7, 30, 20, 0.22) 100%), linear-gradient(180deg, rgba(8, 38, 25, 0.22) 0%, transparent 45%, rgba(6, 28, 19, 0.42) 100%)',
           }}
         />
 
-        {/* Foreground Content (extra bottom padding leaves breathing room for overlapping QuickStats bar) */}
-        <div className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-20 sm:pt-14 sm:pb-24 flex flex-col justify-between gap-7">
+        {/* Foreground Content — Open Borderless Typography + Action Buttons */}
+        <div className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-28 sm:pt-14 sm:pb-32 flex flex-col justify-between gap-7">
           <div
             className={`grid grid-cols-1 ${
               isCenteredHero
                 ? 'max-w-3xl mx-auto text-center'
-                : 'lg:grid-cols-12 items-center gap-6 lg:gap-8'
+                : 'lg:grid-cols-12 items-center gap-6 lg:gap-10'
             }`}
           >
-            {/* Primary Hero Glass Card — cleaned (no small dot pill inside) */}
-            <div
-              className={`${
-                isCenteredHero ? 'w-full' : 'lg:col-span-7'
-              } glass-dark rounded-3xl p-6 sm:p-8 lg:p-9`}
-            >
+            {/* Borderless Hero Text Block (no box/card wrapper) */}
+            <div className={isCenteredHero ? 'w-full' : 'lg:col-span-7'}>
               <motion.div
                 key={currentSlide.id}
                 initial={prefersReduced ? false : { opacity: 0.01, y: 8 }}
@@ -610,12 +595,12 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
                 transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
                 className="space-y-4"
               >
-                <h1 className="text-[clamp(1.75rem,3.8vw,3rem)] font-bold tracking-[-0.025em] leading-[1.12] text-white">
+                <h1 className="text-[clamp(1.9rem,4vw,3.15rem)] font-extrabold tracking-[-0.025em] leading-[1.1] text-white hero-text-shadow">
                   {effectiveTitle}
                 </h1>
 
                 <p
-                  className={`text-sm sm:text-[15.5px] text-[#E4F2EA] leading-relaxed line-clamp-3 ${
+                  className={`text-sm sm:text-[16px] text-[#ECF8F1] leading-relaxed line-clamp-3 hero-text-shadow ${
                     isCenteredHero ? 'max-w-2xl mx-auto' : 'max-w-xl'
                   }`}
                 >
@@ -623,14 +608,14 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
                 </p>
 
                 <div
-                  className={`flex flex-wrap items-center gap-2.5 pt-1.5 ${
+                  className={`flex flex-wrap items-center gap-3 pt-2 ${
                     isCenteredHero ? 'justify-center' : ''
                   }`}
                 >
                   <button
                     type="button"
                     onClick={onOpenLogin}
-                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl glass-btn-primary text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full glass-btn-primary text-xs sm:text-sm font-semibold cursor-pointer whitespace-nowrap shadow-[0_10px_26px_-8px_rgba(6,28,19,0.7)]"
                   >
                     <LogIn className="w-4 h-4" />
                     <span>Login</span>
@@ -640,7 +625,7 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
                     <a
                       href={currentSlide.ctaLink}
                       onClick={(e) => handleSlideCtaClick(e, currentSlide.ctaLink)}
-                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:px-5 rounded-xl bg-white/15 hover:bg-emerald-400/25 border border-white/30 hover:border-emerald-200/60 text-white text-xs sm:text-sm font-semibold transition-colors duration-200 whitespace-nowrap"
+                      className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full bg-white/18 hover:bg-white/28 backdrop-blur-sm border border-white/40 hover:border-white/75 text-white text-xs sm:text-sm font-semibold transition-colors duration-200 whitespace-nowrap shadow-[0_8px_22px_-8px_rgba(6,28,19,0.55)]"
                     >
                       <span>{currentSlide.ctaText}</span>
                       <ArrowRight className="w-4 h-4" />
@@ -700,8 +685,8 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
             </div>
           )}
 
-          {/* Clean Right-Aligned Slideshow Controls (synced with landmark scenes) */}
-          <div className="flex items-center justify-end gap-2">
+          {/* Discreet Compact Slideshow Controls above the mountain wave connector */}
+          <div className="flex items-center justify-end gap-1.5 opacity-60 hover:opacity-100 transition-opacity duration-200">
             <button
               type="button"
               onClick={() => {
@@ -709,19 +694,19 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
                   (sceneIdx - 1 + HERO_LANDMARK_SCENES.length) % HERO_LANDMARK_SCENES.length
                 );
               }}
-              className="w-9 h-9 rounded-xl glass-icon-dark hover:scale-105 transition cursor-pointer"
+              className="w-6 h-6 rounded-full bg-black/15 hover:bg-black/30 border border-white/20 text-white/85 hover:text-white flex items-center justify-center transition cursor-pointer"
               aria-label="Slide hero sebelumnya"
             >
-              <ChevronLeft className="w-4 h-4" />
+              <ChevronLeft className="w-3.5 h-3.5" />
             </button>
-            <div className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0A3122]/45 border border-white/30">
+            <div className="flex items-center gap-1 px-2 py-1.5 rounded-full bg-black/15 border border-white/20">
               {HERO_LANDMARK_SCENES.map((scene, i) => (
                 <button
                   key={scene.id}
                   type="button"
                   onClick={() => handleSelectScene(i)}
-                  className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
-                    i === sceneIdx ? 'w-6 bg-white' : 'w-1.5 bg-white/50 hover:bg-white/80'
+                  className={`h-1 rounded-full transition-all duration-300 cursor-pointer ${
+                    i === sceneIdx ? 'w-4 bg-white/90' : 'w-1 bg-white/45 hover:bg-white/80'
                   }`}
                   aria-label={scene.label}
                   title={scene.label}
@@ -733,24 +718,35 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
               onClick={() => {
                 handleSelectScene((sceneIdx + 1) % HERO_LANDMARK_SCENES.length);
               }}
-              className="w-9 h-9 rounded-xl glass-icon-dark hover:scale-105 transition cursor-pointer"
+              className="w-6 h-6 rounded-full bg-black/15 hover:bg-black/30 border border-white/20 text-white/85 hover:text-white flex items-center justify-center transition cursor-pointer"
               aria-label="Slide hero berikutnya"
             >
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
 
-        {/* Subtle Curved Bottom Wave matching reference 5 layout transition */}
+        {/* Full-Width Layered Translucent Overlapping Mountain Wave Connector (matches reference) */}
         <svg
           aria-hidden="true"
-          viewBox="0 0 1440 56"
+          viewBox="0 0 1440 240"
           preserveAspectRatio="none"
-          className="absolute bottom-0 left-0 w-full h-9 sm:h-12 pointer-events-none z-10"
+          className="absolute -bottom-px left-0 w-full h-24 sm:h-28 lg:h-36 pointer-events-none z-10"
         >
+          {/* Back translucent undulating crest */}
           <path
-            d="M0,24 C320,64 1120,0 1440,32 L1440,56 L0,56 Z"
-            fill="rgba(229, 241, 235, 0.96)"
+            d="M0,136 C165,64 335,84 510,138 C680,190 835,48 1045,70 C1225,88 1330,44 1440,124 L1440,240 L0,240 Z"
+            fill="rgba(229, 241, 235, 0.38)"
+          />
+          {/* Mid overlapping translucent crest */}
+          <path
+            d="M0,166 C145,108 295,164 455,126 C625,86 775,184 965,112 C1135,50 1300,136 1440,102 L1440,240 L0,240 Z"
+            fill="rgba(229, 241, 235, 0.62)"
+          />
+          {/* Foreground wave merging seamlessly into page canvas (#E5F1EB) */}
+          <path
+            d="M0,168 C215,128 395,204 625,156 C840,112 1065,196 1270,142 C1360,118 1408,130 1440,144 L1440,240 L0,240 Z"
+            fill="#E5F1EB"
           />
         </svg>
       </div>

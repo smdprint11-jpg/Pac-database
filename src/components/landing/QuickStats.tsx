@@ -77,7 +77,7 @@ export const QuickStats: React.FC<QuickStatsProps> = ({ onSelectUnit }) => {
   };
 
   return (
-    <section className="relative z-20 -mt-10 sm:-mt-14 pb-10 sm:pb-14">
+    <section className="relative z-20 -mt-3 sm:-mt-8 pb-10 sm:pb-14">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6 sm:space-y-8">
         {/* Frosted Glass Summary Panel overlapping Hero bottom curve */}
         <div className="glass-surface-strong rounded-3xl overflow-hidden">

@@ -127,6 +127,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
   } = useApp();
 
   const [currentTab, setCurrentTab] = useState<string>('dashboard');
+  const [hoveredTabId, setHoveredTabId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [notificationDrawerOpen, setNotificationDrawerOpen] = useState(false);
@@ -143,6 +144,10 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
   const mainContentRef = useRef<HTMLDivElement | null>(null);
   const prefersReduced = useReducedMotion();
   const lenisRef = useLenisContainerScroll(mainScrollRef, mainContentRef, true);
+
+  const sidebarSpring = prefersReduced
+    ? { duration: 0 }
+    : { type: 'spring' as const, stiffness: 420, damping: 34, mass: 0.85 };
 
   useEffect(() => {
     setIsScrollContainerReady(true);
@@ -318,11 +323,16 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
 
   return (
     <div className="h-screen overflow-hidden glass-canvas flex antialiased text-[#12211A]">
-      {/* Rounded Liquid-Glass Calm Emerald Desktop Sidebar (Reference-matched) */}
-      <aside
-        className={`hidden lg:flex flex-col text-white transition-all duration-300 shrink-0 sticky top-0 h-screen z-20 rounded-r-3xl border-r border-white/25 shadow-[0_18px_40px_-18px_rgba(9,56,35,0.45)] ${
-          sidebarCollapsed ? 'w-[84px]' : 'w-[258px]'
-        }`}
+      {/* Rounded Liquid-Glass Calm Emerald Desktop Sidebar with animated sliding indicators */}
+      <motion.aside
+        initial={false}
+        animate={{ width: sidebarCollapsed ? 84 : 258 }}
+        transition={
+          prefersReduced
+            ? { duration: 0 }
+            : { type: 'spring', stiffness: 360, damping: 32, mass: 0.85 }
+        }
+        className="hidden lg:flex flex-col text-white shrink-0 sticky top-0 h-screen z-20 rounded-r-3xl border-r border-white/25 shadow-[0_18px_40px_-18px_rgba(9,56,35,0.45)] overflow-hidden"
         style={{
           background:
             'linear-gradient(165deg, rgba(15, 107, 67, 0.96) 0%, rgba(18, 126, 79, 0.94) 55%, rgba(11, 79, 50, 0.98) 100%)',
@@ -339,7 +349,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
               {settings.navbarBrandTitle || 'PELAJAR NU DUKUN'}
             </div>
           )}
-          <div className="w-16 h-16 rounded-full bg-white/20 backdrop-blur-md border-2 border-white/75 shadow-md flex items-center justify-center font-extrabold text-xl text-white shrink-0">
+          <div className="w-16 h-16 rounded-full bg-white/20 backdrop-blur-md border-2 border-white/75 shadow-md flex items-center justify-center font-extrabold text-xl text-white shrink-0 transition-transform duration-300 hover:scale-105">
             <span>{currentUser?.fullName.charAt(0) || 'U'}</span>
           </div>
           {!sidebarCollapsed && (
@@ -354,43 +364,81 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
           )}
         </div>
 
-        {/* Navigation Links with protruding frosted active pill tab */}
+        {/* Navigation Links with spring-sliding active pill & hover rail */}
         <nav
           data-lenis-prevent
-          className={`flex-1 py-4 ${sidebarCollapsed ? 'px-2.5' : 'pl-3.5 pr-0'} space-y-1 overflow-y-auto no-scrollbar`}
+          onMouseLeave={() => setHoveredTabId(null)}
+          className={`flex-1 py-4 ${sidebarCollapsed ? 'px-2.5' : 'pl-3.5 pr-0'} space-y-1 overflow-y-auto no-scrollbar relative`}
         >
           {navMenuItems.map((item) => {
             const isActive = currentTab === item.id;
+            const isHovered = hoveredTabId === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
                 onMouseEnter={() => {
+                  setHoveredTabId(item.id);
                   TAB_PREFETCHERS[item.id]?.().catch(() => {});
                 }}
                 onFocus={() => {
                   TAB_PREFETCHERS[item.id]?.().catch(() => {});
                 }}
                 onClick={() => handleSelectTab(item.id)}
-                className={`w-full flex items-center gap-3 text-[13px] transition-all duration-200 cursor-pointer ${
+                className={`group relative w-full flex items-center gap-3 text-[13px] transition-colors duration-150 cursor-pointer ${
                   isActive
                     ? sidebarCollapsed
-                      ? 'justify-center p-2 rounded-2xl bg-white/95 text-[#0F6B43] font-bold shadow-md'
-                      : 'sidebar-tab-active pl-3 pr-5 py-2.5 rounded-l-full -mr-px text-[#0F6B43] font-bold'
+                      ? 'justify-center p-2 rounded-2xl text-[#0F6B43] font-bold'
+                      : 'pl-3 pr-5 py-2.5 rounded-l-full text-[#0F6B43] font-bold'
                     : sidebarCollapsed
-                    ? 'justify-center p-2 rounded-2xl text-emerald-50/90 hover:bg-white/15 hover:text-white font-medium'
-                    : 'px-3 py-2.5 mr-3 rounded-xl text-emerald-50/90 hover:bg-white/14 hover:text-white font-medium'
+                    ? 'justify-center p-2 rounded-2xl text-emerald-50/90 hover:text-white font-medium'
+                    : 'px-3 py-2.5 mr-3 rounded-l-full text-emerald-50/90 hover:text-white font-medium'
                 }`}
                 title={item.label}
               >
+                {isActive && (
+                  <motion.span
+                    layoutId={
+                      sidebarCollapsed
+                        ? 'dashboard-sidebar-pill-collapsed'
+                        : 'dashboard-sidebar-pill'
+                    }
+                    transition={sidebarSpring}
+                    aria-hidden="true"
+                    className={
+                      sidebarCollapsed
+                        ? 'absolute inset-0 rounded-2xl bg-white/95 shadow-md'
+                        : 'sidebar-tab-active absolute inset-0 rounded-l-full -mr-px'
+                    }
+                  />
+                )}
+                {!isActive && isHovered && (
+                  <motion.span
+                    layoutId="dashboard-sidebar-hover"
+                    transition={sidebarSpring}
+                    aria-hidden="true"
+                    className={
+                      sidebarCollapsed
+                        ? 'absolute inset-0 rounded-2xl bg-white/15 border border-white/20'
+                        : 'absolute inset-0 rounded-l-full bg-white/14 border border-r-0 border-white/20'
+                    }
+                  />
+                )}
+
                 <span
-                  className={`${
-                    isActive ? 'glass-icon-emerald' : 'bg-white/12 text-emerald-50'
-                  } w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-transform duration-300`}
+                  className={`relative z-10 ${
+                    isActive
+                      ? 'glass-icon-emerald scale-105'
+                      : 'bg-white/12 text-emerald-50 group-hover:scale-105 group-hover:bg-white/20'
+                  } w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-all duration-200`}
                 >
                   {item.icon}
                 </span>
-                {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                {!sidebarCollapsed && (
+                  <span className="relative z-10 truncate transition-transform duration-200 group-hover:translate-x-0.5">
+                    {item.label}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -408,7 +456,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
               <span className="glass-icon-dark w-7 h-7 rounded-lg">
                 <KeyRound className="w-3.5 h-3.5" />
               </span>
-              {!sidebarCollapsed && <span className="text-[11px] font-medium">Pengaturan Akun</span>}
+              {!sidebarCollapsed && <span className="text-[11px] font-medium whitespace-nowrap">Pengaturan Akun</span>}
             </button>
           )}
           <button
@@ -424,7 +472,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
                 <ChevronLeft className="w-3.5 h-3.5" />
               )}
             </span>
-            {!sidebarCollapsed && <span className="text-[11px] font-medium">Perkecil Menu</span>}
+            {!sidebarCollapsed && <span className="text-[11px] font-medium whitespace-nowrap">Perkecil Menu</span>}
           </button>
           <button
             type="button"
@@ -438,10 +486,10 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
             <span className="glass-icon-dark w-7 h-7 rounded-lg">
               <LogOut className="w-3.5 h-3.5" />
             </span>
-            {!sidebarCollapsed && <span className="text-[11px] font-medium">Keluar</span>}
+            {!sidebarCollapsed && <span className="text-[11px] font-medium whitespace-nowrap">Keluar</span>}
           </button>
         </div>
-      </aside>
+      </motion.aside>
 
       {/* Main Full-Width Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
@@ -970,20 +1018,28 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
                       key={item.id}
                       type="button"
                       onClick={() => handleSelectTab(item.id)}
-                      className={`w-full flex items-center gap-3 px-2.5 py-2 text-xs rounded-xl transition-all cursor-pointer ${
+                      className={`relative w-full flex items-center gap-3 px-3 py-2 text-xs rounded-full transition-colors cursor-pointer ${
                         isActive
-                          ? 'bg-white/90 text-[#0F6B43] font-bold shadow-sm'
+                          ? 'text-[#0F6B43] font-bold'
                           : 'text-emerald-50/90 hover:bg-white/12 font-medium'
                       }`}
                     >
+                      {isActive && (
+                        <motion.span
+                          layoutId="dashboard-mobile-pill"
+                          transition={sidebarSpring}
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-full bg-white/95 shadow-sm"
+                        />
+                      )}
                       <span
-                        className={`${
+                        className={`relative z-10 ${
                           isActive ? 'glass-icon-emerald' : 'glass-icon-dark'
-                        } w-7 h-7 rounded-lg shrink-0`}
+                        } w-7 h-7 rounded-full shrink-0`}
                       >
                         {item.icon}
                       </span>
-                      <span className="truncate">{item.label}</span>
+                      <span className="relative z-10 truncate">{item.label}</span>
                     </button>
                   );
                 })}
