@@ -44,6 +44,8 @@ import {
   canUserEdit,
   getOfficerFallbackAvatar,
   getRecordUnitKey,
+  isAdminRole,
+  isBranchRole,
   isSuperAdmin,
   isUserReadOnly,
   matchesUnitScope,
@@ -544,12 +546,23 @@ function normalizeOfficer(o: Officer): Officer {
   };
 }
 
+function isMainKetuaPosition(pos?: string | null): boolean {
+  const low = String(pos || '').trim().toLowerCase();
+  return (
+    low.includes('ketua') &&
+    !low.includes('wakil') &&
+    !low.includes('sekretaris') &&
+    !low.includes('bendahara')
+  );
+}
+
 function normalizeMember(m: Member): Member {
   const occ = m.occupation || m.schoolOrOccupation || '';
   return {
     ...m,
     occupation: occ,
     schoolOrOccupation: occ,
+    position: m.position || 'Anggota',
     membershipStatus: m.membershipStatus || 'Aktif',
   };
 }
@@ -1675,16 +1688,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const latestSpIpnu = unitSps.find((s) => s.organization === 'IPNU');
         const latestSpIppnu = unitSps.find((s) => s.organization === 'IPPNU');
 
-        // Sync leaderIpnu / leaderIppnu if unit officer with Ketua position exists
+        // Sync leaderIpnu / leaderIppnu from member Ketua or unit officer (single source, excluding Wakil Ketua)
+        const memberKetuaIpnu = unitMembers.find(
+          (m) => m.gender === 'L' && isMainKetuaPosition(m.position)
+        );
+        const memberKetuaIppnu = unitMembers.find(
+          (m) => m.gender === 'P' && isMainKetuaPosition(m.position)
+        );
         const officerKetuaIpnu = unitOfficers.find(
-          (o) => o.organization === 'IPNU' && o.position.toLowerCase().includes('ketua')
+          (o) => o.organization === 'IPNU' && isMainKetuaPosition(o.position)
         );
         const officerKetuaIppnu = unitOfficers.find(
-          (o) => o.organization === 'IPPNU' && o.position.toLowerCase().includes('ketua')
+          (o) => o.organization === 'IPPNU' && isMainKetuaPosition(o.position)
         );
 
-        const nextLeaderIpnu = officerKetuaIpnu ? officerKetuaIpnu.fullName : u.leaderIpnu;
-        const nextLeaderIppnu = officerKetuaIppnu ? officerKetuaIppnu.fullName : u.leaderIppnu;
+        const nextLeaderIpnu = memberKetuaIpnu?.fullName || officerKetuaIpnu?.fullName || u.leaderIpnu;
+        const nextLeaderIppnu = memberKetuaIppnu?.fullName || officerKetuaIppnu?.fullName || u.leaderIppnu;
 
         const nextSpIpnuStatus = activeSpIpnu
           ? 'AKTIF'
@@ -2472,34 +2491,71 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       })
     );
 
-    // Propagate unitName / leader changes to related records in real time
+    // Propagate unitName / leader changes to related records in real time (anti-dobel Ketua)
     if (updated.name) {
       setMembers((prev) => prev.map((m) => (m.unitId === id ? { ...m, unitName: updated.name! } : m)));
-      setOfficers((prev) => prev.map((o) => (o.unitId === id ? { ...o, unitName: updated.name! } : o)));
+      if (!isBranchRole(currentUser) || canAccessTab(currentUser, 'pac-officers')) {
+        setOfficers((prev) => {
+          const hasMatch = prev.some((o) => o.unitId === id && o.unitName !== updated.name);
+          return hasMatch ? prev.map((o) => (o.unitId === id ? { ...o, unitName: updated.name! } : o)) : prev;
+        });
+      }
       setSpDocuments((prev) => prev.map((s) => (s.unitId === id ? { ...s, unitName: updated.name! } : s)));
       setActivities((prev) =>
         prev.map((a) => (a.unitId === id ? { ...a, unitName: updated.name!, organizer: updated.name! } : a))
       );
-      setUsers((prev) => prev.map((usr) => (usr.targetUnitId === id ? { ...usr, targetUnitName: updated.name! } : usr)));
+      if (isAdminRole(currentUser)) {
+        setUsers((prev) => prev.map((usr) => (usr.targetUnitId === id ? { ...usr, targetUnitName: updated.name! } : usr)));
+      }
     }
 
-    if (updated.leaderIpnu) {
-      setOfficers((prev) =>
-        prev.map((o) =>
-          o.unitId === id && o.organization === 'IPNU' && o.position.toLowerCase().includes('ketua')
-            ? { ...o, fullName: updated.leaderIpnu! }
-            : o
-        )
-      );
-    }
-    if (updated.leaderIppnu) {
-      setOfficers((prev) =>
-        prev.map((o) =>
-          o.unitId === id && o.organization === 'IPPNU' && o.position.toLowerCase().includes('ketua')
-            ? { ...o, fullName: updated.leaderIppnu! }
-            : o
-        )
-      );
+    if (updated.leaderIpnu !== undefined || updated.leaderIppnu !== undefined) {
+      const nextIpnu = updated.leaderIpnu !== undefined ? updated.leaderIpnu.trim() : undefined;
+      const nextIppnu = updated.leaderIppnu !== undefined ? updated.leaderIppnu.trim() : undefined;
+
+      if (!isBranchRole(currentUser) || canAccessTab(currentUser, 'pac-officers')) {
+        setOfficers((prev) => {
+          let changed = false;
+          const next = prev.map((o) => {
+            if (o.unitId !== id || !isMainKetuaPosition(o.position)) return o;
+            if (o.organization === 'IPNU' && nextIpnu !== undefined && o.fullName !== nextIpnu) {
+              changed = true;
+              return { ...o, fullName: nextIpnu };
+            }
+            if (o.organization === 'IPPNU' && nextIppnu !== undefined && o.fullName !== nextIppnu) {
+              changed = true;
+              return { ...o, fullName: nextIppnu };
+            }
+            return o;
+          });
+          return changed ? next : prev;
+        });
+      }
+
+      setMembers((prev) => {
+        let changed = false;
+        const targetUnitRef = units.find((u) => u.id === id);
+        const next = prev.map((m) => {
+          const inUnit = m.unitId === id || (targetUnitRef && matchesUnitScope(m, targetUnitRef));
+          if (!inUnit) return m;
+          const targetLeader =
+            m.gender === 'L' ? nextIpnu : m.gender === 'P' ? nextIppnu : undefined;
+          if (targetLeader === undefined) return m;
+          const matchesName =
+            targetLeader.length > 0 &&
+            m.fullName.trim().toLowerCase() === targetLeader.toLowerCase();
+          if (matchesName && !isMainKetuaPosition(m.position)) {
+            changed = true;
+            return { ...m, position: 'Ketua' };
+          }
+          if (!matchesName && isMainKetuaPosition(m.position)) {
+            changed = true;
+            return { ...m, position: 'Anggota' };
+          }
+          return m;
+        });
+        return changed ? next : prev;
+      });
     }
 
     logActivity('Perbarui Data Ranting/PK', `ID: ${id}`);
@@ -2740,14 +2796,52 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       id: 'mem-' + Date.now() + Math.random().toString(36).substring(2, 5),
       createdAt: new Date().toISOString().split('T')[0],
     });
-    setMembers((prev) => [newMember, ...prev]);
+    const isNewKetua = isMainKetuaPosition(newMember.position);
+    const memberOrg: 'IPNU' | 'IPPNU' = newMember.gender === 'P' ? 'IPPNU' : 'IPNU';
+
+    setMembers((prev) => {
+      const sanitizedPrev = isNewKetua
+        ? prev.map((m) =>
+            m.unitId === newMember.unitId &&
+            m.gender === newMember.gender &&
+            isMainKetuaPosition(m.position)
+              ? { ...m, position: 'Anggota' }
+              : m
+          )
+        : prev;
+      return [newMember, ...sanitizedPrev];
+    });
     setUnits((prev) =>
       prev.map((u) =>
         u.id === newMember.unitId
-          ? { ...u, membersCount: u.membersCount + 1, lastUpdated: new Date().toISOString().split('T')[0] }
+          ? {
+              ...u,
+              membersCount: u.membersCount + 1,
+              leaderIpnu: isNewKetua && memberOrg === 'IPNU' ? newMember.fullName : u.leaderIpnu,
+              leaderIppnu: isNewKetua && memberOrg === 'IPPNU' ? newMember.fullName : u.leaderIppnu,
+              lastUpdated: new Date().toISOString().split('T')[0],
+            }
           : u
       )
     );
+    if (isNewKetua && (!isBranchRole(currentUser) || canAccessTab(currentUser, 'pac-officers'))) {
+      setOfficers((prev) => {
+        let changed = false;
+        const next = prev.map((o) => {
+          if (
+            o.unitId === newMember.unitId &&
+            o.organization === memberOrg &&
+            isMainKetuaPosition(o.position) &&
+            o.fullName !== newMember.fullName
+          ) {
+            changed = true;
+            return { ...o, fullName: newMember.fullName };
+          }
+          return o;
+        });
+        return changed ? next : prev;
+      });
+    }
     logActivity('Input Anggota Baru', newMember.fullName, `NIA: ${newMember.nia} (${newMember.unitName})`);
     showToast(`Anggota ${newMember.fullName} berhasil didaftarkan`, 'success');
     return { success: true };
@@ -2807,25 +2901,92 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const updateMember = (id: string, updated: Partial<Member>) => {
     if (!ensureMutationAllowed('edit', 'members')) return;
+    const prevTarget = members.find((m) => m.id === id);
+    if (!prevTarget) return;
+
+    const mergedOcc =
+      updated.occupation !== undefined
+        ? updated.occupation
+        : updated.schoolOrOccupation !== undefined
+        ? updated.schoolOrOccupation
+        : prevTarget.occupation || prevTarget.schoolOrOccupation;
+
+    const mergedTarget = normalizeMember({
+      ...prevTarget,
+      ...updated,
+      occupation: mergedOcc,
+      schoolOrOccupation: mergedOcc,
+    });
+
+    const wasKetua = isMainKetuaPosition(prevTarget.position);
+    const isNowKetua = isMainKetuaPosition(mergedTarget.position);
+    const memberOrg: 'IPNU' | 'IPPNU' = mergedTarget.gender === 'P' ? 'IPPNU' : 'IPNU';
+
     setMembers((prev) =>
       prev.map((m) => {
-        if (m.id === id) {
-          const occ =
-            updated.occupation !== undefined
-              ? updated.occupation
-              : updated.schoolOrOccupation !== undefined
-              ? updated.schoolOrOccupation
-              : m.occupation || m.schoolOrOccupation;
-          return normalizeMember({
-            ...m,
-            ...updated,
-            occupation: occ,
-            schoolOrOccupation: occ,
-          });
+        if (m.id === id) return mergedTarget;
+        if (
+          isNowKetua &&
+          m.unitId === mergedTarget.unitId &&
+          m.gender === mergedTarget.gender &&
+          isMainKetuaPosition(m.position)
+        ) {
+          return { ...m, position: 'Anggota' };
         }
         return m;
       })
     );
+
+    if (isNowKetua || wasKetua) {
+      setUnits((prev) =>
+        prev.map((u) => {
+          if (u.id !== mergedTarget.unitId) return u;
+          if (isNowKetua) {
+            return {
+              ...u,
+              leaderIpnu: memberOrg === 'IPNU' ? mergedTarget.fullName : u.leaderIpnu,
+              leaderIppnu: memberOrg === 'IPPNU' ? mergedTarget.fullName : u.leaderIppnu,
+              lastUpdated: new Date().toISOString().split('T')[0],
+            };
+          }
+          // Member demoted away from Ketua: clear matching stale leader name if no officer overrides it
+          return {
+            ...u,
+            leaderIpnu:
+              prevTarget.gender === 'L' &&
+              u.leaderIpnu.trim().toLowerCase() === prevTarget.fullName.trim().toLowerCase()
+                ? ''
+                : u.leaderIpnu,
+            leaderIppnu:
+              prevTarget.gender === 'P' &&
+              u.leaderIppnu.trim().toLowerCase() === prevTarget.fullName.trim().toLowerCase()
+                ? ''
+                : u.leaderIppnu,
+            lastUpdated: new Date().toISOString().split('T')[0],
+          };
+        })
+      );
+
+      if (isNowKetua && (!isBranchRole(currentUser) || canAccessTab(currentUser, 'pac-officers'))) {
+        setOfficers((prev) => {
+          let changed = false;
+          const next = prev.map((o) => {
+            if (
+              o.unitId === mergedTarget.unitId &&
+              o.organization === memberOrg &&
+              isMainKetuaPosition(o.position) &&
+              o.fullName !== mergedTarget.fullName
+            ) {
+              changed = true;
+              return { ...o, fullName: mergedTarget.fullName };
+            }
+            return o;
+          });
+          return changed ? next : prev;
+        });
+      }
+    }
+
     logActivity('Perbarui Data Anggota', `ID: ${id}`);
     showToast('Data anggota berhasil disimpan & disinkronkan', 'success');
   };
@@ -3209,12 +3370,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           permissions: undefined,
           accessNotes: undefined,
         };
+    const nowIso = new Date().toISOString();
     const newUser: UserAccount = {
       ...cleanData,
       id: 'usr-' + Date.now(),
-      createdAt: new Date().toISOString().split('T')[0],
+      createdAt: nowIso.split('T')[0],
+      updatedAt: nowIso,
     };
-    setUsers((prev) => [...prev, newUser]);
+    const nextUsers = [...users, newUser];
+    lastRemoteRef.current.users = nextUsers;
+    setUsers(nextUsers);
+    void sendCollectionPersist('users', nextUsers, false);
     logActivity('Buat Akun Pengguna', newUser.username, `Role: ${newUser.role}`);
     showToast(`Akun pengguna ${newUser.username} berhasil dibuat`, 'success');
   };
@@ -3259,14 +3425,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
 
       const savedUser: UserAccount = payload.user
-        ? { ...(target || {}), ...payload.user }
+        ? {
+            id: String(payload.user.id || id),
+            username: String(payload.user.username || ''),
+            fullName: String(payload.user.fullName || ''),
+            role: payload.user.role,
+            isActive: payload.user.isActive !== false,
+            createdAt: payload.user.createdAt || target?.createdAt || '',
+            ...payload.user,
+          }
         : { ...(target as UserAccount), ...sanitizedPatch, id };
       const nextUsers = users.map((u) => (u.id === id ? savedUser : u));
       lastRemoteRef.current['users'] = nextUsers;
       setUsers(nextUsers);
 
       if (currentUser?.id === id) {
-        setCurrentUser((prev) => (prev ? { ...prev, ...savedUser } : null));
+        currentUserRef.current = savedUser;
+        setCurrentUser(savedUser);
       }
       if (payload.version) {
         commitVersion(String(payload.version), {
@@ -3307,7 +3482,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       showToast('Akun Super Admin tidak dapat dibatasi', 'warning');
       return false;
     }
-    setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, ...accessPatch } : u)));
+    const accessUpdatedAt = new Date().toISOString();
+    setUsers((prev) =>
+      prev.map((u) => (u.id === userId ? { ...u, ...accessPatch, updatedAt: accessUpdatedAt } : u))
+    );
     if (currentUser?.id === userId) {
       setCurrentUser((prev) => (prev ? { ...prev, ...accessPatch } : null));
     }

@@ -3,10 +3,16 @@ import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { Member, MemberDocument, MemberDocumentCategory } from '../../types';
-import { getUserScopeId, isBranchRole } from '../../utils/rbac';
+import {
+  getOfficerFallbackAvatar,
+  getUserScopeId,
+  handleImageError,
+  isBranchRole,
+  LOCAL_FALLBACK_IMAGES,
+  resolveImageUrl,
+} from '../../utils/rbac';
 import {
   formatFileSize,
-  getSafeDriveImageUrl,
   getSafeDriveViewUrl,
   uploadMediaFile,
 } from '../../lib/mediaUpload';
@@ -49,6 +55,7 @@ export const MembersView: React.FC = () => {
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [isUploadingDoc, setIsUploadingDoc] = useState(false);
+  const [isUploadingKaderisasiDoc, setIsUploadingKaderisasiDoc] = useState(false);
   const [docCategory, setDocCategory] = useState<MemberDocumentCategory>('KTP / Kartu Pelajar');
   const [docNotes, setDocNotes] = useState('');
 
@@ -71,6 +78,7 @@ export const MembersView: React.FC = () => {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const docInputRef = useRef<HTMLInputElement>(null);
+  const kaderisasiDocInputRef = useRef<HTMLInputElement>(null);
 
   // Form state
   const [formData, setFormData] = useState({
@@ -86,7 +94,9 @@ export const MembersView: React.FC = () => {
     unitId: isBranchUser && targetUnitId ? targetUnitId : units[0]?.id || '',
     membershipStatus: 'Aktif',
     position: 'Anggota',
-    joinYear: 2024,
+    lastKaderisasi: 'MAKESTA' as 'MAKESTA' | 'LAKMUD' | 'LAKUT' | 'BELUM',
+    kaderisasiYear: String(new Date().getFullYear()),
+    joinYear: new Date().getFullYear(),
     avatar: '',
     avatarFileId: '',
     avatarViewUrl: '',
@@ -117,17 +127,17 @@ export const MembersView: React.FC = () => {
     return matchesSearch && matchesUnit && matchesGender && matchesStatus;
   });
 
-  // Compress to WebP & upload avatar to Google Drive
+  // Compress & upload avatar to Google Drive (use branch-allowed 'gallery' folder for Ranting/PK)
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     try {
       setIsUploadingAvatar(true);
-      showToast('Mengompres ke WebP & mengunggah pas foto ke Google Drive...', 'info');
+      showToast('Mengompres & mengunggah pas foto ke Google Drive...', 'info');
       const uploaded = await uploadMediaFile({
         file,
-        folder: 'avatars',
+        folder: isBranchUser ? 'gallery' : 'avatars',
         entityId: selectedMember?.id || formData.nia || formData.fullName || 'member',
         fetchWithAuth,
         maxWidth: 1280,
@@ -139,11 +149,54 @@ export const MembersView: React.FC = () => {
         avatarFileId: uploaded.fileId,
         avatarViewUrl: uploaded.viewUrl,
       }));
-      showToast('Pas foto berhasil diunggah ke Google Drive (WebP)', 'success');
+      showToast('Pas foto berhasil diunggah ke Google Drive', 'success');
     } catch (err: any) {
       showToast(err?.message || 'Gagal mengunggah pas foto ke Google Drive', 'error');
     } finally {
       setIsUploadingAvatar(false);
+    }
+  };
+
+  // Upload optional kaderisasi certificate/document (PDF/JPG/PNG/WebP)
+  const handleKaderisasiDocUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setIsUploadingKaderisasiDoc(true);
+      showToast('Mengunggah berkas kaderisasi ke Google Drive...', 'info');
+      const uploaded = await uploadMediaFile({
+        file,
+        folder: 'sp-docs',
+        entityId: `${selectedMember?.id || formData.nia || 'kader'}-kaderisasi`,
+        fetchWithAuth,
+      });
+      const kaderLabel = `Kaderisasi ${formData.lastKaderisasi}${formData.kaderisasiYear ? ` (${formData.kaderisasiYear})` : ''}`;
+      const newDoc: MemberDocument = {
+        id: 'mkad-' + Date.now(),
+        name: uploaded.name || file.name,
+        category: 'Sertifikat',
+        fileId: uploaded.fileId,
+        url: uploaded.url,
+        viewUrl: uploaded.viewUrl,
+        downloadUrl: uploaded.downloadUrl,
+        mimeType: uploaded.mimeType,
+        size: uploaded.size,
+        uploadedAt: uploaded.uploadedAt,
+        notes: kaderLabel,
+      };
+      setFormData((prev) => ({
+        ...prev,
+        documents: [
+          ...prev.documents.filter((d) => !String(d.notes || '').startsWith('Kaderisasi ')),
+          newDoc,
+        ],
+      }));
+      showToast(`Berkas kaderisasi ${newDoc.name} berhasil disimpan`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Gagal mengunggah berkas kaderisasi', 'error');
+    } finally {
+      setIsUploadingKaderisasiDoc(false);
     }
   };
 
@@ -204,7 +257,9 @@ export const MembersView: React.FC = () => {
       unitId: isBranchUser && targetUnitId ? targetUnitId : units[0]?.id || '',
       membershipStatus: 'Aktif',
       position: 'Anggota',
-      joinYear: 2024,
+      lastKaderisasi: 'MAKESTA',
+      kaderisasiYear: String(new Date().getFullYear()),
+      joinYear: new Date().getFullYear(),
       avatar: '',
       avatarFileId: '',
       avatarViewUrl: '',
@@ -231,11 +286,13 @@ export const MembersView: React.FC = () => {
       birthDate: m.birthDate,
       address: m.address,
       phone: m.phone || '',
-      schoolOrOccupation: m.occupation || '',
+      schoolOrOccupation: m.occupation || m.schoolOrOccupation || '',
       unitId: m.unitId,
-      membershipStatus: 'Aktif',
-      position: 'Anggota',
-      joinYear: Number(m.kaderisasiYear) || 2024,
+      membershipStatus: m.membershipStatus || 'Aktif',
+      position: m.position || 'Anggota',
+      lastKaderisasi: m.lastKaderisasi || 'MAKESTA',
+      kaderisasiYear: m.kaderisasiYear || String(m.joinYear || new Date().getFullYear()),
+      joinYear: Number(m.kaderisasiYear) || m.joinYear || new Date().getFullYear(),
       avatar: m.avatar || '',
       avatarFileId: m.avatarFileId || '',
       avatarViewUrl: m.avatarViewUrl || '',
@@ -253,6 +310,9 @@ export const MembersView: React.FC = () => {
       return;
     }
 
+    const cleanYear = formData.kaderisasiYear.trim() || String(formData.joinYear || new Date().getFullYear());
+    const cleanPosition = formData.position.trim() || 'Anggota';
+
     if (selectedMember) {
       updateMember(selectedMember.id, {
         fullName: formData.fullName,
@@ -266,12 +326,15 @@ export const MembersView: React.FC = () => {
         unitId: assignedUnit.id,
         unitName: assignedUnit.name,
         occupation: formData.schoolOrOccupation,
+        position: cleanPosition,
+        lastKaderisasi: formData.lastKaderisasi,
+        kaderisasiYear: cleanYear,
+        membershipStatus: formData.membershipStatus,
         avatar: formData.avatar,
         avatarFileId: formData.avatarFileId || undefined,
         avatarViewUrl: formData.avatarViewUrl || undefined,
         documents: formData.documents,
       });
-      showToast('Data anggota berhasil diperbarui', 'success');
     } else {
       const res = addMember({
         fullName: formData.fullName,
@@ -285,8 +348,10 @@ export const MembersView: React.FC = () => {
         unitId: assignedUnit.id,
         unitName: assignedUnit.name,
         occupation: formData.schoolOrOccupation,
-        lastKaderisasi: 'MAKESTA',
-        kaderisasiYear: String(formData.joinYear),
+        position: cleanPosition,
+        lastKaderisasi: formData.lastKaderisasi,
+        kaderisasiYear: cleanYear,
+        membershipStatus: formData.membershipStatus,
         avatar: formData.avatar,
         avatarFileId: formData.avatarFileId || undefined,
         avatarViewUrl: formData.avatarViewUrl || undefined,
@@ -493,11 +558,21 @@ export const MembersView: React.FC = () => {
                         <div className="flex items-center gap-3">
                           {member.avatar ? (
                             <img
-                              src={getSafeDriveImageUrl(member.avatar, '', 256)}
+                              src={resolveImageUrl(
+                                member.avatar,
+                                getOfficerFallbackAvatar(isIpnu ? 'IPNU' : 'IPPNU')
+                              )}
                               alt={member.fullName}
                               loading="lazy"
                               decoding="async"
-                              className="w-9 h-9 rounded-full object-cover border border-slate-200 shadow-2xs shrink-0"
+                              referrerPolicy="no-referrer"
+                              onError={(e) =>
+                                handleImageError(
+                                  e,
+                                  getOfficerFallbackAvatar(isIpnu ? 'IPNU' : 'IPPNU')
+                                )
+                              }
+                              className="w-9 h-9 rounded-full object-cover object-top border border-slate-200 shadow-2xs shrink-0"
                             />
                           ) : (
                             <div className="w-9 h-9 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-500 font-bold text-xs shrink-0">
@@ -505,9 +580,22 @@ export const MembersView: React.FC = () => {
                             </div>
                           )}
                           <div>
-                            <div className="font-bold text-slate-900">{member.fullName}</div>
-                            <div className="text-[11px] font-mono text-emerald-700 flex items-center gap-1.5">
+                            <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                              <span>{member.fullName}</span>
+                              {member.position && member.position !== 'Anggota' && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold">
+                                  {member.position}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] font-mono text-emerald-700 flex items-center gap-1.5 flex-wrap">
                               <span>{member.nia}</span>
+                              {member.lastKaderisasi && (
+                                <span className="font-sans text-[10px] text-slate-500">
+                                  • {member.lastKaderisasi}
+                                  {member.kaderisasiYear ? ` (${member.kaderisasiYear})` : ''}
+                                </span>
+                              )}
                               {member.documents && member.documents.length > 0 && (
                                 <span className="inline-flex items-center gap-0.5 text-[10px] font-sans font-semibold text-slate-500">
                                   <FileText className="w-3 h-3 text-emerald-600" />
@@ -608,10 +696,26 @@ export const MembersView: React.FC = () => {
             <div className="flex items-center gap-4">
               {formData.avatar ? (
                 <div className="relative group w-20 h-24 rounded-xl overflow-hidden border-2 border-emerald-500 shadow-sm shrink-0 bg-slate-100">
-                  <img src={formData.avatar} alt="Preview" className="w-full h-full object-cover" />
+                  <img
+                    src={resolveImageUrl(
+                      formData.avatar,
+                      getOfficerFallbackAvatar(formData.gender === 'L' ? 'IPNU' : 'IPPNU')
+                    )}
+                    alt="Preview"
+                    referrerPolicy="no-referrer"
+                    onError={(e) =>
+                      handleImageError(
+                        e,
+                        getOfficerFallbackAvatar(formData.gender === 'L' ? 'IPNU' : 'IPPNU')
+                      )
+                    }
+                    className="w-full h-full object-cover object-top"
+                  />
                   <button
                     type="button"
-                    onClick={() => setFormData({ ...formData, avatar: '' })}
+                    onClick={() =>
+                      setFormData({ ...formData, avatar: '', avatarFileId: '', avatarViewUrl: '' })
+                    }
                     className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white"
                     title="Hapus Foto"
                   >
@@ -777,6 +881,174 @@ export const MembersView: React.FC = () => {
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
               />
             </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Jabatan dalam Ranting / PK *
+              </label>
+              <select
+                value={formData.position}
+                onChange={(e) => setFormData({ ...formData, position: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 bg-white font-semibold"
+              >
+                <option value="Anggota">Anggota</option>
+                <option value="Ketua">Ketua</option>
+                <option value="Wakil Ketua">Wakil Ketua</option>
+                <option value="Sekretaris">Sekretaris</option>
+                <option value="Wakil Sekretaris">Wakil Sekretaris</option>
+                <option value="Bendahara">Bendahara</option>
+                <option value="Wakil Bendahara">Wakil Bendahara</option>
+                <option value="Koordinator Departemen">Koordinator Departemen</option>
+                <option value="Departemen / Bidang">Departemen / Bidang</option>
+                {![
+                  'Anggota',
+                  'Ketua',
+                  'Wakil Ketua',
+                  'Sekretaris',
+                  'Wakil Sekretaris',
+                  'Bendahara',
+                  'Wakil Bendahara',
+                  'Koordinator Departemen',
+                  'Departemen / Bidang',
+                ].includes(formData.position) && (
+                  <option value={formData.position}>{formData.position}</option>
+                )}
+              </select>
+              {formData.position.toLowerCase().includes('ketua') &&
+                !formData.position.toLowerCase().includes('wakil') && (
+                  <p className="text-[10px] text-emerald-700 mt-1">
+                    Otomatis tersinkron sebagai Ketua {formData.gender === 'L' ? 'IPNU' : 'IPPNU'} pada data pangkalan (menggantikan ketua sebelumnya).
+                  </p>
+                )}
+            </div>
+          </div>
+
+          {/* Blok Kaderisasi: Tingkat, Tahun, Lampiran Berkas (Opsional) */}
+          <div className="p-4 bg-emerald-50/60 border border-emerald-200/80 rounded-2xl space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <label className="block text-xs font-bold text-emerald-950">
+                  Jenjang Kaderisasi Anggota
+                </label>
+                <p className="text-[11px] text-emerald-800/80">
+                  Pilih tingkat kaderisasi, tahun pelaksanaan, dan lampiran sertifikat/berkas (opsional).
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Tingkat Kaderisasi
+                </label>
+                <select
+                  value={formData.lastKaderisasi}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      lastKaderisasi: e.target.value as 'MAKESTA' | 'LAKMUD' | 'LAKUT' | 'BELUM',
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold focus:ring-2 focus:ring-emerald-500"
+                >
+                  <option value="MAKESTA">Makesta</option>
+                  <option value="LAKMUD">Lakmud</option>
+                  <option value="LAKUT">Lakut</option>
+                  <option value="BELUM">Belum Kaderisasi</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Tahun Kaderisasi
+                </label>
+                <input
+                  type="number"
+                  min={1990}
+                  max={2100}
+                  value={formData.kaderisasiYear}
+                  onChange={(e) => setFormData({ ...formData, kaderisasiYear: e.target.value })}
+                  placeholder="Contoh: 2025"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Berkas Kaderisasi (Opsional)
+                </label>
+                <input
+                  type="file"
+                  ref={kaderisasiDocInputRef}
+                  accept=".pdf,application/pdf,image/*"
+                  onChange={handleKaderisasiDocUpload}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={isUploadingKaderisasiDoc}
+                  onClick={() => kaderisasiDocInputRef.current?.click()}
+                  className="w-full px-3 py-2 rounded-xl bg-white border border-emerald-300 hover:bg-emerald-100/70 disabled:opacity-60 text-emerald-800 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>
+                    {isUploadingKaderisasiDoc ? 'Mengunggah...' : 'Unggah Sertifikat / Berkas'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {formData.documents.some((d) => String(d.notes || '').startsWith('Kaderisasi ')) && (
+              <div className="space-y-1.5">
+                {formData.documents
+                  .filter((d) => String(d.notes || '').startsWith('Kaderisasi '))
+                  .map((doc) => {
+                    const viewHref = getSafeDriveViewUrl(doc.viewUrl || doc.url, doc.fileId);
+                    return (
+                      <div
+                        key={doc.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white border border-emerald-200 text-xs"
+                      >
+                        <div className="min-w-0 flex items-center gap-2">
+                          <FileText className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-800 truncate">{doc.name}</div>
+                            <div className="text-[10px] text-emerald-700">
+                              {doc.notes} • {formatFileSize(doc.size)}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {viewHref && (
+                            <a
+                              href={viewHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-[11px] font-semibold inline-flex items-center gap-1"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                              <span>Buka</span>
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFormData((prev) => ({
+                                ...prev,
+                                documents: prev.documents.filter((d) => d.id !== doc.id),
+                              }))
+                            }
+                            className="p-1 rounded-lg text-red-500 hover:bg-red-50 cursor-pointer"
+                            title="Hapus berkas kaderisasi"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
           </div>
 
           <div>
@@ -832,7 +1104,7 @@ export const MembersView: React.FC = () => {
                 <input
                   type="file"
                   ref={docInputRef}
-                  accept=".pdf,image/jpeg,image/png,image/webp"
+                  accept=".pdf,application/pdf,image/*"
                   onChange={handleDocumentUpload}
                   className="hidden"
                 />
@@ -910,7 +1182,7 @@ export const MembersView: React.FC = () => {
             </button>
             <button
               type="submit"
-              disabled={isUploadingAvatar || isUploadingDoc}
+              disabled={isUploadingAvatar || isUploadingDoc || isUploadingKaderisasiDoc}
               className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs cursor-pointer"
             >
               {selectedMember ? 'Simpan Perubahan' : 'Tambah Anggota'}
@@ -965,9 +1237,19 @@ export const MembersView: React.FC = () => {
                 <div className="w-20 h-24 rounded-xl overflow-hidden bg-white/10 border border-white/30 shrink-0 shadow-inner flex items-center justify-center">
                   {selectedMember.avatar ? (
                     <img
-                      src={selectedMember.avatar}
+                      src={resolveImageUrl(
+                        selectedMember.avatar,
+                        getOfficerFallbackAvatar(selectedMember.gender === 'L' ? 'IPNU' : 'IPPNU')
+                      )}
                       alt={selectedMember.fullName}
-                      className="w-full h-full object-cover"
+                      referrerPolicy="no-referrer"
+                      onError={(e) =>
+                        handleImageError(
+                          e,
+                          getOfficerFallbackAvatar(selectedMember.gender === 'L' ? 'IPNU' : 'IPPNU')
+                        )
+                      }
+                      className="w-full h-full object-cover object-top"
                     />
                   ) : (
                     <div className="text-white/60 font-bold text-2xl">

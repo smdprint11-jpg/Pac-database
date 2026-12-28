@@ -363,6 +363,14 @@ export const UserManagementView: React.FC = () => {
         setIsSavingUser(false);
       }
     } else {
+      const cleanPw = formData.password.trim();
+      if (cleanPw.length < 4) {
+        setModalFeedback({
+          type: 'error',
+          message: 'Kata sandi minimal 4 karakter.',
+        });
+        return;
+      }
       const dup = users.some(
         (u) => u.username.trim().replace(/^@+/, '').toLowerCase() === cleanUsername
       );
@@ -377,6 +385,8 @@ export const UserManagementView: React.FC = () => {
         ...formData,
         username: cleanUsername,
         fullName: formData.fullName.trim(),
+        email: formData.email.trim(),
+        password: cleanPw,
         scopeId: isBranch ? assignedUnit?.id || formData.targetUnitId : undefined,
         targetUnitId: assignedUnit?.id || undefined,
         targetUnitName: assignedUnit?.name,

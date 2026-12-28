@@ -606,7 +606,7 @@ function mergeUsersForGenericSyncServer(existingUsers: unknown, incomingUsers: u
       const existingId = String(existing.id || '').trim();
       const prevTs = Date.parse(existing.updatedAt || existing.passwordUpdatedAt || '') || 0;
       const incTs = Date.parse(inc.updatedAt || '') || 0;
-      if (prevTs > 0 && incTs > 0 && incTs < prevTs) {
+      if (prevTs > 0 && (!incTs || incTs < prevTs)) {
         skippedStaleIds.push(existingId);
         continue;
       }
@@ -1268,16 +1268,22 @@ function mergeBranchScopedCollection(
     const itemScope = key === 'units' ? String(item?.id || '').trim() : getRecordScopeId(item);
     return itemScope !== scopeId;
   });
-  const ownUnits = incoming.map((item: any) =>
-    key === 'units'
-      ? { ...item, id: scopeId }
-      : {
-          ...item,
-          unitId: scopeId,
-          ranting_id: scopeId,
-          unitName: session.unitName || item?.unitName,
-        }
-  );
+  const ownUnits = incoming.map((item: any) => {
+    if (key === 'units') {
+      const prevUnit = prevList.find((u: any) => String(u?.id || '').trim() === scopeId);
+      return {
+        ...item,
+        id: scopeId,
+        name: prevUnit?.name || item?.name,
+      };
+    }
+    return {
+      ...item,
+      unitId: scopeId,
+      ranting_id: scopeId,
+      unitName: session.unitName || item?.unitName,
+    };
+  });
   return { ok: true, merged: [...otherUnits, ...ownUnits] };
 }
 
@@ -1779,13 +1785,49 @@ async function startServer() {
       await upsertCollection('users', nextUsers);
       invalidatePublicStateCache();
 
+      const prevUsername = normalizeAccountUsername(existingUser.username);
+      const prevScope = String(existingUser.scopeId || existingUser.targetUnitId || '').trim();
+      const nextScope = String(updatedUser.scopeId || updatedUser.targetUnitId || '').trim();
+      const identityOrAccessChanged =
+        passwordChanged ||
+        !nextIsActive ||
+        prevRoleRaw !== nextRoleRaw ||
+        prevUsername !== nextUsername ||
+        prevScope !== nextScope ||
+        hasAccessChange;
+
       const isSelf =
         String(updatedUser.id) === String(session.userId) ||
-        normalizeAccountUsername(updatedUser.username) === normalizeAccountUsername(session.username);
-      if (!isSelf && (passwordChanged || !nextIsActive || prevRoleRaw !== nextRoleRaw)) {
+        prevUsername === normalizeAccountUsername(session.username);
+      if (!isSelf && identityOrAccessChanged) {
         for (const [tok, sess] of sessionsMap.entries()) {
           if (sess.userId === String(updatedUser.id)) sessionsMap.delete(tok);
         }
+      } else if (
+        isSelf &&
+        (identityOrAccessChanged ||
+          String(updatedUser.fullName || '') !== String(existingUser.fullName || '') ||
+          String(updatedUser.email || '') !== String(existingUser.email || ''))
+      ) {
+        const oldTok = extractBearer(req);
+        if (passwordChanged) {
+          for (const [tok, sess] of sessionsMap.entries()) {
+            if (sess.userId === String(updatedUser.id)) sessionsMap.delete(tok);
+          }
+        } else if (oldTok) {
+          sessionsMap.delete(oldTok);
+        }
+        const refreshed = createSessionForUser(updatedUser, session.impersonatedBy);
+        setSessionCookie(req, res, refreshed.token);
+        return res.json({
+          ok: true,
+          token: refreshed.token,
+          expiresAt: refreshed.expiresAt,
+          user: toSafePublicUser(updatedUser),
+          version: String(stateRevision),
+          updatedAt: nowIso,
+          message: `Akun "${updatedUser.username}" berhasil diperbarui.`,
+        });
       }
 
       return res.json({
@@ -1948,13 +1990,23 @@ async function startServer() {
     }
     const users = await readUsersFromSql();
     const matched = users.find((u: any) => String(u?.id) === session.userId);
+    if (users.length > 0 && (!matched || isUserAccountDisabled(matched))) {
+      const tok = extractBearer(req);
+      if (tok) sessionsMap.delete(tok);
+      clearSessionCookie(req, res);
+      return res.status(401).json({ error: 'Akun tidak aktif atau sesi telah berakhir' });
+    }
+    const liveRole = matched ? normalizeCanonicalRole(matched.role) : session.canonicalRole;
+    const liveScopeId = matched
+      ? String(matched.scopeId || matched.targetUnitId || '').trim()
+      : session.scopeId;
     res.json({
       ok: true,
       user: matched
         ? toSafePublicUser(matched)
         : toSafePublicUser({ ...session, id: session.userId, isActive: true }),
-      role: session.canonicalRole,
-      scopeId: session.scopeId,
+      role: liveRole,
+      scopeId: liveScopeId,
       impersonatedBy: session.impersonatedBy || null,
     });
   });

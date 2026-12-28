@@ -124,17 +124,17 @@ export const ActivitiesView: React.FC = () => {
     return matchesSearch && matchesStatus && matchesCategory;
   });
 
-  // Compress to WebP & upload cover image to Google Drive (folder: news)
+  // Compress & upload cover image to Google Drive (use branch-allowed 'gallery' folder for Ranting/PK)
   const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     try {
       setIsUploadingCover(true);
-      showToast('Mengompres ke WebP & mengunggah foto sampul ke Google Drive...', 'info');
+      showToast('Mengompres & mengunggah foto sampul ke Google Drive...', 'info');
       const uploaded = await uploadMediaFile({
         file,
-        folder: 'news',
+        folder: isBranchUser ? 'gallery' : 'news',
         entityId: selectedActivity?.id || formData.title || 'cover',
         fetchWithAuth,
         maxWidth: 1280,
@@ -447,14 +447,11 @@ export const ActivitiesView: React.FC = () => {
                 >
                   <div className="aspect-[4/3] bg-slate-100 overflow-hidden">
                     <img
-                      src={getSafeDriveImageUrl(
-                        resolveImageUrl(url, LOCAL_FALLBACK_IMAGES.activity),
-                        LOCAL_FALLBACK_IMAGES.activity,
-                        800
-                      )}
+                      src={resolveImageUrl(url, LOCAL_FALLBACK_IMAGES.activity)}
                       alt={act.title}
                       loading="lazy"
                       decoding="async"
+                      referrerPolicy="no-referrer"
                       onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
@@ -491,14 +488,11 @@ export const ActivitiesView: React.FC = () => {
                   title="Lihat detail berita & kegiatan"
                 >
                   <img
-                    src={getSafeDriveImageUrl(
-                      resolveImageUrl(act.imageUrl || act.coverImage, LOCAL_FALLBACK_IMAGES.activity),
-                      LOCAL_FALLBACK_IMAGES.activity,
-                      900
-                    )}
+                    src={resolveImageUrl(act.imageUrl || act.coverImage, LOCAL_FALLBACK_IMAGES.activity)}
                     alt={act.title}
                     loading="lazy"
                     decoding="async"
+                    referrerPolicy="no-referrer"
                     onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   />
@@ -726,6 +720,7 @@ export const ActivitiesView: React.FC = () => {
                 <img
                   src={resolveImageUrl(formData.imageUrl, LOCAL_FALLBACK_IMAGES.activity)}
                   alt="Cover"
+                  referrerPolicy="no-referrer"
                   onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
                   className="w-20 h-14 rounded-lg object-cover border border-slate-200 shrink-0"
                 />
@@ -767,7 +762,7 @@ export const ActivitiesView: React.FC = () => {
               <input
                 type="file"
                 ref={docPhotosInputRef}
-                accept="image/jpeg,image/png,image/webp"
+                accept="image/*"
                 multiple
                 onChange={handleDocPhotosUpload}
                 className="hidden"
@@ -790,6 +785,7 @@ export const ActivitiesView: React.FC = () => {
                     <img
                       src={resolveImageUrl(p, LOCAL_FALLBACK_IMAGES.activity)}
                       alt="Doc"
+                      referrerPolicy="no-referrer"
                       onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
                       className="w-full h-full object-cover"
                     />
@@ -895,6 +891,7 @@ export const ActivitiesView: React.FC = () => {
                 <img
                   src={resolveImageUrl(item.imageUrl, LOCAL_FALLBACK_IMAGES.activity)}
                   alt={item.title}
+                  referrerPolicy="no-referrer"
                   onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
                   className="w-full h-full object-cover group-hover:scale-105 transition"
                 />
@@ -931,6 +928,7 @@ export const ActivitiesView: React.FC = () => {
               <img
                 src={resolveImageUrl(detailActivity.imageUrl || detailActivity.coverImage, LOCAL_FALLBACK_IMAGES.activity)}
                 alt={detailActivity.title}
+                referrerPolicy="no-referrer"
                 onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
                 className="w-full h-full object-cover"
               />
@@ -997,14 +995,11 @@ export const ActivitiesView: React.FC = () => {
                         className="aspect-video rounded-xl overflow-hidden bg-slate-100 border border-slate-200 hover:border-emerald-400 transition cursor-pointer"
                       >
                         <img
-                          src={getSafeDriveImageUrl(
-                            resolveImageUrl(photo, LOCAL_FALLBACK_IMAGES.activity),
-                            LOCAL_FALLBACK_IMAGES.activity,
-                            800
-                          )}
+                          src={resolveImageUrl(photo, LOCAL_FALLBACK_IMAGES.activity)}
                           alt={`${detailActivity.title} ${idx + 1}`}
                           loading="lazy"
                           decoding="async"
+                          referrerPolicy="no-referrer"
                           onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
                           className="w-full h-full object-cover"
                         />
@@ -1059,13 +1054,10 @@ export const ActivitiesView: React.FC = () => {
           <div className="space-y-4">
             <div className="rounded-2xl overflow-hidden bg-slate-900 flex items-center justify-center max-h-[70vh]">
               <img
-                src={getSafeDriveImageUrl(
-                  resolveImageUrl(lightboxImage.url, LOCAL_FALLBACK_IMAGES.activity),
-                  LOCAL_FALLBACK_IMAGES.activity,
-                  1600
-                )}
+                src={resolveImageUrl(lightboxImage.url, LOCAL_FALLBACK_IMAGES.activity)}
                 alt={lightboxImage.title}
                 decoding="async"
+                referrerPolicy="no-referrer"
                 onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
                 className="max-h-[70vh] w-auto object-contain"
               />

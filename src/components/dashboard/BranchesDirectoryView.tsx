@@ -156,13 +156,30 @@ export const BranchesDirectoryView: React.FC = () => {
 
   const handleOpenEdit = (unit: UnitOrganization) => {
     if (isBranchUser && unit.id !== targetUnitId) return;
+    const isKetuaPos = (pos?: string) => {
+      const low = String(pos || '').toLowerCase();
+      return low.includes('ketua') && !low.includes('wakil') && !low.includes('sekretaris') && !low.includes('bendahara');
+    };
+    const unitMembers = members.filter((m) => matchesUnitScope(m, unit));
+    const unitOfficers = officers.filter((o) => matchesUnitScope(o, unit));
+    const syncedIpnu =
+      unit.leaderIpnu ||
+      unitMembers.find((m) => m.gender === 'L' && isKetuaPos(m.position))?.fullName ||
+      unitOfficers.find((o) => o.organization === 'IPNU' && isKetuaPos(o.position))?.fullName ||
+      '';
+    const syncedIppnu =
+      unit.leaderIppnu ||
+      unitMembers.find((m) => m.gender === 'P' && isKetuaPos(m.position))?.fullName ||
+      unitOfficers.find((o) => o.organization === 'IPPNU' && isKetuaPos(o.position))?.fullName ||
+      '';
+
     setSelectedUnit(unit);
     setFormUnit({
       name: unit.name,
       villageOrSchool: unit.villageOrSchool,
       type: unit.type,
-      leaderIpnu: unit.leaderIpnu,
-      leaderIppnu: unit.leaderIppnu,
+      leaderIpnu: syncedIpnu,
+      leaderIppnu: syncedIppnu,
       phoneLeader: unit.phoneLeader || '',
       email: unit.email || '',
       address: unit.address || '',
@@ -182,7 +199,10 @@ export const BranchesDirectoryView: React.FC = () => {
     e.preventDefault();
     if (selectedUnit) {
       if (isBranchUser && selectedUnit.id !== targetUnitId) return;
-      updateUnit(selectedUnit.id, formUnit);
+      const safePayload = isBranchUser
+        ? { ...formUnit, name: selectedUnit.name }
+        : formUnit;
+      updateUnit(selectedUnit.id, safePayload);
     } else {
       if (!isAdmin) return;
       addUnit(formUnit);
@@ -748,6 +768,7 @@ export const BranchesDirectoryView: React.FC = () => {
                           <img
                             src={resolveImageUrl(act.imageUrl || act.coverImage, LOCAL_FALLBACK_IMAGES.activity)}
                             alt={act.title}
+                            referrerPolicy="no-referrer"
                             onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
                             className="w-full h-full object-cover"
                           />
@@ -851,14 +872,24 @@ export const BranchesDirectoryView: React.FC = () => {
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Nama Lengkap Unit *
+                {isBranchUser && !!selectedUnit && (
+                  <span className="ml-1.5 text-[10px] font-medium text-slate-500">
+                    (Terkunci oleh Admin PAC)
+                  </span>
+                )}
               </label>
               <input
                 type="text"
                 required
-                value={formUnit.name}
-                onChange={(e) => setFormUnit({ ...formUnit, name: e.target.value })}
+                readOnly={isBranchUser && !!selectedUnit}
+                disabled={isBranchUser && !!selectedUnit}
+                value={isBranchUser && selectedUnit ? selectedUnit.name : formUnit.name}
+                onChange={(e) => {
+                  if (isBranchUser && selectedUnit) return;
+                  setFormUnit({ ...formUnit, name: e.target.value });
+                }}
                 placeholder="Contoh: PR IPNU IPPNU Sumber"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 read-only:bg-slate-100 read-only:text-slate-600 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
               />
             </div>
 

@@ -410,7 +410,7 @@ function mergeUsersForGenericSync(existingUsers, incomingUsers) {
       const existingId = String(existing.id || "").trim();
       const prevTs = Date.parse(existing.updatedAt || existing.passwordUpdatedAt || "") || 0;
       const incTs = Date.parse(inc.updatedAt || "") || 0;
-      if (prevTs > 0 && incTs > 0 && incTs < prevTs) {
+      if (prevTs > 0 && (!incTs || incTs < prevTs)) {
         skippedStaleIds.push(existingId);
         continue;
       }
@@ -1919,6 +1919,7 @@ function mergeBranchScopedCollection(key, existing, incoming, session, method, o
       return {
         ...(prev || {}),
         ...item,
+        ...(key === "units" && prev?.name ? { name: prev.name } : {}),
         scopeId,
         unitId: item.unitId || scopeId,
         targetUnitId: item.targetUnitId || scopeId,
@@ -2006,6 +2007,24 @@ async function revokeUserSessions(env, userId) {
           if (String(parsed?.userId || "") === targetId) {
             await d1.prepare("DELETE FROM app_sessions WHERE token = ?").bind(row.token).run();
             if (kv) await kv.delete(`session:${row.token}`);
+          }
+        } catch {
+          // ignore
+        }
+      }
+    } catch {
+      // ignore
+    }
+  } else if (kv && typeof kv.list === "function") {
+    try {
+      const listed = await kv.list({ prefix: "session:" });
+      for (const keyInfo of listed?.keys || []) {
+        try {
+          const raw = await kv.get(keyInfo.name);
+          if (!raw) continue;
+          const parsed = JSON.parse(raw);
+          if (String(parsed?.userId || "") === targetId) {
+            await kv.delete(keyInfo.name);
           }
         } catch {
           // ignore
@@ -2634,11 +2653,42 @@ export default {
         );
       }
 
-      // 2. Auth: Me
+      // 2. Auth: Me (selalu validasi terhadap data user terbaru di storage)
       if ((pathname === "/api/auth/me" || pathname === "/api/me") && request.method === "GET") {
         const session = await getSession(request, env);
         if (!session) {
           return json(request, env, { ok: false, authenticated: false, error: "Sesi tidak valid." }, 401);
+        }
+        const storedUsers = await readCol(env, "users");
+        const usersList = Array.isArray(storedUsers) ? storedUsers : [];
+        const matchedUser = usersList.find(
+          (u) => String(u?.id || "").trim() === String(session.userId || "").trim()
+        );
+        if (usersList.length > 0 && (!matchedUser || isUserAccountDisabled(matchedUser))) {
+          await destroySession(session.token, env);
+          return withClearSessionCookie(
+            request,
+            json(request, env, { ok: false, authenticated: false, error: "Akun tidak aktif atau sesi dicabut." }, 401),
+            env
+          );
+        }
+        if (matchedUser) {
+          const safeUser = toSafeUser(matchedUser);
+          const canonicalRole = normalizeCanonicalRole(matchedUser.role);
+          const liveScopeId = String(matchedUser.scopeId || matchedUser.targetUnitId || "").trim();
+          return json(request, env, {
+            ok: true,
+            authenticated: true,
+            user: {
+              ...safeUser,
+              canonicalRole,
+              unitName: matchedUser.targetUnitName ? String(matchedUser.targetUnitName) : undefined,
+              unitType: matchedUser.targetUnitType ? String(matchedUser.targetUnitType) : undefined,
+            },
+            role: canonicalRole,
+            scopeId: liveScopeId,
+            impersonatedBy: session.impersonatedBy || null,
+          });
         }
         return json(request, env, {
           ok: true,
@@ -2659,6 +2709,7 @@ export default {
           },
           role: session.canonicalRole,
           scopeId: session.scopeId,
+          impersonatedBy: session.impersonatedBy || null,
         });
       }
 
@@ -3258,11 +3309,49 @@ export default {
         await writeCol(env, "users", nextUsers, { skipVersionBump: true });
         const meta = await bumpStateVersion(env);
 
+        const prevUsername = normalizeAccountUsername(existingUser.username);
+        const prevScope = String(existingUser.scopeId || existingUser.targetUnitId || "").trim();
+        const nextScope = String(updatedUser.scopeId || updatedUser.targetUnitId || "").trim();
+        const identityOrAccessChanged =
+          passwordChanged ||
+          !nextIsActive ||
+          prevRoleRaw !== nextRoleRaw ||
+          prevUsername !== nextUsername ||
+          prevScope !== nextScope ||
+          hasAccessChange;
+
         const isSelf =
           String(updatedUser.id) === String(session.userId) ||
-          normalizeAccountUsername(updatedUser.username) === normalizeAccountUsername(session.username);
-        if (!isSelf && (passwordChanged || !nextIsActive || prevRoleRaw !== nextRoleRaw)) {
+          prevUsername === normalizeAccountUsername(session.username);
+
+        if (!isSelf && identityOrAccessChanged) {
           await revokeUserSessions(env, updatedUser.id);
+        } else if (
+          isSelf &&
+          (identityOrAccessChanged ||
+            String(updatedUser.fullName || "") !== String(existingUser.fullName || "") ||
+            String(updatedUser.email || "") !== String(existingUser.email || ""))
+        ) {
+          if (passwordChanged) {
+            await revokeUserSessions(env, updatedUser.id);
+          } else {
+            await destroySession(session.token, env);
+          }
+          const refreshed = await createSession(env, updatedUser, session.impersonatedBy);
+          return withSessionCookie(
+            request,
+            json(request, env, {
+              ok: true,
+              token: refreshed.token,
+              expiresAt: refreshed.expiresAt,
+              user: toSafeUser(updatedUser),
+              version: meta.version,
+              updatedAt: meta.updatedAt,
+              message: `Akun "${updatedUser.username}" berhasil diperbarui.`,
+            }),
+            refreshed.token,
+            env
+          );
         }
 
         return json(request, env, {

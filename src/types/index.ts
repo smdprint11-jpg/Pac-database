@@ -53,6 +53,7 @@ export interface UserAccount {
   permissions?: UserAccessPermissions;
   accessNotes?: string;
   createdAt: string;
+  updatedAt?: string;
   lastLogin?: string;
 }
 

@@ -62,7 +62,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
       setUsername('');
       return;
     }
-    const matchedUser = users.find((u) => u.targetUnitId === unitId);
+    const matchedUser = users.find(
+      (u) => (u.targetUnitId === unitId || u.scopeId === unitId) && u.isActive !== false
+    );
     if (matchedUser) {
       setUsername(matchedUser.username);
     } else {
