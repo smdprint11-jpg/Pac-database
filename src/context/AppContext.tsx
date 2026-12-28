@@ -383,15 +383,25 @@ const PUBLIC_SYNC_KEYS = new Set([
 
 const persistTimers = new Map<string, number>();
 const pendingPersists = new Map<string, unknown>();
+let persistQueue: Promise<void> = Promise.resolve();
 let onPersistErrorHandler: ((key: string, message: string, status?: number) => void) | null = null;
 let onPersistStartHandler: (() => void) | null = null;
 let onPersistSuccessHandler: ((key: string, version?: string) => void) | null = null;
 
-async function sendCollectionPersist(
-  key: string,
-  data: unknown,
+function enqueuePersistTask(task: () => Promise<void>): Promise<void> {
+  const next = persistQueue.then(task, task);
+  persistQueue = next.catch(() => {});
+  return next;
+}
+
+async function sendCollectionPatchPayload(
+  payloadMap: Record<string, unknown>,
   keepalive = false
 ): Promise<void> {
+  const keys = Object.keys(payloadMap);
+  if (keys.length === 0) return;
+  const primaryKey = keys[0];
+
   onPersistStartHandler?.();
   try {
     let token = activeServerSessionToken;
@@ -409,9 +419,17 @@ async function sendCollectionPersist(
     if (activeServerStateVersion) {
       headers['If-Match'] = `W/"ver-${activeServerStateVersion}"`;
     }
-    const scan = stripBase64Assets(data, { strip: false, logWarnings: true });
+    const sanitizedPayload: Record<string, unknown> = {};
+    const publicUpdates: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(payloadMap)) {
+      const scan = stripBase64Assets(val, { strip: false, logWarnings: true });
+      sanitizedPayload[key] = scan.cleanedState;
+      if (PUBLIC_SYNC_KEYS.has(key)) {
+        publicUpdates[key] = scan.cleanedState;
+      }
+    }
     const body = JSON.stringify({
-      [key]: scan.cleanedState,
+      ...sanitizedPayload,
       ...(activeServerStateVersion ? { expectedVersion: activeServerStateVersion } : {}),
     });
     const useKeepalive = keepalive && body.length < 60_000;
@@ -432,21 +450,42 @@ async function sendCollectionPersist(
           ? 'Konflik versi data: data di server lebih baru. Memuat ulang versi terbaru.'
           : res.status === 413
           ? 'Media terlalu besar untuk database. Unggah file ke Google Drive.'
-          : `Gagal menyinkronkan data (${key}, HTTP ${res.status}).`);
-      onPersistErrorHandler?.(key, msg, res.status);
+          : `Gagal menyinkronkan data (${keys.join(', ')}, HTTP ${res.status}).`);
+      onPersistErrorHandler?.(primaryKey, msg, res.status);
       return;
     }
     const okBody = await res.json().catch(() => ({}));
     const nextVersion = String(
       okBody?.version || res.headers.get('X-State-Version') || ''
     ).trim();
-    onPersistSuccessHandler?.(key, nextVersion || undefined);
+    if (nextVersion) {
+      activeServerStateVersion = nextVersion;
+    }
+    if (Object.keys(publicUpdates).length > 0) {
+      writePublicCache(publicUpdates);
+    }
+    try {
+      for (const [k, v] of Object.entries(sanitizedPayload)) {
+        syncChannel?.postMessage({ type: 'COLLECTION_UPDATE', key: k, data: v });
+      }
+    } catch {
+      // Ignore BroadcastChannel errors
+    }
+    onPersistSuccessHandler?.(primaryKey, nextVersion || undefined);
   } catch {
     onPersistErrorHandler?.(
-      key,
-      `Koneksi terputus saat menyinkronkan ${key}. Periksa jaringan lalu coba simpan ulang.`
+      primaryKey,
+      `Koneksi terputus saat menyinkronkan ${keys.join(', ')}. Periksa jaringan lalu coba simpan ulang.`
     );
   }
+}
+
+function sendCollectionPersist(
+  key: string,
+  data: unknown,
+  keepalive = false
+): Promise<void> {
+  return enqueuePersistTask(() => sendCollectionPatchPayload({ [key]: data }, keepalive));
 }
 
 function flushPendingPersists(keepalive = true): void {
@@ -455,30 +494,19 @@ function flushPendingPersists(keepalive = true): void {
     persistTimers.delete(key);
   }
   if (pendingPersists.size === 0) return;
-  const entries = Array.from(pendingPersists.entries());
-  pendingPersists.clear();
-  for (const [key, data] of entries) {
-    void sendCollectionPersist(key, data, keepalive);
+  const payloadMap: Record<string, unknown> = {};
+  for (const [key, data] of pendingPersists.entries()) {
+    payloadMap[key] = data;
   }
+  pendingPersists.clear();
+  void enqueuePersistTask(() => sendCollectionPatchPayload(payloadMap, keepalive));
 }
 
 function persistToApiBackend<T>(key: string, data: T, shouldSyncRemote = true): void {
   if (!shouldSyncRemote) return;
   if (key === 'currentUser') return;
 
-  // Keep localStorage public cache immediately aligned with latest admin edit
-  if (PUBLIC_SYNC_KEYS.has(key)) {
-    writePublicCache({ [key]: data });
-  }
-
-  // Broadcast to other open tabs via BroadcastChannel
-  try {
-    syncChannel?.postMessage({ type: 'COLLECTION_UPDATE', key, data });
-  } catch {
-    // Ignore BroadcastChannel errors
-  }
-
-  // Coalesce rapid back-to-back updates per collection into a single POST
+  // Coalesce rapid back-to-back updates across collections into a serialized batch
   pendingPersists.set(key, data);
   const existingTimer = persistTimers.get(key);
   if (existingTimer !== undefined) {
@@ -1131,7 +1159,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
 
         if (stateResult.value.status === 304 && idbCached?.state) {
-          const cachedWasPublic = String(idbCached.stateEtag || '').includes('-public');
+          const etagStr = String(idbCached.stateEtag || '');
+          const cachedWasPublic = etagStr.includes('-public') || /^"v\d+-/.test(etagStr);
           if (hasRestoredUser && cachedWasPublic) {
             stateEtagRef.current = '';
             await refreshStateFromServer(true);
@@ -1292,7 +1321,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setSessionHint(false);
         setAuthCheckStatus('unauthenticated');
       }
-      setSyncStatus('error');
+      if (status === 409) {
+        setSyncStatus('conflict');
+        stateEtagRef.current = '';
+        void refreshStateFromServer(true);
+      } else {
+        setSyncStatus('error');
+      }
       showToast(message, 'error');
     };
 
@@ -3072,9 +3107,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
   const updateSupervisor = (id: string, sup: Partial<Supervisor>) => {
     if (!ensureMutationAllowed('edit', 'supervisors')) return;
+    let updatedName = id;
     setSupervisors((prev) =>
       prev.map((s) => {
         if (s.id === id) {
+          updatedName = sup.fullName !== undefined ? sup.fullName : s.fullName;
           const titleText =
             sup.roleOrTitle !== undefined
               ? sup.roleOrTitle
@@ -3094,6 +3131,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return s;
       })
     );
+    logActivity('Perbarui Dewan Pelindung', updatedName);
     showToast('Data Dewan Pelindung berhasil diperbarui & disinkronkan', 'success');
   };
   const deleteSupervisor = (id: string) => {
@@ -3114,9 +3152,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
   const updateAlumni = (id: string, alm: Partial<Alumni>) => {
     if (!ensureMutationAllowed('edit', 'supervisors')) return;
+    let updatedName = id;
     setAlumni((prev) =>
       prev.map((a) => {
         if (a.id === id) {
+          updatedName = alm.fullName !== undefined ? alm.fullName : a.fullName;
           const pos =
             alm.pastPosition !== undefined
               ? alm.pastPosition
@@ -3141,6 +3181,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return a;
       })
     );
+    logActivity('Perbarui Dewan Pembina (Alumni)', updatedName);
     showToast('Data Dewan Pembina berhasil diperbarui & disinkronkan', 'success');
   };
   const deleteAlumni = (id: string) => {

@@ -1952,6 +1952,22 @@ async function addTombstone(env, collectionKey, id) {
   return next;
 }
 
+function filterOutTombstones(collectionKey, data, tombstones) {
+  if (!Array.isArray(data) || !Array.isArray(tombstones) || tombstones.length === 0) return data;
+  const deletedSet = new Set(
+    tombstones
+      .filter((t) => t && t.collection === collectionKey && t.id !== undefined && t.id !== null)
+      .map((t) => String(t.id).trim())
+      .filter(Boolean)
+  );
+  if (deletedSet.size === 0) return data;
+  return data.filter((item) => {
+    if (!item || typeof item !== "object") return true;
+    const id = String(item.id || "").trim();
+    return !id || !deletedSet.has(id);
+  });
+}
+
 // ==========================================
 // Mirror Non-Blocking ke Google Sheets (GAS)
 // ==========================================
@@ -2167,18 +2183,29 @@ function filterCollection(key, data, session) {
   }
 }
 
-async function buildStatePayload(env, session) {
+async function buildStatePayload(env, session, preloadedTombstones = null) {
   const keysToRead = STATE_KEYS.filter((key) => {
-    // Izinkan publik & operator membaca `settings` dan `slides` agar logo navigasi & hero tampil di semua device
-    if (key === "settings" || key === "slides") return true;
+    // Izinkan publik & operator membaca koleksi tampilan publik agar perubahan admin tampil di semua browser/perangkat
+    if (
+      key === "settings" ||
+      key === "slides" ||
+      key === "supervisors" ||
+      key === "alumni" ||
+      key === "weights"
+    ) {
+      return true;
+    }
     if (ADMIN_ONLY_KEYS.has(key) && !isAdmin(session)) return false;
     return true;
   });
 
+  const tombstones = Array.isArray(preloadedTombstones) ? preloadedTombstones : await readTombstones(env);
+
   const entries = await Promise.all(
     keysToRead.map(async (key) => {
       const raw = await readCol(env, key);
-      const filtered = filterCollection(key, raw, session);
+      const cleanRaw = Array.isArray(raw) ? filterOutTombstones(key, raw, tombstones) : raw;
+      const filtered = filterCollection(key, cleanRaw, session);
       return [key, filtered === undefined ? [] : filtered];
     })
   );
@@ -2867,10 +2894,8 @@ export default {
             },
           });
         }
-        const [state, deletedIds] = await Promise.all([
-          buildStatePayload(env, session),
-          readTombstones(env),
-        ]);
+        const tombstones = await readTombstones(env);
+        const state = await buildStatePayload(env, session, tombstones);
         return json(
           request,
           env,
@@ -2879,7 +2904,7 @@ export default {
             version: meta.version,
             updatedAt: meta.updatedAt,
             state,
-            deletedIds,
+            deletedIds: tombstones,
           },
           200,
           {
@@ -2946,6 +2971,7 @@ export default {
         const incomingState = body.state && typeof body.state === "object" ? body.state : body;
         const allowEmpty = Boolean(body.allowEmpty || body.deleteEmpty);
         const clearFields = Array.isArray(body.clearFields) ? body.clearFields : [];
+        const serverTombstones = await readTombstones(env);
 
         const toWrite = [];
         const syncMeta = { skippedStaleUserIds: [], removedDuplicateUserIds: [] };
@@ -3009,6 +3035,10 @@ export default {
             nextVal = mergeBranchScopedCollection(key, existing, nextVal, session, request.method, {
               allowEmpty,
             });
+          }
+
+          if (Array.isArray(nextVal) && key !== "users") {
+            nextVal = filterOutTombstones(key, nextVal, serverTombstones);
           }
 
           toWrite.push([key, nextVal]);

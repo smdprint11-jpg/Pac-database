@@ -26,6 +26,7 @@ import {
 import {
   getOfficerFallbackAvatar,
   handleImageError,
+  LOCAL_FALLBACK_IMAGES,
   resolveImageUrl,
 } from '../../utils/rbac';
 import {
@@ -65,11 +66,13 @@ export const SupervisorsView: React.FC<SupervisorsViewProps> = ({ onNavigateTab 
   const [isSupModalOpen, setIsSupModalOpen] = useState(false);
   const [selectedSup, setSelectedSup] = useState<Supervisor | null>(null);
   const [deleteSupId, setDeleteSupId] = useState<string | null>(null);
+  const [isUploadingSupPhoto, setIsUploadingSupPhoto] = useState(false);
 
   // Modals: Pembina / Majelis Alumni
   const [isAlmModalOpen, setIsAlmModalOpen] = useState(false);
   const [selectedAlm, setSelectedAlm] = useState<Alumni | null>(null);
   const [deleteAlmId, setDeleteAlmId] = useState<string | null>(null);
+  const [isUploadingAlmPhoto, setIsUploadingAlmPhoto] = useState(false);
 
   // Modals: Estafet Ketua PAC (Demisioner / Lintas Masa Khidmat)
   const [isEstafetModalOpen, setIsEstafetModalOpen] = useState(false);
@@ -99,6 +102,7 @@ export const SupervisorsView: React.FC<SupervisorsViewProps> = ({ onNavigateTab 
     gender: 'L' as 'L' | 'P',
     roleOrTitle: '',
     originOrganization: 'MWC NU Dukun',
+    period: '',
     phone: '',
     address: '',
     notes: '',
@@ -166,36 +170,58 @@ export const SupervisorsView: React.FC<SupervisorsViewProps> = ({ onNavigateTab 
     });
   };
 
-  // File Upload Handlers
-  const handleSupPhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // File Upload Handlers (Google Drive /media/upload — menghindari payload base64 ditolak 413)
+  const handleSupPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 2 * 1024 * 1024) {
-        showToast('Ukuran foto terlalu besar, maksimal 2 MB', 'error');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setSupForm((prev) => ({ ...prev, photo: reader.result as string }));
-        showToast('Pas foto Pembina berhasil diunggah', 'success');
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      showToast('Ukuran foto terlalu besar, maksimal 2 MB', 'error');
+      e.target.value = '';
+      return;
+    }
+    try {
+      setIsUploadingSupPhoto(true);
+      showToast('Mengunggah pas foto Dewan Pelindung...', 'info');
+      const uploaded = await uploadMediaFile({
+        file,
+        folder: 'avatars',
+        entityId: selectedSup?.id || `sup-${Date.now()}`,
+        fetchWithAuth,
+      });
+      setSupForm((prev) => ({ ...prev, photo: uploaded.url || uploaded.viewUrl }));
+      showToast('Pas foto Dewan Pelindung berhasil diunggah', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Gagal mengunggah pas foto Dewan Pelindung.', 'error');
+    } finally {
+      setIsUploadingSupPhoto(false);
+      e.target.value = '';
     }
   };
 
-  const handleAlmPhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAlmPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 2 * 1024 * 1024) {
-        showToast('Ukuran foto terlalu besar, maksimal 2 MB', 'error');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setAlmForm((prev) => ({ ...prev, photo: reader.result as string }));
-        showToast('Pas foto Majelis Alumni berhasil diunggah', 'success');
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      showToast('Ukuran foto terlalu besar, maksimal 2 MB', 'error');
+      e.target.value = '';
+      return;
+    }
+    try {
+      setIsUploadingAlmPhoto(true);
+      showToast('Mengunggah pas foto Dewan Pembina...', 'info');
+      const uploaded = await uploadMediaFile({
+        file,
+        folder: 'avatars',
+        entityId: selectedAlm?.id || `alm-${Date.now()}`,
+        fetchWithAuth,
+      });
+      setAlmForm((prev) => ({ ...prev, photo: uploaded.url || uploaded.viewUrl }));
+      showToast('Pas foto Dewan Pembina berhasil diunggah', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Gagal mengunggah pas foto Dewan Pembina.', 'error');
+    } finally {
+      setIsUploadingAlmPhoto(false);
+      e.target.value = '';
     }
   };
 
@@ -253,12 +279,16 @@ export const SupervisorsView: React.FC<SupervisorsViewProps> = ({ onNavigateTab 
     }
   };
 
-  const filteredSupervisors = supervisors.filter(
-    (s) =>
-      s.fullName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (s.roleOrTitle && s.roleOrTitle.toLowerCase().includes(searchQuery.toLowerCase())) ||
-      (s.originOrganization && s.originOrganization.toLowerCase().includes(searchQuery.toLowerCase()))
-  );
+  const filteredSupervisors = supervisors.filter((s) => {
+    const q = searchQuery.toLowerCase();
+    const roleText = (s.roleOrTitle || s.role || s.title || '').toLowerCase();
+    return (
+      s.fullName.toLowerCase().includes(q) ||
+      roleText.includes(q) ||
+      (s.originOrganization && s.originOrganization.toLowerCase().includes(q)) ||
+      (s.address && s.address.toLowerCase().includes(q))
+    );
+  });
 
   const getAlumniOrg = (a: Alumni): 'IPNU' | 'IPPNU' => {
     if (a.organization === 'IPNU' || a.organization === 'IPPNU') return a.organization;
@@ -293,8 +323,9 @@ export const SupervisorsView: React.FC<SupervisorsViewProps> = ({ onNavigateTab 
     setSupForm({
       fullName: '',
       gender: 'L',
-      roleOrTitle: 'Pembina PAC IPNU Dukun',
+      roleOrTitle: 'Dewan Pelindung PAC',
       originOrganization: 'MWC NU Dukun',
+      period: '',
       phone: '',
       address: '',
       notes: '',
@@ -308,8 +339,9 @@ export const SupervisorsView: React.FC<SupervisorsViewProps> = ({ onNavigateTab 
     setSupForm({
       fullName: s.fullName,
       gender: s.gender || 'L',
-      roleOrTitle: s.roleOrTitle || s.title || '',
+      roleOrTitle: s.roleOrTitle || s.role || s.title || '',
       originOrganization: s.originOrganization || 'MWC NU Dukun',
+      period: s.period || '',
       phone: s.phone || '',
       address: s.address || '',
       notes: s.notes || '',
@@ -320,12 +352,22 @@ export const SupervisorsView: React.FC<SupervisorsViewProps> = ({ onNavigateTab 
 
   const handleSaveSup = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isUploadingSupPhoto) return;
+    const cleanPayload = {
+      ...supForm,
+      fullName: supForm.fullName.trim(),
+      roleOrTitle: supForm.roleOrTitle.trim(),
+      originOrganization: supForm.originOrganization.trim(),
+      period: supForm.period.trim(),
+      phone: supForm.phone.trim(),
+      address: supForm.address.trim(),
+      notes: supForm.notes.trim(),
+      photo: supForm.photo.trim(),
+    };
     if (selectedSup) {
-      updateSupervisor(selectedSup.id, supForm);
-      showToast('Data Pembina berhasil diperbarui', 'success');
+      updateSupervisor(selectedSup.id, cleanPayload);
     } else {
-      addSupervisor(supForm);
-      showToast('Pembina baru berhasil ditambahkan', 'success');
+      addSupervisor(cleanPayload);
     }
     setIsSupModalOpen(false);
   };
@@ -368,12 +410,22 @@ export const SupervisorsView: React.FC<SupervisorsViewProps> = ({ onNavigateTab 
 
   const handleSaveAlm = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isUploadingAlmPhoto) return;
+    const cleanPayload = {
+      ...almForm,
+      fullName: almForm.fullName.trim(),
+      pastPosition: almForm.pastPosition.trim(),
+      period: almForm.period.trim(),
+      phone: almForm.phone.trim(),
+      address: almForm.address.trim(),
+      currentActivity: almForm.currentActivity.trim(),
+      notes: almForm.notes.trim(),
+      photo: almForm.photo.trim(),
+    };
     if (selectedAlm) {
-      updateAlumni(selectedAlm.id, almForm);
-      showToast('Data Majelis Alumni berhasil diperbarui', 'success');
+      updateAlumni(selectedAlm.id, cleanPayload);
     } else {
-      addAlumni(almForm);
-      showToast('Alumni baru berhasil dicatat', 'success');
+      addAlumni(cleanPayload);
     }
     setIsAlmModalOpen(false);
   };
@@ -893,9 +945,11 @@ export const SupervisorsView: React.FC<SupervisorsViewProps> = ({ onNavigateTab 
                 <div className="flex items-start gap-3">
                   {sup.photo ? (
                     <img
-                      src={sup.photo}
+                      src={resolveImageUrl(sup.photo, LOCAL_FALLBACK_IMAGES.avatarDefault)}
                       alt={sup.fullName}
-                      className="w-12 h-14 rounded-xl object-cover border border-slate-200 shrink-0 shadow-2xs"
+                      referrerPolicy="no-referrer"
+                      onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.avatarDefault)}
+                      className="w-12 h-14 rounded-xl object-cover object-top border border-slate-200 shrink-0 shadow-2xs"
                     />
                   ) : (
                     <div className="w-12 h-14 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-800 font-bold text-sm shrink-0">
@@ -906,11 +960,18 @@ export const SupervisorsView: React.FC<SupervisorsViewProps> = ({ onNavigateTab 
                   <div className="flex-1 min-w-0">
                     <h3 className="font-bold text-slate-900 text-sm line-clamp-1">{sup.fullName}</h3>
                     <p className="text-xs text-emerald-700 font-semibold line-clamp-1">
-                      {sup.roleOrTitle || sup.title}
+                      {sup.roleOrTitle || sup.role || sup.title}
                     </p>
-                    <span className="inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600">
-                      {sup.originOrganization || 'MWC NU Dukun'}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1 mt-1">
+                      <span className="inline-block px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600">
+                        {sup.originOrganization || 'MWC NU Dukun'}
+                      </span>
+                      {sup.period && (
+                        <span className="inline-block px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                          {sup.period}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -1014,9 +1075,11 @@ export const SupervisorsView: React.FC<SupervisorsViewProps> = ({ onNavigateTab 
                 <div className="flex items-start gap-3">
                   {alm.photo ? (
                     <img
-                      src={alm.photo}
+                      src={resolveImageUrl(alm.photo, LOCAL_FALLBACK_IMAGES.avatarDefault)}
                       alt={alm.fullName}
-                      className="w-12 h-14 rounded-xl object-cover border border-slate-200 shrink-0 shadow-2xs"
+                      referrerPolicy="no-referrer"
+                      onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.avatarDefault)}
+                      className="w-12 h-14 rounded-xl object-cover object-top border border-slate-200 shrink-0 shadow-2xs"
                     />
                   ) : (
                     <div className="w-12 h-14 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-800 font-bold text-sm shrink-0">
@@ -1107,7 +1170,13 @@ export const SupervisorsView: React.FC<SupervisorsViewProps> = ({ onNavigateTab 
           <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center gap-3">
             {supForm.photo ? (
               <div className="relative group w-14 h-18 rounded-lg overflow-hidden border border-slate-300 bg-white shrink-0">
-                <img src={supForm.photo} alt="Preview" className="w-full h-full object-cover" />
+                <img
+                  src={resolveImageUrl(supForm.photo, LOCAL_FALLBACK_IMAGES.avatarDefault)}
+                  alt="Preview"
+                  referrerPolicy="no-referrer"
+                  onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.avatarDefault)}
+                  className="w-full h-full object-cover object-top"
+                />
                 <button
                   type="button"
                   onClick={() => setSupForm({ ...supForm, photo: '' })}
@@ -1132,11 +1201,12 @@ export const SupervisorsView: React.FC<SupervisorsViewProps> = ({ onNavigateTab 
               />
               <button
                 type="button"
+                disabled={isUploadingSupPhoto}
                 onClick={() => supPhotoInputRef.current?.click()}
-                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
                 <Upload className="w-3.5 h-3.5" />
-                <span>Upload Pas Foto Pelindung</span>
+                <span>{isUploadingSupPhoto ? 'Mengunggah...' : 'Upload Pas Foto Pelindung'}</span>
               </button>
               <input
                 type="url"
@@ -1206,6 +1276,19 @@ export const SupervisorsView: React.FC<SupervisorsViewProps> = ({ onNavigateTab 
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
               />
             </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Periode / Masa Khidmat (Opsional)
+              </label>
+              <input
+                type="text"
+                value={supForm.period}
+                onChange={(e) => setSupForm({ ...supForm, period: e.target.value })}
+                placeholder="Kosongkan untuk mengikuti periode aktif website, atau isi misal: 2025 - 2027"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
           </div>
 
           <div>
@@ -1229,7 +1312,8 @@ export const SupervisorsView: React.FC<SupervisorsViewProps> = ({ onNavigateTab 
             </button>
             <button
               type="submit"
-              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+              disabled={isUploadingSupPhoto}
+              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs cursor-pointer"
             >
               {selectedSup ? 'Simpan Perubahan' : 'Tambah Pelindung'}
             </button>
@@ -1249,7 +1333,13 @@ export const SupervisorsView: React.FC<SupervisorsViewProps> = ({ onNavigateTab 
           <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center gap-3">
             {almForm.photo ? (
               <div className="relative group w-14 h-18 rounded-lg overflow-hidden border border-slate-300 bg-white shrink-0">
-                <img src={almForm.photo} alt="Preview" className="w-full h-full object-cover" />
+                <img
+                  src={resolveImageUrl(almForm.photo, LOCAL_FALLBACK_IMAGES.avatarDefault)}
+                  alt="Preview"
+                  referrerPolicy="no-referrer"
+                  onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.avatarDefault)}
+                  className="w-full h-full object-cover object-top"
+                />
                 <button
                   type="button"
                   onClick={() => setAlmForm({ ...almForm, photo: '' })}
@@ -1274,11 +1364,12 @@ export const SupervisorsView: React.FC<SupervisorsViewProps> = ({ onNavigateTab 
               />
               <button
                 type="button"
+                disabled={isUploadingAlmPhoto}
                 onClick={() => almPhotoInputRef.current?.click()}
-                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
                 <Upload className="w-3.5 h-3.5" />
-                <span>Upload Pas Foto Alumni</span>
+                <span>{isUploadingAlmPhoto ? 'Mengunggah...' : 'Upload Pas Foto Alumni'}</span>
               </button>
               <input
                 type="url"
@@ -1398,7 +1489,8 @@ export const SupervisorsView: React.FC<SupervisorsViewProps> = ({ onNavigateTab 
             </button>
             <button
               type="submit"
-              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+              disabled={isUploadingAlmPhoto}
+              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs cursor-pointer"
             >
               {selectedAlm ? 'Simpan Perubahan' : 'Tambah Alumni'}
             </button>
