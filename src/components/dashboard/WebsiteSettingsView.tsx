@@ -83,7 +83,7 @@ export const WebsiteSettingsView: React.FC = () => {
       pacOfficers: settings.dashboardMenuLabels?.pacOfficers || 'Database Pengurus PAC',
       branches: settings.dashboardMenuLabels?.branches || 'Database Ranting & PK',
       members: settings.dashboardMenuLabels?.members || 'Database Anggota',
-      supervisors: settings.dashboardMenuLabels?.supervisors || 'Pelindung & Pembina',
+      supervisors: settings.dashboardMenuLabels?.supervisors || 'Pelindung, Pembina & Estafet',
       spDocuments: settings.dashboardMenuLabels?.spDocuments || 'Database & Upload SP',
       activities: settings.dashboardMenuLabels?.activities || 'Berita & Kegiatan',
       scoring: settings.dashboardMenuLabels?.scoring || 'Statistik & Penilaian',

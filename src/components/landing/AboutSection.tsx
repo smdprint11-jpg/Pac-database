@@ -17,6 +17,7 @@ import {
   LOCAL_FALLBACK_IMAGES,
   resolveImageUrl,
 } from '../../utils/rbac';
+import { getSyncedEstafetLeaders } from '../../utils/leadershipSync';
 import { ProfileDetailData, ProfileDetailModal } from './ProfileDetailModal';
 import { FadeUp } from '../common/MotionPrimitives';
 
@@ -81,66 +82,10 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
       : `Masa Khidmat ${settings.period}`
     : 'Masa Khidmat 2024 - 2026';
 
-  const pacOfficers = useMemo(() => officers.filter((o) => !o.unitId), [officers]);
-
-  const ketuaIpnuOfficer = useMemo(
-    () =>
-      pacOfficers.find(
-        (o) =>
-          o.organization === 'IPNU' &&
-          o.position.toLowerCase().includes('ketua') &&
-          !o.position.toLowerCase().includes('wakil')
-      ),
-    [pacOfficers]
+  const syncedLeaders = useMemo(
+    () => getSyncedEstafetLeaders(officers, settings),
+    [officers, settings]
   );
-
-  const ketuaIppnuOfficer = useMemo(
-    () =>
-      pacOfficers.find(
-        (o) =>
-          o.organization === 'IPPNU' &&
-          o.position.toLowerCase().includes('ketua') &&
-          !o.position.toLowerCase().includes('wakil')
-      ),
-    [pacOfficers]
-  );
-
-  const syncedLeaders = useMemo(() => {
-    const base = settings.historicalLeaders || [];
-    return base.map((leader) => {
-      if (leader.status === 'Aktif' && leader.organization === 'IPNU' && ketuaIpnuOfficer) {
-        return {
-          ...leader,
-          name: ketuaIpnuOfficer.fullName,
-          photo: ketuaIpnuOfficer.photoUrl || ketuaIpnuOfficer.avatar || leader.photo,
-          period: ketuaIpnuOfficer.period || leader.period,
-          phone: ketuaIpnuOfficer.phone,
-          email: ketuaIpnuOfficer.email,
-          nia: ketuaIpnuOfficer.nia,
-          bio: ketuaIpnuOfficer.bio || leader.visionOrQuote,
-        };
-      }
-      if (leader.status === 'Aktif' && leader.organization === 'IPPNU' && ketuaIppnuOfficer) {
-        return {
-          ...leader,
-          name: ketuaIppnuOfficer.fullName,
-          photo: ketuaIppnuOfficer.photoUrl || ketuaIppnuOfficer.avatar || leader.photo,
-          period: ketuaIppnuOfficer.period || leader.period,
-          phone: ketuaIppnuOfficer.phone,
-          email: ketuaIppnuOfficer.email,
-          nia: ketuaIppnuOfficer.nia,
-          bio: ketuaIppnuOfficer.bio || leader.visionOrQuote,
-        };
-      }
-      return {
-        ...leader,
-        phone: undefined,
-        email: undefined,
-        nia: undefined,
-        bio: leader.visionOrQuote,
-      };
-    });
-  }, [ketuaIpnuOfficer, ketuaIppnuOfficer, settings.historicalLeaders]);
 
   const unifiedPatrons = useMemo(
     () => [

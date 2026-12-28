@@ -2096,7 +2096,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Settings & CMS (with bidirectional sync to PAC Officers when slider or historicalLeaders are edited)
   const updateSettings = (newSettings: Partial<WebsiteSettings>) => {
-    if (!ensureMutationAllowed('edit', 'settings')) return;
+    const isEstafetOnlyUpdate =
+      Object.keys(newSettings).length === 1 && newSettings.historicalLeaders !== undefined;
+    if (!ensureMutationAllowed('edit', isEstafetOnlyUpdate ? 'supervisors' : 'settings')) return;
     setSettings((prev) => {
       const merged = { ...prev, ...newSettings };
       if (newSettings.history !== undefined && newSettings.historyText === undefined) {
@@ -2128,8 +2130,37 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         merged.siteTitle = incomingTitle;
         merged.siteName = incomingTitle;
       }
+
+      if (newSettings.period !== undefined && !newSettings.historicalLeaders) {
+        const cleanNextPeriod = newSettings.period.replace(/^masa\s+khidmat\s*/i, '').trim();
+        if (cleanNextPeriod && Array.isArray(merged.historicalLeaders)) {
+          merged.historicalLeaders = merged.historicalLeaders.map((item) =>
+            item.status === 'Aktif' ? { ...item, period: cleanNextPeriod } : item
+          );
+        }
+      }
       return merged;
     });
+
+    // If settings.period changed, keep active PAC Ketua officers' period synced automatically
+    if (newSettings.period !== undefined && !newSettings.historicalLeaders) {
+      const cleanNextPeriod = newSettings.period.replace(/^masa\s+khidmat\s*/i, '').trim();
+      if (cleanNextPeriod) {
+        setOfficers((prevOfficers) =>
+          prevOfficers.map((o) => {
+            if (
+              !o.unitId &&
+              o.status !== 'Demisioner' &&
+              o.position.toLowerCase().includes('ketua') &&
+              !o.position.toLowerCase().includes('wakil')
+            ) {
+              return normalizeOfficer({ ...o, period: cleanNextPeriod });
+            }
+            return o;
+          })
+        );
+      }
+    }
 
     // If historicalLeaders (Ketua PAC IPNU / IPPNU) was updated in CMS, sync with PAC officers
     if (newSettings.historicalLeaders) {
@@ -2142,7 +2173,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
       setOfficers((prevOfficers) =>
         prevOfficers.map((o) => {
-          if (!o.unitId && o.position.toLowerCase().includes('ketua')) {
+          if (!o.unitId && o.position.toLowerCase().includes('ketua') && !o.position.toLowerCase().includes('wakil')) {
             if (o.organization === 'IPNU' && activeIpnu) {
               return normalizeOfficer({
                 ...o,
@@ -2508,41 +2539,46 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     setSettings((prev) => {
       // Sync settings.historicalLeaders if this PAC officer is Ketua IPNU or Ketua IPPNU
-      let nextLeaders = [...(prev.historicalLeaders || [])];
+      const rawLeaders = [...(prev.historicalLeaders || [])];
       const isMainKetua =
         officer.position.toLowerCase().includes('ketua') &&
         !officer.position.toLowerCase().includes('wakil');
 
+      const cleanSettingsPeriod = (prev.period || '').replace(/^masa\s+khidmat\s*/i, '').trim();
+
       if (!isDeleted && isMainKetua) {
-        const activeIdx = nextLeaders.findIndex(
+        const existingActive = rawLeaders.find(
           (l) => l.organization === org && l.status === 'Aktif'
         );
-        if (activeIdx !== -1) {
-          nextLeaders[activeIdx] = {
-            ...nextLeaders[activeIdx],
-            name: officer.fullName,
-            period: officer.period || nextLeaders[activeIdx].period,
-            photo: photo || nextLeaders[activeIdx].photo,
-            visionOrQuote: quote || nextLeaders[activeIdx].visionOrQuote,
-          };
-        } else {
-          nextLeaders.unshift({
-            id: `hl-${officer.id}`,
-            name: officer.fullName,
-            period: officer.period || prev.period || '2024 - 2026',
-            organization: org,
-            photo,
-            visionOrQuote: quote,
-            status: 'Aktif',
-            originUnit: `PAC ${org} Dukun`,
-          });
-        }
+        const withoutDuplicateActive = rawLeaders.filter(
+          (l) => !(l.organization === org && l.status === 'Aktif')
+        );
+        const updatedActive = existingActive
+          ? {
+              ...existingActive,
+              name: officer.fullName,
+              period: cleanSettingsPeriod || officer.period || existingActive.period,
+              photo: photo || existingActive.photo,
+              visionOrQuote: quote || existingActive.visionOrQuote,
+            }
+          : {
+              id: `hl-${officer.id}`,
+              name: officer.fullName,
+              period: cleanSettingsPeriod || officer.period || '2024 - 2026',
+              organization: org,
+              photo,
+              visionOrQuote: quote,
+              status: 'Aktif' as const,
+              originUnit: `PAC ${org} Dukun`,
+            };
+
+        return {
+          ...prev,
+          historicalLeaders: [updatedActive, ...withoutDuplicateActive],
+        };
       }
 
-      return {
-        ...prev,
-        historicalLeaders: nextLeaders,
-      };
+      return prev;
     });
   };
 

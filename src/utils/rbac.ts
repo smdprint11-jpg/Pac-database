@@ -112,9 +112,9 @@ export const DASHBOARD_TABS: DashboardTabMeta[] = [
   },
   {
     id: 'supervisors',
-    label: 'Pelindung & Pembina',
+    label: 'Pelindung, Pembina & Estafet',
     category: 'administrasi',
-    description: 'Dewan Pelindung PAC & Majelis Alumni',
+    description: 'Dewan Pelindung, Majelis Alumni & Estafet Ketua PAC',
     adminOnly: true,
   },
   {

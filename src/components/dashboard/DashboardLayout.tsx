@@ -219,7 +219,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
     },
     {
       id: 'supervisors',
-      label: menuLabels.supervisors || 'Pelindung & Pembina',
+      label: menuLabels.supervisors || 'Pelindung, Pembina & Estafet',
       icon: <Award className="w-4 h-4" />,
     },
     {
@@ -298,7 +298,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
       case 'activities':
         return <ActivitiesView />;
       case 'supervisors':
-        return isAdmin ? <SupervisorsView /> : <BranchOverview onNavigateTab={handleSelectTab} />;
+        return isAdmin ? (
+          <SupervisorsView onNavigateTab={handleSelectTab} />
+        ) : (
+          <BranchOverview onNavigateTab={handleSelectTab} />
+        );
       case 'scoring-config':
         return <ScoringConfigView onNavigateTab={handleSelectTab} />;
       case 'user-management':

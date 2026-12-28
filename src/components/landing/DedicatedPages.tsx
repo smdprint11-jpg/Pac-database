@@ -26,6 +26,11 @@ import {
   LOCAL_FALLBACK_IMAGES,
   resolveImageUrl,
 } from '../../utils/rbac';
+import {
+  findActivePacKetua,
+  getSyncedEstafetLeaders,
+  normalizeActivePeriod,
+} from '../../utils/leadershipSync';
 
 interface DedicatedPageProps {
   onBackHome: () => void;
@@ -108,22 +113,18 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
     quote?: string;
     achievements?: string[];
   } | null>(null);
-  const historicalLeaders = settings.historicalLeaders || [];
+  const historicalLeaders = getSyncedEstafetLeaders(officers, settings);
   const titles = settings.sectionTitles || {};
   const cleanPeriod = settings.period
     ? settings.period.toLowerCase().includes('masa khidmat')
       ? settings.period
       : `Masa Khidmat ${settings.period}`
     : 'Masa Khidmat 2024 - 2026';
+  const compactActivePeriod = normalizeActivePeriod(settings.period);
 
-  // Ambil Data Ketua PAC IPNU & Ketua PAC IPPNU dari database Pengurus PAC + Historical Leaders
-  const pacOfficers = officers.filter((o) => !o.unitId);
-  const ketuaIpnuOfficer = pacOfficers.find(
-    (o) => o.organization === 'IPNU' && o.position.toLowerCase().includes('ketua')
-  );
-  const ketuaIppnuOfficer = pacOfficers.find(
-    (o) => o.organization === 'IPPNU' && o.position.toLowerCase().includes('ketua')
-  );
+  // Ambil Data Ketua PAC IPNU & Ketua PAC IPPNU dari database Pengurus PAC + Estafet Ketua Tersinkron
+  const ketuaIpnuOfficer = findActivePacKetua(officers, 'IPNU');
+  const ketuaIppnuOfficer = findActivePacKetua(officers, 'IPPNU');
 
   const activeLeaderIpnu = historicalLeaders.find(
     (l) => l.organization === 'IPNU' && l.status === 'Aktif'
@@ -144,7 +145,7 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
         LOCAL_FALLBACK_IMAGES.avatarIpnu
       ),
       nia: ketuaIpnuOfficer?.nia || '13.07.05.2021.0001',
-      period: ketuaIpnuOfficer?.period || activeLeaderIpnu?.period || cleanPeriod,
+      period: compactActivePeriod || ketuaIpnuOfficer?.period || activeLeaderIpnu?.period || cleanPeriod,
       originUnit: activeLeaderIpnu?.originUnit || 'PR IPNU Dukun',
       phone: ketuaIpnuOfficer?.phone || settings.phone || '0812-3456-7890',
       email: ketuaIpnuOfficer?.email || settings.email || 'pacipnudukun@gmail.com',
@@ -168,7 +169,7 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
         LOCAL_FALLBACK_IMAGES.avatarIppnu
       ),
       nia: ketuaIppnuOfficer?.nia || '23.07.05.2021.0002',
-      period: ketuaIppnuOfficer?.period || activeLeaderIppnu?.period || cleanPeriod,
+      period: compactActivePeriod || ketuaIppnuOfficer?.period || activeLeaderIppnu?.period || cleanPeriod,
       originUnit: activeLeaderIppnu?.originUnit || 'PR IPPNU Sumber',
       phone: ketuaIppnuOfficer?.phone || settings.phone || '0812-3456-7891',
       email: ketuaIppnuOfficer?.email || settings.email || 'pacippnudukun@gmail.com',
