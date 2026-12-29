@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { CompletenessWeights, OrganizationType } from '../../types';
-import { getGradeBadgeColor, getActiveStatusBadge } from '../../utils/scoring';
+import { DEFAULT_WEIGHTS, getGradeBadgeColor, getActiveStatusBadge } from '../../utils/scoring';
 import {
   getRecordUnitKey,
   getUserScopeId,
@@ -56,7 +56,11 @@ export const ScoringConfigView: React.FC<ScoringConfigViewProps> = ({ onNavigate
       : []
     : spDocuments;
 
-  const [formWeights, setFormWeights] = useState<CompletenessWeights>({ ...weights });
+  const [formWeights, setFormWeights] = useState<CompletenessWeights>({
+    ...DEFAULT_WEIGHTS,
+    ...weights,
+    socialMedia: weights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10,
+  });
   const [isQuickSpModalOpen, setIsQuickSpModalOpen] = useState(false);
   const [spUploadForm, setSpUploadForm] = useState({
     spNumber: `SP/${Math.floor(100 + Math.random() * 900)}/PC-IPNU/2026`,
@@ -123,7 +127,8 @@ export const ScoringConfigView: React.FC<ScoringConfigViewProps> = ({ onNavigate
     Number(formWeights.members) +
     Number(formWeights.sp) +
     Number(formWeights.activities) +
-    Number(formWeights.documentation);
+    Number(formWeights.documentation) +
+    Number(formWeights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10);
 
   const isValidTotal = totalWeights === 100;
 
@@ -144,19 +149,13 @@ export const ScoringConfigView: React.FC<ScoringConfigViewProps> = ({ onNavigate
       sp: Number(formWeights.sp),
       activities: Number(formWeights.activities),
       documentation: Number(formWeights.documentation),
+      socialMedia: Number(formWeights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10),
     });
   };
 
   const handleResetDefault = () => {
     if (!isPacAdmin) return;
-    setFormWeights({
-      profile: 10,
-      officers: 20,
-      members: 25,
-      sp: 20,
-      activities: 15,
-      documentation: 10,
-    });
+    setFormWeights({ ...DEFAULT_WEIGHTS });
   };
 
   const sortedUnits = [...scopedUnits].sort((a, b) => b.completenessScore - a.completenessScore);
@@ -283,7 +282,7 @@ export const ScoringConfigView: React.FC<ScoringConfigViewProps> = ({ onNavigate
         <div>
           <span className="font-bold">Prinsip Tata Kelola: </span>
           <span className="text-emerald-900/90">
-            Persentase Kelengkapan Database dihitung otomatis dari 6 indikator (termasuk Upload SP). Unggah berkas SP terbaru agar skor pangkalan meningkat.
+            Persentase Kelengkapan Database dihitung otomatis dari 7 indikator (termasuk Upload SP &amp; Media Sosial). Unggah berkas SP dan lengkapi sosmed agar skor pangkalan meningkat.
           </span>
         </div>
       </div>
@@ -295,7 +294,7 @@ export const ScoringConfigView: React.FC<ScoringConfigViewProps> = ({ onNavigate
           <div className="flex items-center justify-between pb-3 border-b border-slate-100">
             <div className="flex items-center gap-2">
               <Sliders className="w-4 h-4 text-emerald-600" />
-              <h3 className="text-sm font-bold text-slate-800">Bobot 6 Indikator Penilaian</h3>
+              <h3 className="text-sm font-bold text-slate-800">Bobot 7 Indikator Penilaian</h3>
             </div>
             <div
               className={`px-3 py-1 rounded-full text-xs font-mono font-bold ${
@@ -420,6 +419,29 @@ export const ScoringConfigView: React.FC<ScoringConfigViewProps> = ({ onNavigate
                 value={formWeights.documentation}
                 onChange={(e) =>
                   setFormWeights({ ...formWeights, documentation: Number(e.target.value) })
+                }
+                className={`w-full accent-emerald-600 ${
+                  isPacAdmin ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
+                }`}
+              />
+            </div>
+
+            <div>
+              <div className="flex justify-between mb-1 font-semibold text-slate-700">
+                <span>7. Media Sosial (IG, FB, YT, TikTok)</span>
+                <span className="font-mono text-emerald-700">
+                  {Number(formWeights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="50"
+                step="5"
+                disabled={!isPacAdmin}
+                value={Number(formWeights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10)}
+                onChange={(e) =>
+                  setFormWeights({ ...formWeights, socialMedia: Number(e.target.value) })
                 }
                 className={`w-full accent-emerald-600 ${
                   isPacAdmin ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -134,7 +134,10 @@ export const BeritaDedicatedPage: React.FC<BeritaDedicatedPageProps> = ({
 
     if (typeof window !== 'undefined' && key) {
       const slugKey = slugifyIdentifier(key) || encodeURIComponent(key);
-      window.history.replaceState(null, '', `#berita/${slugKey}`);
+      if (window.location.hash !== `#berita/${slugKey}`) {
+        window.history.pushState({ beritaDetail: slugKey }, '', `#berita/${slugKey}`);
+        pushedHistoryRef.current = true;
+      }
     }
 
     try {
@@ -159,11 +162,24 @@ export const BeritaDedicatedPage: React.FC<BeritaDedicatedPageProps> = ({
     }
   };
 
-  const closeArticle = () => {
+  const pushedHistoryRef = useRef(false);
+
+  const resetArticleState = () => {
     setActiveArticle(null);
     setReaderError(null);
     if (onClearDetailId) onClearDetailId();
-    if (typeof window !== 'undefined') {
+  };
+
+  const closeArticle = () => {
+    const shouldPop =
+      pushedHistoryRef.current &&
+      typeof window !== 'undefined' &&
+      window.location.hash.startsWith('#berita/');
+    pushedHistoryRef.current = false;
+    resetArticleState();
+    if (shouldPop) {
+      window.history.back();
+    } else if (typeof window !== 'undefined') {
       window.history.replaceState(null, '', '#berita');
     }
   };
@@ -171,9 +187,33 @@ export const BeritaDedicatedPage: React.FC<BeritaDedicatedPageProps> = ({
   useEffect(() => {
     if (initialDetailId) {
       openArticle(initialDetailId);
+    } else if (
+      activeArticle &&
+      typeof window !== 'undefined' &&
+      !window.location.hash.startsWith('#berita/')
+    ) {
+      pushedHistoryRef.current = false;
+      resetArticleState();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialDetailId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onHistoryBack = () => {
+      if (activeArticle && !window.location.hash.startsWith('#berita/')) {
+        pushedHistoryRef.current = false;
+        resetArticleState();
+      }
+    };
+    window.addEventListener('popstate', onHistoryBack);
+    window.addEventListener('hashchange', onHistoryBack);
+    return () => {
+      window.removeEventListener('popstate', onHistoryBack);
+      window.removeEventListener('hashchange', onHistoryBack);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeArticle]);
 
   const pageTitle =
     settings.navMenuLabels?.kegiatan ||
@@ -878,7 +918,10 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
 
     if (typeof window !== 'undefined' && key) {
       const slugKey = slugifyIdentifier(key) || encodeURIComponent(key);
-      window.history.replaceState(null, '', `#pengurus/${slugKey}`);
+      if (window.location.hash !== `#pengurus/${slugKey}`) {
+        window.history.pushState({ pengurusDetail: slugKey }, '', `#pengurus/${slugKey}`);
+        pushedHistoryRef.current = true;
+      }
     }
 
     try {
@@ -904,13 +947,26 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
     }
   };
 
-  const closeOfficerDetail = () => {
+  const pushedHistoryRef = useRef(false);
+
+  const resetOfficerState = () => {
     setIsDetailOpen(false);
     setSelectedOfficer(null);
     setFetchedOfficer(null);
     setDetailError(null);
     if (onClearDetailId) onClearDetailId();
-    if (typeof window !== 'undefined') {
+  };
+
+  const closeOfficerDetail = () => {
+    const shouldPop =
+      pushedHistoryRef.current &&
+      typeof window !== 'undefined' &&
+      window.location.hash.startsWith('#pengurus/');
+    pushedHistoryRef.current = false;
+    resetOfficerState();
+    if (shouldPop) {
+      window.history.back();
+    } else if (typeof window !== 'undefined') {
       window.history.replaceState(null, '', '#pengurus');
     }
   };
@@ -918,9 +974,33 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
   useEffect(() => {
     if (initialDetailId) {
       openOfficerDetail(initialDetailId);
+    } else if (
+      isDetailOpen &&
+      typeof window !== 'undefined' &&
+      !window.location.hash.startsWith('#pengurus/')
+    ) {
+      pushedHistoryRef.current = false;
+      resetOfficerState();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialDetailId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onHistoryBack = () => {
+      if (isDetailOpen && !window.location.hash.startsWith('#pengurus/')) {
+        pushedHistoryRef.current = false;
+        resetOfficerState();
+      }
+    };
+    window.addEventListener('popstate', onHistoryBack);
+    window.addEventListener('hashchange', onHistoryBack);
+    return () => {
+      window.removeEventListener('popstate', onHistoryBack);
+      window.removeEventListener('hashchange', onHistoryBack);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDetailOpen]);
 
   const liveOfficer = fetchedOfficer || selectedOfficer;
   const pageTitle =

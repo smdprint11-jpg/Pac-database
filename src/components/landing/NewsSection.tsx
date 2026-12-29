@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { Activity } from '../../types';
@@ -91,7 +91,8 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
     if (typeof window !== 'undefined' && key) {
       const slugKey = slugifyIdentifier(key) || encodeURIComponent(key);
       if (window.location.hash !== `#kegiatan/${slugKey}`) {
-        window.history.replaceState(null, '', `#kegiatan/${slugKey}`);
+        window.history.pushState({ newsDetail: slugKey }, '', `#kegiatan/${slugKey}`);
+        pushedHistoryRef.current = true;
       }
     }
 
@@ -117,12 +118,25 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
     }
   };
 
-  const closeArticleDetail = () => {
+  const pushedHistoryRef = useRef(false);
+
+  const resetArticleDetailState = () => {
     setIsReaderOpen(false);
     setActiveArticle(null);
     setReaderError(null);
     if (onClearDetailId) onClearDetailId();
-    if (typeof window !== 'undefined' && window.location.hash.startsWith('#kegiatan/')) {
+  };
+
+  const closeArticleDetail = () => {
+    const shouldPop =
+      pushedHistoryRef.current &&
+      typeof window !== 'undefined' &&
+      window.location.hash.startsWith('#kegiatan/');
+    pushedHistoryRef.current = false;
+    resetArticleDetailState();
+    if (shouldPop) {
+      window.history.back();
+    } else if (typeof window !== 'undefined' && window.location.hash.startsWith('#kegiatan/')) {
       window.history.replaceState(null, '', '#kegiatan');
     }
   };
@@ -131,9 +145,33 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
     if (initialDetailId) {
       setContentMode('berita');
       openArticleDetail(initialDetailId);
+    } else if (
+      isReaderOpen &&
+      typeof window !== 'undefined' &&
+      !window.location.hash.startsWith('#kegiatan/')
+    ) {
+      pushedHistoryRef.current = false;
+      resetArticleDetailState();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialDetailId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onHistoryBack = () => {
+      if (isReaderOpen && !window.location.hash.startsWith('#kegiatan/')) {
+        pushedHistoryRef.current = false;
+        resetArticleDetailState();
+      }
+    };
+    window.addEventListener('popstate', onHistoryBack);
+    window.addEventListener('hashchange', onHistoryBack);
+    return () => {
+      window.removeEventListener('popstate', onHistoryBack);
+      window.removeEventListener('hashchange', onHistoryBack);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isReaderOpen]);
 
   const published = useMemo(
     () => activities.filter((a) => a.publicationStatus !== 'DRAFT'),

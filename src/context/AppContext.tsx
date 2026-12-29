@@ -1740,6 +1740,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             documentedActivitiesCount: unitActs.filter(
               (a) => (a.photos && a.photos.length > 0) || !!a.imageUrl || !!a.coverImage
             ).length,
+            socialLinks: u.socialLinks,
           },
           weights
         );
@@ -1813,6 +1814,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             documentedActivitiesCount: unitActs.filter(
               (a) => (a.photos && a.photos.length > 0) || !!a.imageUrl || !!a.coverImage
             ).length,
+            socialLinks: u.socialLinks,
           },
           weights
         );
@@ -2422,6 +2424,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         spIppnuStatus: unitData.spIppnuStatus,
         activitiesCount: unitData.activitiesCount || 0,
         hasDocumentation: (unitData.activitiesCount || 0) > 0,
+        socialLinks: unitData.socialLinks,
       },
       weights
     );
@@ -2477,6 +2480,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               activitiesCount: merged.activitiesCount,
               hasDocumentation: documentedActivitiesCount > 0 || merged.activitiesCount > 0,
               documentedActivitiesCount,
+              socialLinks: merged.socialLinks,
             },
             weights
           );

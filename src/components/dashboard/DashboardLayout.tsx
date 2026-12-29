@@ -101,7 +101,59 @@ import {
   ShieldAlert,
   RefreshCw,
   AlertTriangle,
+  ArrowLeft,
 } from 'lucide-react';
+
+const DASHBOARD_TAB_KEY = 'pac_nu_dashboard_tab';
+const VALID_DASHBOARD_TABS = new Set([
+  'dashboard',
+  'pac-officers',
+  'branches',
+  'pk-units',
+  'members',
+  'supervisors',
+  'sp',
+  'activities',
+  'scoring-config',
+  'user-management',
+  'settings',
+  'display-order',
+  'logs',
+]);
+
+const readDashboardTabFromUrl = (): string | null => {
+  if (typeof window === 'undefined') return null;
+  const hash = window.location.hash || '';
+  if (hash.startsWith('#dashboard/')) {
+    const raw = hash.slice('#dashboard/'.length).split(/[?#]/)[0].trim();
+    if (VALID_DASHBOARD_TABS.has(raw)) return raw;
+  }
+  const path = (window.location.pathname || '/').replace(/\/+$/, '');
+  if (path.startsWith('/dashboard/')) {
+    const raw = path.slice('/dashboard/'.length).split('/')[0].trim();
+    if (VALID_DASHBOARD_TABS.has(raw)) return raw;
+  }
+  if (hash === '#dashboard' || path === '/dashboard') return 'dashboard';
+  return null;
+};
+
+const readInitialDashboardTab = (): string => {
+  if (typeof window === 'undefined') return 'dashboard';
+  const fromUrl = readDashboardTabFromUrl();
+  if (fromUrl && fromUrl !== 'dashboard') return fromUrl;
+  try {
+    const stored = window.sessionStorage.getItem(DASHBOARD_TAB_KEY) || '';
+    if (stored && VALID_DASHBOARD_TABS.has(stored)) {
+      if (fromUrl === 'dashboard' && !window.location.hash.startsWith('#dashboard/')) {
+        return stored;
+      }
+      return stored;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return fromUrl || 'dashboard';
+};
 
 interface DashboardLayoutProps {
   onBackToLanding: () => void;
@@ -126,7 +178,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
     forceSyncFromServer,
   } = useApp();
 
-  const [currentTab, setCurrentTab] = useState<string>('dashboard');
+  const [currentTab, setCurrentTab] = useState<string>(readInitialDashboardTab);
   const [hoveredTabId, setHoveredTabId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -156,6 +208,41 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
   const isAdmin = isAdminRole(currentUser);
   const isBranchUser = isBranchRole(currentUser);
   const canSwitchAccount = isSuperAdmin(currentUser) || !!impersonatedBy;
+
+  // Keep sessionStorage & URL hash synced with currentTab so page reload retains exact tab
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.setItem(DASHBOARD_TAB_KEY, currentTab);
+    } catch {
+      // ignore storage errors
+    }
+    const targetHash = currentTab === 'dashboard' ? '#dashboard' : `#dashboard/${currentTab}`;
+    if (window.location.hash !== targetHash && (window.location.hash === '' || window.location.hash.startsWith('#dashboard'))) {
+      window.history.replaceState({ viewMode: 'dashboard', tab: currentTab }, '', targetHash);
+    }
+  }, [currentTab]);
+
+  // Listen to browser Back / Forward (mobile gesture / hardware back button) inside dashboard
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleHistorySync = () => {
+      const urlTab = readDashboardTabFromUrl();
+      if (!urlTab) return;
+      if (currentUser && !canAccessTab(currentUser, urlTab)) {
+        setCurrentTab('dashboard');
+        return;
+      }
+      setCurrentTab(urlTab);
+      setMobileSidebarOpen(false);
+    };
+    window.addEventListener('popstate', handleHistorySync);
+    window.addEventListener('hashchange', handleHistorySync);
+    return () => {
+      window.removeEventListener('popstate', handleHistorySync);
+      window.removeEventListener('hashchange', handleHistorySync);
+    };
+  }, [currentUser]);
 
   // Enforce strict RBAC redirect if non-admin attempts to open restricted tab
   useEffect(() => {
@@ -260,13 +347,20 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
   ].filter((item) => canAccessTab(currentUser, item.id));
 
   const handleSelectTab = (tabId: string) => {
-    if (!canAccessTab(currentUser, tabId)) {
-      setCurrentTab('dashboard');
-      setMobileSidebarOpen(false);
-      return;
-    }
-    setCurrentTab(tabId);
+    const safeNextTab = canAccessTab(currentUser, tabId) ? tabId : 'dashboard';
+    setCurrentTab(safeNextTab);
     setMobileSidebarOpen(false);
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.setItem(DASHBOARD_TAB_KEY, safeNextTab);
+      } catch {
+        // ignore storage errors
+      }
+      const nextHash = safeNextTab === 'dashboard' ? '#dashboard' : `#dashboard/${safeNextTab}`;
+      if (window.location.hash !== nextHash) {
+        window.history.pushState({ viewMode: 'dashboard', tab: safeNextTab }, '', nextHash);
+      }
+    }
     if (lenisRef.current) {
       lenisRef.current.scrollTo(0, { immediate: Boolean(prefersReduced) });
     } else if (mainScrollRef.current) {
@@ -274,6 +368,22 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
         top: 0,
         behavior: prefersReduced ? 'auto' : 'smooth',
       });
+    }
+  };
+
+  const handleMobileBack = () => {
+    if (currentTab !== 'dashboard') {
+      if (typeof window !== 'undefined' && window.history.length > 1) {
+        const beforeHash = window.location.hash;
+        window.history.back();
+        window.setTimeout(() => {
+          if (window.location.hash === beforeHash) {
+            handleSelectTab('dashboard');
+          }
+        }, 120);
+      } else {
+        handleSelectTab('dashboard');
+      }
     }
   };
 
@@ -514,6 +624,18 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
             >
               <Menu className="w-4 h-4" />
             </button>
+
+            {currentTab !== 'dashboard' && (
+              <button
+                type="button"
+                onClick={handleMobileBack}
+                className="lg:hidden glass-icon w-8 h-8 sm:w-9 sm:h-9 rounded-xl text-[#0F6B43] cursor-pointer shrink-0"
+                aria-label="Kembali"
+                title="Kembali"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+            )}
 
             <div className="lg:hidden shrink-0">
               {(() => {

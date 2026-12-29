@@ -3,7 +3,12 @@ import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { UnitOrganization, UnitType, ActiveStatus } from '../../types';
-import { getGradeBadgeColor, getActiveStatusBadge } from '../../utils/scoring';
+import {
+  getGradeBadgeColor,
+  getActiveStatusBadge,
+  normalizeSocialUrl,
+  countUnitSocialLinks,
+} from '../../utils/scoring';
 import {
   findUnitByIdentifier,
   getOfficerFallbackAvatar,
@@ -39,6 +44,10 @@ import {
   BarChart3,
   Layers,
   MessageCircle,
+  Instagram,
+  Facebook,
+  Youtube,
+  Share2,
 } from 'lucide-react';
 
 export const BranchesDirectoryView: React.FC = () => {
@@ -103,6 +112,12 @@ export const BranchesDirectoryView: React.FC = () => {
     membersCount: 20,
     officersCount: 12,
     activitiesCount: 3,
+    socialLinks: {
+      instagram: '',
+      facebook: '',
+      youtube: '',
+      tiktok: '',
+    },
   });
 
   const availableUnits = isBranchUser
@@ -150,6 +165,12 @@ export const BranchesDirectoryView: React.FC = () => {
       membersCount: 15,
       officersCount: 10,
       activitiesCount: 1,
+      socialLinks: {
+        instagram: '',
+        facebook: '',
+        youtube: '',
+        tiktok: '',
+      },
     });
     setIsAddModalOpen(true);
   };
@@ -191,21 +212,33 @@ export const BranchesDirectoryView: React.FC = () => {
       membersCount: unit.membersCount,
       officersCount: unit.officersCount,
       activitiesCount: unit.activitiesCount,
+      socialLinks: {
+        instagram: unit.socialLinks?.instagram || '',
+        facebook: unit.socialLinks?.facebook || '',
+        youtube: unit.socialLinks?.youtube || '',
+        tiktok: unit.socialLinks?.tiktok || '',
+      },
     });
     setIsAddModalOpen(true);
   };
 
   const handleSaveUnit = (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanedSocialLinks = {
+      instagram: normalizeSocialUrl('instagram', formUnit.socialLinks.instagram),
+      facebook: normalizeSocialUrl('facebook', formUnit.socialLinks.facebook),
+      youtube: normalizeSocialUrl('youtube', formUnit.socialLinks.youtube),
+      tiktok: normalizeSocialUrl('tiktok', formUnit.socialLinks.tiktok),
+    };
     if (selectedUnit) {
       if (isBranchUser && selectedUnit.id !== targetUnitId) return;
       const safePayload = isBranchUser
-        ? { ...formUnit, name: selectedUnit.name }
-        : formUnit;
+        ? { ...formUnit, name: selectedUnit.name, socialLinks: cleanedSocialLinks }
+        : { ...formUnit, socialLinks: cleanedSocialLinks };
       updateUnit(selectedUnit.id, safePayload);
     } else {
       if (!isAdmin) return;
-      addUnit(formUnit);
+      addUnit({ ...formUnit, socialLinks: cleanedSocialLinks });
     }
     setIsAddModalOpen(false);
   };
@@ -526,6 +559,79 @@ export const BranchesDirectoryView: React.FC = () => {
                     <span className="text-slate-800">{liveSelectedUnit.phoneLeader || '-'}</span>
                   </div>
                 </div>
+
+                {/* Media Sosial Resmi Unit */}
+                {(() => {
+                  const igUrl = normalizeSocialUrl('instagram', liveSelectedUnit.socialLinks?.instagram);
+                  const fbUrl = normalizeSocialUrl('facebook', liveSelectedUnit.socialLinks?.facebook);
+                  const ytUrl = normalizeSocialUrl('youtube', liveSelectedUnit.socialLinks?.youtube);
+                  const ttUrl = normalizeSocialUrl('tiktok', liveSelectedUnit.socialLinks?.tiktok);
+                  const filledCount = countUnitSocialLinks(liveSelectedUnit.socialLinks);
+                  return (
+                    <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-700 flex items-center gap-1.5">
+                          <Share2 className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>Media Sosial Resmi ({filledCount}/4)</span>
+                        </span>
+                        <span className="text-[10px] font-semibold text-emerald-700">
+                          Masuk nilai keaktifan unit
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {igUrl && (
+                          <a
+                            href={igUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-pink-700 hover:bg-pink-50 font-semibold text-[11px] transition"
+                          >
+                            <Instagram className="w-3.5 h-3.5" />
+                            <span>Instagram</span>
+                          </a>
+                        )}
+                        {fbUrl && (
+                          <a
+                            href={fbUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-blue-700 hover:bg-blue-50 font-semibold text-[11px] transition"
+                          >
+                            <Facebook className="w-3.5 h-3.5" />
+                            <span>Facebook</span>
+                          </a>
+                        )}
+                        {ytUrl && (
+                          <a
+                            href={ytUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-red-700 hover:bg-red-50 font-semibold text-[11px] transition"
+                          >
+                            <Youtube className="w-3.5 h-3.5" />
+                            <span>YouTube</span>
+                          </a>
+                        )}
+                        {ttUrl && (
+                          <a
+                            href={ttUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-800 hover:bg-slate-100 font-semibold text-[11px] transition"
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                            <span>TikTok</span>
+                          </a>
+                        )}
+                        {filledCount === 0 && (
+                          <span className="text-slate-400 italic text-[11px]">
+                            Belum ada akun media sosial yang ditambahkan.
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {liveSelectedUnit.historySummary && (
                   <div className="p-4 bg-emerald-50 rounded-xl border border-emerald-200 text-emerald-950">
@@ -958,6 +1064,92 @@ export const BranchesDirectoryView: React.FC = () => {
                 onChange={(e) => setFormUnit({ ...formUnit, leaderIppnu: e.target.value })}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
               />
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200/80 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
+                <Share2 className="w-3.5 h-3.5 text-emerald-700" />
+                <span>Media Sosial Resmi Ranting / PK</span>
+              </div>
+              <span className="text-[10px] font-semibold text-emerald-700">
+                {countUnitSocialLinks(formUnit.socialLinks)}/4 terisi · Masuk nilai keaktifan
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-700 mb-1">
+                  <Instagram className="w-3.5 h-3.5 text-pink-600" />
+                  <span>Instagram (IG)</span>
+                </label>
+                <input
+                  type="text"
+                  value={formUnit.socialLinks.instagram}
+                  onChange={(e) =>
+                    setFormUnit({
+                      ...formUnit,
+                      socialLinks: { ...formUnit.socialLinks, instagram: e.target.value },
+                    })
+                  }
+                  placeholder="@pr_ipnuippnu atau https://instagram.com/..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-700 mb-1">
+                  <Facebook className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Facebook (FB)</span>
+                </label>
+                <input
+                  type="text"
+                  value={formUnit.socialLinks.facebook}
+                  onChange={(e) =>
+                    setFormUnit({
+                      ...formUnit,
+                      socialLinks: { ...formUnit.socialLinks, facebook: e.target.value },
+                    })
+                  }
+                  placeholder="nama halaman atau https://facebook.com/..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-700 mb-1">
+                  <Youtube className="w-3.5 h-3.5 text-red-600" />
+                  <span>YouTube (YT)</span>
+                </label>
+                <input
+                  type="text"
+                  value={formUnit.socialLinks.youtube}
+                  onChange={(e) =>
+                    setFormUnit({
+                      ...formUnit,
+                      socialLinks: { ...formUnit.socialLinks, youtube: e.target.value },
+                    })
+                  }
+                  placeholder="@channel atau https://youtube.com/..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-700 mb-1">
+                  <Share2 className="w-3.5 h-3.5 text-slate-700" />
+                  <span>TikTok</span>
+                </label>
+                <input
+                  type="text"
+                  value={formUnit.socialLinks.tiktok}
+                  onChange={(e) =>
+                    setFormUnit({
+                      ...formUnit,
+                      socialLinks: { ...formUnit.socialLinks, tiktok: e.target.value },
+                    })
+                  }
+                  placeholder="@akun atau https://tiktok.com/@..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
             </div>
           </div>
 

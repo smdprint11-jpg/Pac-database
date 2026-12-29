@@ -60,10 +60,11 @@ export interface UserAccount {
 export interface CompletenessIndicators {
   profile: boolean;      // 10%
   officers: boolean;     // 20%
-  members: boolean;      // 25%
+  members: boolean;      // 20%
   sp: boolean;           // 20%
   activities: boolean;   // 15%
-  documentation: boolean;// 10%
+  documentation: boolean;// 5%
+  socialMedia?: boolean; // 10%
 }
 
 export interface CompletenessWeights {
@@ -73,6 +74,14 @@ export interface CompletenessWeights {
   sp: number;
   activities: number;
   documentation: number;
+  socialMedia?: number;
+}
+
+export interface UnitSocialLinks {
+  instagram?: string;
+  facebook?: string;
+  youtube?: string;
+  tiktok?: string;
 }
 
 export interface UnitOrganization {
@@ -101,6 +110,7 @@ export interface UnitOrganization {
   officersCount: number;
   activitiesCount: number;
   historySummary?: string;
+  socialLinks?: UnitSocialLinks;
   orderIndex?: number;
   displayOrder?: number;
 }

@@ -55,30 +55,142 @@ import { normalizeSectionOrder } from './utils/rbac';
 import { ScrollProgressBar, useLenisSmoothScroll } from './components/common/MotionPrimitives';
 
 const VIEW_MODE_KEY = 'pac_nu_view_mode';
+const DASHBOARD_TAB_KEY = 'pac_nu_dashboard_tab';
+
+const isDashboardLocation = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  const h = window.location.hash || '';
+  const p = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+  return (
+    h === '#dashboard' ||
+    h.startsWith('#dashboard/') ||
+    h === '#admin' ||
+    h === '#settings' ||
+    p === '/dashboard' ||
+    p.startsWith('/dashboard/')
+  );
+};
+
+const extractHashParam = (value: string, prefix: string): string | null => {
+  if (!value.startsWith(prefix)) return null;
+  const raw = value.slice(prefix.length).split(/[?#]/)[0].trim();
+  if (!raw) return null;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+};
+
+const resolveInitialPublicPage = (): PublicPageKey => {
+  if (typeof window === 'undefined') return 'home';
+  const hash = window.location.hash || '';
+  const path = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+  if (hash === '#profil-pac' || path === '/profil-pac') return 'profil-pac';
+  if (hash === '#pelindung-pembina' || path === '/pelindung-pembina') return 'pelindung-pembina';
+  if (hash === '#galeri' || path === '/galeri') return 'galeri';
+  if (
+    hash === '#pengurus' ||
+    hash.startsWith('#pengurus/') ||
+    path === '/pengurus' ||
+    path.startsWith('/pengurus/')
+  ) {
+    return 'pengurus';
+  }
+  if (
+    hash === '#berita' ||
+    hash.startsWith('#berita/') ||
+    hash.startsWith('#kegiatan/') ||
+    hash === '#kegiatan' ||
+    path === '/berita' ||
+    path.startsWith('/berita/') ||
+    path === '/kegiatan' ||
+    path.startsWith('/kegiatan/')
+  ) {
+    return 'berita';
+  }
+  return 'home';
+};
+
+const getPublicPageHash = (page: PublicPageKey): string => {
+  switch (page) {
+    case 'berita':
+      return '#berita';
+    case 'galeri':
+      return '#galeri';
+    case 'pengurus':
+      return '#pengurus';
+    case 'profil-pac':
+      return '#profil-pac';
+    case 'pelindung-pembina':
+      return '#pelindung-pembina';
+    case 'home':
+    default:
+      return '#beranda';
+  }
+};
 
 const MainApp: React.FC = () => {
   const { currentUser, isAuthChecking, authCheckStatus, retryAuthCheck, settings } = useApp();
-  const isDashboardDeepLink = (() => {
-    if (typeof window === 'undefined') return false;
-    const h = window.location.hash || '';
-    const p = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
-    return h === '#dashboard' || h === '#admin' || h === '#settings' || p === '/dashboard';
-  })();
+  const isDashboardDeepLink = isDashboardLocation();
   const [viewMode, setViewMode] = useState<'landing' | 'dashboard'>(() => {
     if (typeof window === 'undefined') return 'landing';
+    if (isDashboardLocation()) return 'dashboard';
+    const hash = window.location.hash || '';
+    const path = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+    const hasExplicitPublicRoute =
+      hash === '#profil-pac' ||
+      hash === '#pelindung-pembina' ||
+      hash === '#galeri' ||
+      hash === '#pengurus' ||
+      hash.startsWith('#pengurus/') ||
+      hash === '#berita' ||
+      hash.startsWith('#berita/') ||
+      hash === '#kegiatan' ||
+      hash.startsWith('#kegiatan/') ||
+      hash.startsWith('#ranting/') ||
+      hash.startsWith('#komisariat/') ||
+      hash === '#beranda' ||
+      path !== '/';
+    if (hasExplicitPublicRoute) return 'landing';
     try {
       return window.sessionStorage.getItem(VIEW_MODE_KEY) === 'dashboard' ? 'dashboard' : 'landing';
     } catch {
       return 'landing';
     }
   });
-  const [publicPage, setPublicPage] = useState<PublicPageKey>('home');
+  const [publicPage, setPublicPage] = useState<PublicPageKey>(resolveInitialPublicPage);
   const [isPageTransitioning, setIsPageTransitioning] = useState(false);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   const [isLoginTransitioning, setIsLoginTransitioning] = useState(false);
-  const [initialOfficerDetailId, setInitialOfficerDetailId] = useState<string | null>(null);
-  const [initialUnitDetailId, setInitialUnitDetailId] = useState<string | null>(null);
-  const [initialNewsDetailId, setInitialNewsDetailId] = useState<string | null>(null);
+  const [initialOfficerDetailId, setInitialOfficerDetailId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const h = window.location.hash || '';
+    const p = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+    return extractHashParam(h, '#pengurus/') || extractHashParam(p, '/pengurus/');
+  });
+  const [initialUnitDetailId, setInitialUnitDetailId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const h = window.location.hash || '';
+    const p = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+    return (
+      extractHashParam(h, '#ranting/') ||
+      extractHashParam(p, '/ranting/') ||
+      extractHashParam(h, '#komisariat/') ||
+      extractHashParam(p, '/komisariat/')
+    );
+  });
+  const [initialNewsDetailId, setInitialNewsDetailId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const h = window.location.hash || '';
+    const p = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+    return (
+      extractHashParam(h, '#kegiatan/') ||
+      extractHashParam(p, '/kegiatan/') ||
+      extractHashParam(h, '#berita/') ||
+      extractHashParam(p, '/berita/')
+    );
+  });
 
   // Smooth scrolling (Lenis + GSAP ScrollTrigger) active on public landing pages
   useLenisSmoothScroll(viewMode === 'landing');
@@ -109,7 +221,8 @@ const MainApp: React.FC = () => {
 
   const handleSmoothPageChange = (
     targetPage: PublicPageKey,
-    scrollSelector?: string
+    scrollSelector?: string,
+    skipHistoryPush?: boolean
   ) => {
     if (targetPage === publicPage && !scrollSelector) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -119,19 +232,16 @@ const MainApp: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
     setTimeout(() => {
       setPublicPage(targetPage);
-      if (typeof window !== 'undefined') {
-        if (targetPage === 'berita' && !window.location.hash.startsWith('#berita/')) {
-          window.history.replaceState(null, '', '#berita');
-        } else if (targetPage === 'galeri') {
-          window.history.replaceState(null, '', '#galeri');
-        } else if (targetPage === 'pengurus' && !window.location.hash.startsWith('#pengurus/')) {
-          window.history.replaceState(null, '', '#pengurus');
-        } else if (targetPage === 'profil-pac') {
-          window.history.replaceState(null, '', '#profil-pac');
-        } else if (targetPage === 'pelindung-pembina') {
-          window.history.replaceState(null, '', '#pelindung-pembina');
-        } else if (targetPage === 'home' && !scrollSelector) {
-          window.history.replaceState(null, '', '#beranda');
+      if (targetPage !== 'pengurus') setInitialOfficerDetailId(null);
+      if (targetPage !== 'berita') setInitialNewsDetailId(null);
+      if (targetPage !== 'home') setInitialUnitDetailId(null);
+      if (typeof window !== 'undefined' && !skipHistoryPush) {
+        const nextHash =
+          targetPage === 'home' && scrollSelector && scrollSelector.startsWith('#')
+            ? scrollSelector
+            : getPublicPageHash(targetPage);
+        if (window.location.hash !== nextHash) {
+          window.history.pushState({ viewMode: 'landing', publicPage: targetPage }, '', nextHash);
         }
       }
       setTimeout(() => {
@@ -145,39 +255,36 @@ const MainApp: React.FC = () => {
           }
         }
       }, 60);
-    }, 220);
+    }, 180);
   };
 
-  // Support both pathname (/pengurus/:id, /ranting/:id, /kegiatan/:id, /profil-pac, /pelindung-pembina)
-  // and hash (#pengurus/:id, #ranting/:id, #kegiatan/:id, #profil-pac, #pelindung-pembina, #login, #dashboard)
+  // Support both pathname (/pengurus/:id, /ranting/:id, /kegiatan/:id, /profil-pac, /pelindung-pembina, /dashboard/:tab)
+  // and hash (#pengurus/:id, #ranting/:id, #kegiatan/:id, #profil-pac, #pelindung-pembina, #login, #dashboard/:tab)
+  // plus clean browser Back / Forward support on mobile & desktop.
   useEffect(() => {
     const parseDeepLink = () => {
       const hash = window.location.hash || '';
       const path = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
 
-      const extractParam = (value: string, prefix: string) => {
-        if (!value.startsWith(prefix)) return null;
-        const raw = value.slice(prefix.length).split(/[?#]/)[0].trim();
-        if (!raw) return null;
-        try {
-          return decodeURIComponent(raw);
-        } catch {
-          return raw;
-        }
-      };
-
       const officerId =
-        extractParam(hash, '#pengurus/') || extractParam(path, '/pengurus/');
+        extractHashParam(hash, '#pengurus/') || extractHashParam(path, '/pengurus/');
       const unitId =
-        extractParam(hash, '#ranting/') ||
-        extractParam(path, '/ranting/') ||
-        extractParam(hash, '#komisariat/') ||
-        extractParam(path, '/komisariat/');
+        extractHashParam(hash, '#ranting/') ||
+        extractHashParam(path, '/ranting/') ||
+        extractHashParam(hash, '#komisariat/') ||
+        extractHashParam(path, '/komisariat/');
       const newsId =
-        extractParam(hash, '#kegiatan/') ||
-        extractParam(path, '/kegiatan/') ||
-        extractParam(hash, '#berita/') ||
-        extractParam(path, '/berita/');
+        extractHashParam(hash, '#kegiatan/') ||
+        extractHashParam(path, '/kegiatan/') ||
+        extractHashParam(hash, '#berita/') ||
+        extractHashParam(path, '/berita/');
+      const isDash =
+        hash === '#dashboard' ||
+        hash.startsWith('#dashboard/') ||
+        hash === '#admin' ||
+        hash === '#settings' ||
+        path === '/dashboard' ||
+        path.startsWith('/dashboard/');
 
       if (hash === '#login' || path === '/login') {
         if (!isAuthChecking && !currentUser) {
@@ -186,7 +293,7 @@ const MainApp: React.FC = () => {
           setIsLoginModalOpen(false);
           setViewMode('dashboard');
         }
-      } else if (hash === '#dashboard' || hash === '#admin' || hash === '#settings' || path === '/dashboard') {
+      } else if (isDash) {
         if (currentUser) {
           setIsLoginModalOpen(false);
           setViewMode('dashboard');
@@ -198,36 +305,68 @@ const MainApp: React.FC = () => {
           setIsLoginModalOpen(true);
         }
       } else if (hash === '#profil-pac' || path === '/profil-pac') {
+        setIsLoginModalOpen(false);
         setViewMode('landing');
-        handleSmoothPageChange('profil-pac');
+        setPublicPage('profil-pac');
+        setInitialOfficerDetailId(null);
+        setInitialNewsDetailId(null);
+        setInitialUnitDetailId(null);
       } else if (hash === '#pelindung-pembina' || path === '/pelindung-pembina') {
+        setIsLoginModalOpen(false);
         setViewMode('landing');
-        handleSmoothPageChange('pelindung-pembina');
+        setPublicPage('pelindung-pembina');
+        setInitialOfficerDetailId(null);
+        setInitialNewsDetailId(null);
+        setInitialUnitDetailId(null);
       } else if (hash === '#galeri' || path === '/galeri') {
+        setIsLoginModalOpen(false);
         setViewMode('landing');
         setPublicPage('galeri');
+        setInitialOfficerDetailId(null);
+        setInitialNewsDetailId(null);
+        setInitialUnitDetailId(null);
       } else if (officerId) {
+        setIsLoginModalOpen(false);
         setViewMode('landing');
         setPublicPage('pengurus');
         setInitialOfficerDetailId(officerId);
       } else if (hash === '#pengurus' || path === '/pengurus') {
+        setIsLoginModalOpen(false);
         setViewMode('landing');
         setPublicPage('pengurus');
+        setInitialOfficerDetailId(null);
       } else if (unitId) {
+        setIsLoginModalOpen(false);
         setViewMode('landing');
         setPublicPage('home');
         setInitialUnitDetailId(unitId);
       } else if (newsId) {
+        setIsLoginModalOpen(false);
         setViewMode('landing');
         setPublicPage('berita');
         setInitialNewsDetailId(newsId);
       } else if (hash === '#berita' || hash === '#kegiatan' || path === '/berita' || path === '/kegiatan') {
+        setIsLoginModalOpen(false);
         setViewMode('landing');
         setPublicPage('berita');
+        setInitialNewsDetailId(null);
+      } else if (
+        hash === '' ||
+        hash === '#beranda' ||
+        hash === '#ranting-pk' ||
+        hash === '#kontak' ||
+        hash === '#profil'
+      ) {
+        // Navigating back to Home / section anchor closes modal/subpage cleanly
+        setIsLoginModalOpen(false);
+        setViewMode('landing');
+        setPublicPage('home');
+        setInitialOfficerDetailId(null);
+        setInitialUnitDetailId(null);
+        setInitialNewsDetailId(null);
       }
     };
 
-    parseDeepLink();
     window.addEventListener('hashchange', parseDeepLink);
     window.addEventListener('popstate', parseDeepLink);
     return () => {
@@ -236,12 +375,18 @@ const MainApp: React.FC = () => {
     };
   }, [currentUser, isAuthChecking, authCheckStatus]);
 
-  // Persist non-sensitive UI viewMode preference so reload stays in dashboard when logged in
+  // Persist non-sensitive UI viewMode preference & hash so reload stays on current dashboard/page
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
       if (currentUser && viewMode === 'dashboard') {
         window.sessionStorage.setItem(VIEW_MODE_KEY, 'dashboard');
+        const currentHash = window.location.hash || '';
+        if (currentHash !== '#dashboard' && !currentHash.startsWith('#dashboard/')) {
+          const savedTab = window.sessionStorage.getItem(DASHBOARD_TAB_KEY) || 'dashboard';
+          const nextDashHash = savedTab && savedTab !== 'dashboard' ? `#dashboard/${savedTab}` : '#dashboard';
+          window.history.replaceState({ viewMode: 'dashboard', tab: savedTab }, '', nextDashHash);
+        }
       } else if (!isAuthChecking && authCheckStatus === 'unauthenticated' && !currentUser) {
         window.sessionStorage.removeItem(VIEW_MODE_KEY);
       } else if (currentUser && viewMode === 'landing') {
@@ -263,6 +408,18 @@ const MainApp: React.FC = () => {
     setIsLoginTransitioning(true);
     setTimeout(() => {
       setViewMode('dashboard');
+      if (typeof window !== 'undefined') {
+        let savedTab = 'dashboard';
+        try {
+          savedTab = window.sessionStorage.getItem(DASHBOARD_TAB_KEY) || 'dashboard';
+        } catch {
+          savedTab = 'dashboard';
+        }
+        const nextHash = savedTab && savedTab !== 'dashboard' ? `#dashboard/${savedTab}` : '#dashboard';
+        if (window.location.hash !== nextHash) {
+          window.history.pushState({ viewMode: 'dashboard', tab: savedTab }, '', nextHash);
+        }
+      }
       setTimeout(() => {
         setIsLoginTransitioning(false);
       }, 280);
@@ -383,8 +540,24 @@ const MainApp: React.FC = () => {
         <div className="flex flex-col min-h-screen">
           <ScrollProgressBar className="fixed top-0 left-0 right-0 z-[60]" />
           <Navbar
-            onOpenLogin={() => setIsLoginModalOpen(true)}
-            onGoToDashboard={() => setViewMode('dashboard')}
+            onOpenLogin={() => {
+              setIsLoginModalOpen(true);
+            }}
+            onGoToDashboard={() => {
+              setViewMode('dashboard');
+              if (typeof window !== 'undefined') {
+                let savedTab = 'dashboard';
+                try {
+                  savedTab = window.sessionStorage.getItem(DASHBOARD_TAB_KEY) || 'dashboard';
+                } catch {
+                  savedTab = 'dashboard';
+                }
+                const nextHash = savedTab && savedTab !== 'dashboard' ? `#dashboard/${savedTab}` : '#dashboard';
+                if (window.location.hash !== nextHash) {
+                  window.history.pushState({ viewMode: 'dashboard', tab: savedTab }, '', nextHash);
+                }
+              }
+            }}
             activePublicPage={publicPage}
             onChangePublicPage={(page, href) => handleSmoothPageChange(page, href)}
           />

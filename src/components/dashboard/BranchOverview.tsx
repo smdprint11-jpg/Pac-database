@@ -1,6 +1,11 @@
 import React, { useRef } from 'react';
 import { useApp } from '../../context/AppContext';
-import { getActiveStatusBadge, computeProportionalRatios } from '../../utils/scoring';
+import {
+  getActiveStatusBadge,
+  computeProportionalRatios,
+  countUnitSocialLinks,
+  DEFAULT_WEIGHTS,
+} from '../../utils/scoring';
 import { FadeUp, useGsapStaggerFadeUp } from '../common/MotionPrimitives';
 import {
   Building2,
@@ -64,7 +69,9 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
     documentedActivitiesCount: unitActs.filter(
       (a) => (a.photos && a.photos.length > 0) || !!a.imageUrl || !!a.coverImage
     ).length,
+    socialLinks: unit.socialLinks,
   });
+  const socialMediaCount = countUnitSocialLinks(unit.socialLinks);
 
   const statusStyle = getActiveStatusBadge(unit.activeStatus);
 
@@ -104,6 +111,12 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
       weight: weights.documentation,
       ratio: ratios.documentation,
       desc: 'Foto kegiatan terunggah',
+    },
+    {
+      title: 'Media Sosial (IG, FB, YT, TikTok)',
+      weight: Number(weights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10),
+      ratio: ratios.socialMedia,
+      desc: `${socialMediaCount}/4 akun terhubung`,
     },
   ];
 

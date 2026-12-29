@@ -1,12 +1,13 @@
-import { CompletenessIndicators, CompletenessWeights, ActiveStatus } from '../types';
+import { CompletenessIndicators, CompletenessWeights, ActiveStatus, UnitSocialLinks } from '../types';
 
 export const DEFAULT_WEIGHTS: CompletenessWeights = {
   profile: 10,
   officers: 20,
-  members: 25,
+  members: 20,
   sp: 20,
   activities: 15,
-  documentation: 10,
+  documentation: 5,
+  socialMedia: 10,
 };
 
 export interface UnitProgressMetrics {
@@ -20,11 +21,53 @@ export interface UnitProgressMetrics {
   activitiesCount: number;
   hasDocumentation?: boolean;
   documentedActivitiesCount?: number;
+  socialLinks?: UnitSocialLinks;
+  socialMediaCount?: number;
+}
+
+export function normalizeSocialUrl(
+  platform: 'instagram' | 'facebook' | 'youtube' | 'tiktok',
+  raw?: string
+): string {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  const lower = value.toLowerCase();
+  if (lower.startsWith('javascript:') || lower.startsWith('data:') || lower.startsWith('vbscript:')) {
+    return '';
+  }
+  if (/^https?:\/\//i.test(value)) {
+    return value;
+  }
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)+\//i.test(value)) {
+    return `https://${value}`;
+  }
+  const handle = value.replace(/^@+/, '').trim();
+  if (!handle) return '';
+  switch (platform) {
+    case 'instagram':
+      return `https://instagram.com/${handle}`;
+    case 'facebook':
+      return `https://facebook.com/${handle}`;
+    case 'youtube':
+      return `https://youtube.com/@${handle}`;
+    case 'tiktok':
+      return `https://tiktok.com/@${handle}`;
+  }
+}
+
+export function countUnitSocialLinks(socialLinks?: UnitSocialLinks): number {
+  if (!socialLinks) return 0;
+  return (
+    (normalizeSocialUrl('instagram', socialLinks.instagram) ? 1 : 0) +
+    (normalizeSocialUrl('facebook', socialLinks.facebook) ? 1 : 0) +
+    (normalizeSocialUrl('youtube', socialLinks.youtube) ? 1 : 0) +
+    (normalizeSocialUrl('tiktok', socialLinks.tiktok) ? 1 : 0)
+  );
 }
 
 /**
  * Computes proportional ratio (0..1) per indicator so Ranting/PK score reflects
- * actual progress across active members, SP validity, and activity participation.
+ * actual progress across active members, SP validity, activity participation, and social media.
  */
 export function computeProportionalRatios(unit: UnitProgressMetrics): {
   profile: number;
@@ -33,6 +76,7 @@ export function computeProportionalRatios(unit: UnitProgressMetrics): {
   sp: number;
   activities: number;
   documentation: number;
+  socialMedia: number;
 } {
   // Profile: 3 core fields (Ketua IPNU, Ketua IPPNU, Alamat)
   const profileParts =
@@ -74,7 +118,14 @@ export function computeProportionalRatios(unit: UnitProgressMetrics): {
       ? 0.5
       : 0;
 
-  return { profile, officers, members, sp, activities, documentation };
+  // Social media: 4 official platforms (Instagram, Facebook, YouTube, TikTok)
+  const socialCount =
+    unit.socialMediaCount !== undefined
+      ? Math.max(0, Number(unit.socialMediaCount) || 0)
+      : countUnitSocialLinks(unit.socialLinks);
+  const socialMedia = Math.min(1, socialCount / 4);
+
+  return { profile, officers, members, sp, activities, documentation, socialMedia };
 }
 
 export function calculateProportionalCompletenessScore(
@@ -82,22 +133,25 @@ export function calculateProportionalCompletenessScore(
   weights: CompletenessWeights = DEFAULT_WEIGHTS
 ): number {
   const ratios = computeProportionalRatios(unit);
+  const socialWeight = Number(weights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10);
   const totalWeight =
-    weights.profile +
-    weights.officers +
-    weights.members +
-    weights.sp +
-    weights.activities +
-    weights.documentation;
+    Number(weights.profile || 0) +
+    Number(weights.officers || 0) +
+    Number(weights.members || 0) +
+    Number(weights.sp || 0) +
+    Number(weights.activities || 0) +
+    Number(weights.documentation || 0) +
+    socialWeight;
   const divisor = totalWeight > 0 ? totalWeight / 100 : 1;
 
   const raw =
-    ratios.profile * weights.profile +
-    ratios.officers * weights.officers +
-    ratios.members * weights.members +
-    ratios.sp * weights.sp +
-    ratios.activities * weights.activities +
-    ratios.documentation * weights.documentation;
+    ratios.profile * Number(weights.profile || 0) +
+    ratios.officers * Number(weights.officers || 0) +
+    ratios.members * Number(weights.members || 0) +
+    ratios.sp * Number(weights.sp || 0) +
+    ratios.activities * Number(weights.activities || 0) +
+    ratios.documentation * Number(weights.documentation || 0) +
+    ratios.socialMedia * socialWeight;
 
   return Math.min(100, Math.max(0, Math.round(raw / divisor)));
 }
@@ -113,6 +167,7 @@ export function calculateCompletenessScore(
   if (indicators.sp) score += weights.sp;
   if (indicators.activities) score += weights.activities;
   if (indicators.documentation) score += weights.documentation;
+  if (indicators.socialMedia) score += Number(weights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10);
   return Math.min(100, Math.max(0, Math.round(score)));
 }
 
@@ -229,6 +284,10 @@ export function validateNia(nia: string, existingNias: string[], _currentId?: st
  * Computes unit indicators based on actual counts and records
  */
 export function evaluateUnitIndicators(unit: UnitProgressMetrics): CompletenessIndicators {
+  const socialCount =
+    unit.socialMediaCount !== undefined
+      ? Math.max(0, Number(unit.socialMediaCount) || 0)
+      : countUnitSocialLinks(unit.socialLinks);
   return {
     profile: Boolean(unit.leaderIpnu && unit.leaderIppnu && unit.address),
     officers: unit.officersCount >= 3,
@@ -236,6 +295,7 @@ export function evaluateUnitIndicators(unit: UnitProgressMetrics): CompletenessI
     sp: unit.spIpnuStatus === 'AKTIF' || unit.spIppnuStatus === 'AKTIF',
     activities: unit.activitiesCount >= 1,
     documentation: Boolean(unit.hasDocumentation || unit.activitiesCount >= 1),
+    socialMedia: socialCount > 0,
   };
 }
 

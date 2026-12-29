@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { FadeUp } from '../common/MotionPrimitives';
@@ -146,7 +146,8 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
     if (typeof window !== 'undefined' && key) {
       const slugKey = slugifyIdentifier(key) || encodeURIComponent(key);
       if (window.location.hash !== `#pengurus/${slugKey}`) {
-        window.history.replaceState(null, '', `#pengurus/${slugKey}`);
+        window.history.pushState({ officerDetail: slugKey }, '', `#pengurus/${slugKey}`);
+        pushedHistoryRef.current = true;
       }
     }
 
@@ -177,13 +178,26 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
     }
   };
 
-  const closeOfficerDetail = () => {
+  const pushedHistoryRef = useRef(false);
+
+  const resetOfficerDetailState = () => {
     setIsDetailModalOpen(false);
     setSelectedOfficer(null);
     setFetchedOfficer(null);
     setDetailError(null);
     if (onClearDetailId) onClearDetailId();
-    if (typeof window !== 'undefined' && window.location.hash.startsWith('#pengurus/')) {
+  };
+
+  const closeOfficerDetail = () => {
+    const shouldPop =
+      pushedHistoryRef.current &&
+      typeof window !== 'undefined' &&
+      window.location.hash.startsWith('#pengurus/');
+    pushedHistoryRef.current = false;
+    resetOfficerDetailState();
+    if (shouldPop) {
+      window.history.back();
+    } else if (typeof window !== 'undefined' && window.location.hash.startsWith('#pengurus/')) {
       window.history.replaceState(null, '', '#pengurus');
     }
   };
@@ -191,9 +205,33 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
   useEffect(() => {
     if (initialDetailId) {
       openOfficerDetail(initialDetailId);
+    } else if (
+      isDetailModalOpen &&
+      typeof window !== 'undefined' &&
+      !window.location.hash.startsWith('#pengurus/')
+    ) {
+      pushedHistoryRef.current = false;
+      resetOfficerDetailState();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialDetailId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onHistoryBack = () => {
+      if (isDetailModalOpen && !window.location.hash.startsWith('#pengurus/')) {
+        pushedHistoryRef.current = false;
+        resetOfficerDetailState();
+      }
+    };
+    window.addEventListener('popstate', onHistoryBack);
+    window.addEventListener('hashchange', onHistoryBack);
+    return () => {
+      window.removeEventListener('popstate', onHistoryBack);
+      window.removeEventListener('hashchange', onHistoryBack);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDetailModalOpen]);
 
   const liveSelectedOfficer = fetchedOfficer
     ? fetchedOfficer

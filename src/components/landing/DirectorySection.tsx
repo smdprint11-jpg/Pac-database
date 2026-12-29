@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
-import { getActiveStatusBadge } from '../../utils/scoring';
+import { getActiveStatusBadge, normalizeSocialUrl } from '../../utils/scoring';
 import {
   findUnitByIdentifier,
   getOfficerFallbackAvatar,
@@ -32,6 +32,10 @@ import {
   ShieldAlert,
   X,
   Eye,
+  Instagram,
+  Facebook,
+  Youtube,
+  Share2,
 } from 'lucide-react';
 
 interface DirectorySectionProps {
@@ -111,7 +115,8 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
     if (typeof window !== 'undefined' && key) {
       const slugKey = slugifyIdentifier(key) || encodeURIComponent(key);
       if (window.location.hash !== `#ranting/${slugKey}`) {
-        window.history.replaceState(null, '', `#ranting/${slugKey}`);
+        window.history.pushState({ unitDetail: slugKey }, '', `#ranting/${slugKey}`);
+        pushedHistoryRef.current = true;
       }
     }
 
@@ -142,14 +147,27 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
     }
   };
 
-  const closeUnitDetail = () => {
+  const pushedHistoryRef = useRef(false);
+
+  const resetUnitDetailState = () => {
     setIsDetailModalOpen(false);
     setSelectedUnit(null);
     setRemoteDetail(null);
     setDetailError(null);
     setPreviewSpDoc(null);
     if (onClearDetailId) onClearDetailId();
-    if (typeof window !== 'undefined' && window.location.hash.startsWith('#ranting/')) {
+  };
+
+  const closeUnitDetail = () => {
+    const shouldPop =
+      pushedHistoryRef.current &&
+      typeof window !== 'undefined' &&
+      window.location.hash.startsWith('#ranting/');
+    pushedHistoryRef.current = false;
+    resetUnitDetailState();
+    if (shouldPop) {
+      window.history.back();
+    } else if (typeof window !== 'undefined' && window.location.hash.startsWith('#ranting/')) {
       window.history.replaceState(null, '', '#ranting-pk');
     }
   };
@@ -157,9 +175,33 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
   useEffect(() => {
     if (initialDetailId) {
       openUnitDetail(initialDetailId);
+    } else if (
+      isDetailModalOpen &&
+      typeof window !== 'undefined' &&
+      !window.location.hash.startsWith('#ranting/')
+    ) {
+      pushedHistoryRef.current = false;
+      resetUnitDetailState();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialDetailId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onHistoryBack = () => {
+      if (isDetailModalOpen && !window.location.hash.startsWith('#ranting/')) {
+        pushedHistoryRef.current = false;
+        resetUnitDetailState();
+      }
+    };
+    window.addEventListener('popstate', onHistoryBack);
+    window.addEventListener('hashchange', onHistoryBack);
+    return () => {
+      window.removeEventListener('popstate', onHistoryBack);
+      window.removeEventListener('hashchange', onHistoryBack);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDetailModalOpen]);
 
   const liveSelectedUnit = remoteDetail?.unit
     ? remoteDetail.unit
@@ -670,6 +712,64 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
                         </span>
                       </div>
                     </div>
+
+                    {/* Media Sosial Resmi Unit */}
+                    {(() => {
+                      const igUrl = normalizeSocialUrl('instagram', liveSelectedUnit.socialLinks?.instagram);
+                      const fbUrl = normalizeSocialUrl('facebook', liveSelectedUnit.socialLinks?.facebook);
+                      const ytUrl = normalizeSocialUrl('youtube', liveSelectedUnit.socialLinks?.youtube);
+                      const ttUrl = normalizeSocialUrl('tiktok', liveSelectedUnit.socialLinks?.tiktok);
+                      if (!igUrl && !fbUrl && !ytUrl && !ttUrl) return null;
+                      return (
+                        <div className="flex flex-wrap items-center gap-2 p-3 glass-card rounded-2xl text-xs">
+                          <span className="font-semibold text-[#465950] mr-1">Sosmed Resmi:</span>
+                          {igUrl && (
+                            <a
+                              href={igUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/80 border border-white text-pink-700 hover:bg-pink-50 font-semibold text-[11px] transition"
+                            >
+                              <Instagram className="w-3.5 h-3.5" />
+                              <span>Instagram</span>
+                            </a>
+                          )}
+                          {fbUrl && (
+                            <a
+                              href={fbUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/80 border border-white text-blue-700 hover:bg-blue-50 font-semibold text-[11px] transition"
+                            >
+                              <Facebook className="w-3.5 h-3.5" />
+                              <span>Facebook</span>
+                            </a>
+                          )}
+                          {ytUrl && (
+                            <a
+                              href={ytUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/80 border border-white text-red-700 hover:bg-red-50 font-semibold text-[11px] transition"
+                            >
+                              <Youtube className="w-3.5 h-3.5" />
+                              <span>YouTube</span>
+                            </a>
+                          )}
+                          {ttUrl && (
+                            <a
+                              href={ttUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/80 border border-white text-slate-800 hover:bg-slate-100 font-semibold text-[11px] transition"
+                            >
+                              <Share2 className="w-3.5 h-3.5" />
+                              <span>TikTok</span>
+                            </a>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {/* Kepengurusan Unit */}
                     <div className="space-y-2">
