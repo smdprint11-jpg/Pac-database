@@ -188,7 +188,7 @@ export const PacOfficersView: React.FC = () => {
       showToast('Mengompres ke WebP & mengunggah foto pengurus ke Google Drive...', 'info');
       const uploaded = await uploadMediaFile({
         file,
-        folder: 'avatars',
+        folder: isBranchUser ? 'gallery' : 'avatars',
         entityId: selectedOfficer?.id || formData.nia || formData.fullName || 'officer',
         fetchWithAuth,
         maxWidth: 1280,

@@ -64,7 +64,6 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
   const scopeId = getUserScopeId(currentUser);
   const unit = scopeId ? units.find((u) => u.id === scopeId) : undefined;
   const kpiGridRef = useRef<HTMLDivElement | null>(null);
-  const photoInputRef = useRef<HTMLInputElement | null>(null);
   useGsapStaggerFadeUp(kpiGridRef, '[data-gsap-card]', [unit?.id]);
 
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
@@ -152,13 +151,13 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
     try {
       const uploaded = await uploadMediaFile({
         file,
-        folder: 'avatars',
+        folder: 'gallery',
         entityId: unit.id,
         fetchWithAuth,
         maxWidth: 960,
         quality: 0.84,
       });
-      setProfileForm((prev) => ({ ...prev, logo: uploaded.viewUrl || uploaded.url }));
+      setProfileForm((prev) => ({ ...prev, logo: uploaded.url || uploaded.viewUrl }));
       showToast('Foto profil ranting berhasil diunggah', 'success');
     } catch (err: any) {
       showToast(err?.message || 'Gagal mengunggah foto profil ranting', 'error');
@@ -735,18 +734,10 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
             </div>
             <div className="flex-1 w-full space-y-2">
               <div className="flex flex-wrap items-center gap-2">
-                <input
-                  ref={photoInputRef}
-                  type="file"
-                  accept="image/*"
-                  onChange={handleProfilePhotoFile}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  disabled={isUploadingPhoto}
-                  onClick={() => photoInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                <label
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer ${
+                    isUploadingPhoto ? 'opacity-60 pointer-events-none' : ''
+                  }`}
                 >
                   {isUploadingPhoto ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -754,7 +745,14 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
                     <Upload className="w-3.5 h-3.5" />
                   )}
                   <span>{isUploadingPhoto ? 'Mengunggah...' : 'Upload Foto'}</span>
-                </button>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={isUploadingPhoto}
+                    onChange={handleProfilePhotoFile}
+                    className="sr-only"
+                  />
+                </label>
                 {profileForm.logo && (
                   <button
                     type="button"

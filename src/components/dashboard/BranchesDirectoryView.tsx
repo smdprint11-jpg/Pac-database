@@ -243,13 +243,13 @@ export const BranchesDirectoryView: React.FC = () => {
     try {
       const uploaded = await uploadMediaFile({
         file,
-        folder: 'avatars',
+        folder: isBranchUser ? 'gallery' : 'avatars',
         entityId: selectedUnit?.id || 'unit-new',
         fetchWithAuth,
         maxWidth: 960,
         quality: 0.84,
       });
-      setFormUnit((prev) => ({ ...prev, logo: uploaded.viewUrl || uploaded.url }));
+      setFormUnit((prev) => ({ ...prev, logo: uploaded.url || uploaded.viewUrl }));
       showToast('Foto profil pangkalan berhasil diunggah', 'success');
     } catch (err: any) {
       showToast(err?.message || 'Gagal mengunggah foto profil pangkalan', 'error');

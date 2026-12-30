@@ -44,6 +44,7 @@ import {
   canUserEdit,
   getOfficerFallbackAvatar,
   getRecordUnitKey,
+  getUserScopeId,
   isAdminRole,
   isBranchRole,
   isSuperAdmin,
@@ -2444,7 +2445,27 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const updateUnit = (id: string, updated: Partial<UnitOrganization>) => {
-    if (!ensureMutationAllowed('edit', 'branches')) return;
+    const isSelfBranchEdit =
+      isBranchRole(currentUser) &&
+      !!getUserScopeId(currentUser) &&
+      id === getUserScopeId(currentUser) &&
+      (canAccessTab(currentUser, 'branches') ||
+        canAccessTab(currentUser, 'sp') ||
+        canAccessTab(currentUser, 'members') ||
+        canAccessTab(currentUser, 'pac-officers') ||
+        canAccessTab(currentUser, 'activities'));
+    if (isSelfBranchEdit) {
+      if (isUserReadOnly(currentUser)) {
+        showToast('Akun Anda berada dalam mode Baca Saja (hanya lihat) dari Super Admin', 'warning');
+        return;
+      }
+      if (!canUserEdit(currentUser)) {
+        showToast('Izin mengubah data dinonaktifkan untuk akun Anda', 'warning');
+        return;
+      }
+    } else if (!ensureMutationAllowed('edit', 'branches')) {
+      return;
+    }
     setUnits((prev) =>
       prev.map((u) => {
         if (u.id === id) {
