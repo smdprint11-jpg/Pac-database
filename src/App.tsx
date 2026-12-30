@@ -452,7 +452,7 @@ const MainApp: React.FC = () => {
     }
     ${
       typo.paragraphAlign
-        ? `.app-typography-root p.cms-paragraph, .app-typography-root main p { text-align: ${typo.paragraphAlign}; }`
+        ? `.app-typography-root p.cms-paragraph { text-align: ${typo.paragraphAlign}; }`
         : ''
     }
     ${settings.customCss || ''}

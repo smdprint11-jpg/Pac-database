@@ -20,6 +20,7 @@ import {
 import { getSyncedEstafetLeaders } from '../../utils/leadershipSync';
 import { ProfileDetailData, ProfileDetailModal } from './ProfileDetailModal';
 import { FadeUp } from '../common/MotionPrimitives';
+import { useSwipeGesture } from '../../hooks/useSwipeGesture';
 
 interface AboutSectionProps {
   onOpenDedicatedPage?: (page: 'profil-pac' | 'pelindung-pembina') => void;
@@ -145,25 +146,53 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
     if (patronSlideIdx >= totalPatronSlides) setPatronSlideIdx(0);
   }, [patronSlideIdx, totalPatronSlides]);
 
+  const leaderSwipe = useSwipeGesture({
+    onSwipeLeft: () => setLeaderSlideIdx((prev) => (prev + 1) % totalLeaderSlides),
+    onSwipeRight: () =>
+      setLeaderSlideIdx((prev) => (prev - 1 + totalLeaderSlides) % totalLeaderSlides),
+    enabled: totalLeaderSlides > 1,
+    threshold: 34,
+  });
+
+  const patronSwipe = useSwipeGesture({
+    onSwipeLeft: () => setPatronSlideIdx((prev) => (prev + 1) % totalPatronSlides),
+    onSwipeRight: () =>
+      setPatronSlideIdx((prev) => (prev - 1 + totalPatronSlides) % totalPatronSlides),
+    enabled: totalPatronSlides > 1,
+    threshold: 34,
+  });
+
   useEffect(() => {
-    if (leadershipAutoPlayMs <= 0 || totalLeaderSlides <= 1 || isLeaderHovered || selectedProfile) {
+    if (
+      leadershipAutoPlayMs <= 0 ||
+      totalLeaderSlides <= 1 ||
+      isLeaderHovered ||
+      leaderSwipe.isDragging ||
+      selectedProfile
+    ) {
       return;
     }
     const timer = window.setInterval(() => {
       setLeaderSlideIdx((prev) => (prev + 1) % totalLeaderSlides);
     }, leadershipAutoPlayMs);
     return () => window.clearInterval(timer);
-  }, [leadershipAutoPlayMs, totalLeaderSlides, isLeaderHovered, selectedProfile]);
+  }, [leadershipAutoPlayMs, totalLeaderSlides, isLeaderHovered, leaderSwipe.isDragging, selectedProfile]);
 
   useEffect(() => {
-    if (leadershipAutoPlayMs <= 0 || totalPatronSlides <= 1 || isPatronHovered || selectedProfile) {
+    if (
+      leadershipAutoPlayMs <= 0 ||
+      totalPatronSlides <= 1 ||
+      isPatronHovered ||
+      patronSwipe.isDragging ||
+      selectedProfile
+    ) {
       return;
     }
     const timer = window.setInterval(() => {
       setPatronSlideIdx((prev) => (prev + 1) % totalPatronSlides);
     }, leadershipAutoPlayMs + 350);
     return () => window.clearInterval(timer);
-  }, [leadershipAutoPlayMs, totalPatronSlides, isPatronHovered, selectedProfile]);
+  }, [leadershipAutoPlayMs, totalPatronSlides, isPatronHovered, patronSwipe.isDragging, selectedProfile]);
 
   const visibleLeaders = syncedLeaders.slice(
     leaderSlideIdx * ketuaPerSlide,
@@ -384,10 +413,22 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
 
                   {visibleLeaders.length > 0 ? (
                     <div
-                      className={`grid grid-cols-1 ${
-                        configuredKetuaPerSlide === 2 ? 'sm:grid-cols-2' : ''
-                      } gap-2.5 sm:gap-3.5`}
+                      className="overflow-hidden touch-pan-y"
+                      {...leaderSwipe.swipeHandlers}
                     >
+                      <div
+                        className={`grid grid-cols-1 ${
+                          configuredKetuaPerSlide === 2 ? 'sm:grid-cols-2' : ''
+                        } gap-2.5 sm:gap-3.5`}
+                        style={{
+                          transform: leaderSwipe.dragOffset
+                            ? `translate3d(${leaderSwipe.dragOffset * 0.4}px, 0, 0)`
+                            : 'translate3d(0, 0, 0)',
+                          transition: leaderSwipe.isDragging
+                            ? 'none'
+                            : 'transform 300ms cubic-bezier(0.22, 1, 0.36, 1)',
+                        }}
+                      >
                       {visibleLeaders.map((leader) => {
                         const fallback = getOfficerFallbackAvatar(leader.organization);
                         const cleanLeaderPeriod = leader.period.replace(/masa khidmat/i, '').trim();
@@ -443,6 +484,7 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                           </button>
                         );
                       })}
+                      </div>
                     </div>
                   ) : (
                     <div className="p-4 sm:p-8 rounded-2xl glass-tint text-center text-[11px] sm:text-xs text-[#465950]">
@@ -588,10 +630,22 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
 
                   {visiblePatrons.length > 0 ? (
                     <div
-                      className={`grid grid-cols-1 ${
-                        configuredPatronPerSlide === 2 ? 'sm:grid-cols-2' : ''
-                      } gap-2.5 sm:gap-3.5`}
+                      className="overflow-hidden touch-pan-y"
+                      {...patronSwipe.swipeHandlers}
                     >
+                      <div
+                        className={`grid grid-cols-1 ${
+                          configuredPatronPerSlide === 2 ? 'sm:grid-cols-2' : ''
+                        } gap-2.5 sm:gap-3.5`}
+                        style={{
+                          transform: patronSwipe.dragOffset
+                            ? `translate3d(${patronSwipe.dragOffset * 0.4}px, 0, 0)`
+                            : 'translate3d(0, 0, 0)',
+                          transition: patronSwipe.isDragging
+                            ? 'none'
+                            : 'transform 300ms cubic-bezier(0.22, 1, 0.36, 1)',
+                        }}
+                      >
                       {visiblePatrons.map((item) => {
                         const waDigits = item.phone
                           ? item.phone.replace(/[^0-9]/g, '').replace(/^0/, '62')
@@ -664,6 +718,7 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onOpenDedicatedPage 
                           </div>
                         );
                       })}
+                      </div>
                     </div>
                   ) : (
                     <div className="p-4 sm:p-8 rounded-2xl glass-tint text-center text-[11px] sm:text-xs text-[#465950]">

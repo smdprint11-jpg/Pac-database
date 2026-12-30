@@ -23,6 +23,7 @@ import {
   resolveImageUrl,
   slugifyIdentifier,
 } from '../../utils/rbac';
+import { useSwipeGesture } from '../../hooks/useSwipeGesture';
 
 interface LeadershipSectionProps {
   initialDetailId?: string | null;
@@ -117,13 +118,27 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
       ? settings.landingLayout.leadershipAutoPlayMs
       : 4800;
 
+  const leadSwipe = useSwipeGesture({
+    onSwipeLeft: () => setPageIndex((prev) => (prev + 1) % totalPages),
+    onSwipeRight: () => setPageIndex((prev) => (prev - 1 + totalPages) % totalPages),
+    enabled: totalPages > 1,
+    threshold: 40,
+  });
+
   useEffect(() => {
-    if (autoPlayMs <= 0 || totalPages <= 1 || isHovered || isDetailModalOpen) return;
+    if (
+      autoPlayMs <= 0 ||
+      totalPages <= 1 ||
+      isHovered ||
+      leadSwipe.isDragging ||
+      isDetailModalOpen
+    )
+      return;
     const timer = window.setInterval(() => {
       setPageIndex((prev) => (prev + 1) % totalPages);
     }, autoPlayMs);
     return () => window.clearInterval(timer);
-  }, [autoPlayMs, totalPages, isHovered, isDetailModalOpen]);
+  }, [autoPlayMs, totalPages, isHovered, leadSwipe.isDragging, isDetailModalOpen]);
 
   const openOfficerDetail = async (officerOrIdentifier: Officer | string) => {
     const key =
@@ -326,15 +341,21 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
         {/* Smooth Larger Portrait Slideshow (2 cards side-by-side on mobile) */}
         {pages.length > 0 ? (
           <div
-            className="overflow-hidden rounded-2xl sm:rounded-3xl"
+            className="overflow-hidden rounded-2xl sm:rounded-3xl touch-pan-y"
             onMouseEnter={() => setIsHovered(true)}
             onMouseLeave={() => setIsHovered(false)}
             onPointerLeave={() => setIsHovered(false)}
-            onTouchEnd={() => setIsHovered(false)}
+            {...leadSwipe.swipeHandlers}
           >
             <div
-              className="flex transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
-              style={{ transform: `translateX(-${pageIndex * 100}%)` }}
+              className={`flex ${
+                leadSwipe.isDragging
+                  ? ''
+                  : 'transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
+              }`}
+              style={{
+                transform: `translate3d(calc(-${pageIndex * 100}% + ${leadSwipe.dragOffset}px), 0, 0)`,
+              }}
             >
               {pages.map((pageItems, pIdx) => (
                 <div

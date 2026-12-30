@@ -3003,12 +3003,26 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setMembers(nextMembers);
     deleteRecordFromServer('members', id, nextMembers, () => setMembers(prevSnapshot));
     if (target) {
+      const wasKetua = isMainKetuaPosition(target.position);
       setUnits((prev) =>
-        prev.map((u) =>
-          u.id === target.unitId
-            ? { ...u, membersCount: Math.max(0, u.membersCount - 1), lastUpdated: new Date().toISOString().split('T')[0] }
-            : u
-        )
+        prev.map((u) => {
+          if (u.id !== target.unitId) return u;
+          const matchesIpnu =
+            wasKetua &&
+            target.gender === 'L' &&
+            u.leaderIpnu.trim().toLowerCase() === target.fullName.trim().toLowerCase();
+          const matchesIppnu =
+            wasKetua &&
+            target.gender === 'P' &&
+            u.leaderIppnu.trim().toLowerCase() === target.fullName.trim().toLowerCase();
+          return {
+            ...u,
+            membersCount: Math.max(0, u.membersCount - 1),
+            leaderIpnu: matchesIpnu ? '' : u.leaderIpnu,
+            leaderIppnu: matchesIppnu ? '' : u.leaderIppnu,
+            lastUpdated: new Date().toISOString().split('T')[0],
+          };
+        })
       );
     }
     logActivity('Hapus Anggota', target ? target.fullName : id);

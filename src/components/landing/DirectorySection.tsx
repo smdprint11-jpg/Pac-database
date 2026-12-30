@@ -15,6 +15,7 @@ import {
   slugifyIdentifier,
 } from '../../utils/rbac';
 import { Officer, SpDocument, UnitOrganization } from '../../types';
+import { useSwipeGesture } from '../../hooks/useSwipeGesture';
 import {
   Search,
   Building2,
@@ -307,15 +308,28 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
     if (currentPage >= totalPages) setCurrentPage(0);
   }, [currentPage, totalPages]);
 
+  const unitSwipe = useSwipeGesture({
+    onSwipeLeft: () => setCurrentPage((prev) => (prev + 1) % totalPages),
+    onSwipeRight: () => setCurrentPage((prev) => (prev - 1 + totalPages) % totalPages),
+    enabled: totalPages > 1,
+    threshold: 40,
+  });
+
   useEffect(() => {
-    if (rantingAutoPlayMs <= 0 || totalPages <= 1 || isCarouselHovered || isDetailModalOpen) {
+    if (
+      rantingAutoPlayMs <= 0 ||
+      totalPages <= 1 ||
+      isCarouselHovered ||
+      unitSwipe.isDragging ||
+      isDetailModalOpen
+    ) {
       return;
     }
     const timer = window.setInterval(() => {
       setCurrentPage((prev) => (prev + 1) % totalPages);
     }, rantingAutoPlayMs);
     return () => window.clearInterval(timer);
-  }, [rantingAutoPlayMs, totalPages, isCarouselHovered, isDetailModalOpen]);
+  }, [rantingAutoPlayMs, totalPages, isCarouselHovered, unitSwipe.isDragging, isDetailModalOpen]);
 
   const pageGridColsClass =
     configuredPerRow === 2
@@ -404,15 +418,21 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
         {/* Strictly 2-Row Smooth Horizontal Slideshow */}
         {pages.length > 0 ? (
           <div
-            className="overflow-hidden rounded-2xl sm:rounded-3xl"
+            className="overflow-hidden rounded-2xl sm:rounded-3xl touch-pan-y"
             onMouseEnter={() => setIsCarouselHovered(true)}
             onMouseLeave={() => setIsCarouselHovered(false)}
             onPointerLeave={() => setIsCarouselHovered(false)}
-            onTouchEnd={() => setIsCarouselHovered(false)}
+            {...unitSwipe.swipeHandlers}
           >
             <div
-              className="flex transition-transform duration-700 ease-out"
-              style={{ transform: `translateX(-${currentPage * 100}%)` }}
+              className={`flex ${
+                unitSwipe.isDragging
+                  ? ''
+                  : 'transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
+              }`}
+              style={{
+                transform: `translate3d(calc(-${currentPage * 100}% + ${unitSwipe.dragOffset}px), 0, 0)`,
+              }}
             >
               {pages.map((pageUnits, pageIdx) => (
                 <div

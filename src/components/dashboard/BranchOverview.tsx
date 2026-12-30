@@ -18,6 +18,7 @@ import {
   UserPlus,
   MessageCircle,
   Award,
+  Share2,
 } from 'lucide-react';
 import { getUserScopeId, matchesUnitScope } from '../../utils/rbac';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
@@ -167,6 +168,15 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
             <span>Upload SP</span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => onNavigateTab('branches')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 glass-btn-secondary glass-hover-emerald text-[#12211A] font-semibold rounded-full sm:rounded-xl text-[11px] sm:text-xs cursor-pointer"
+          >
+            <Share2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+            <span>Data &amp; Sosmed</span>
+          </button>
+
           <a
             href={`https://wa.me/${(settings.footerPhone || settings.phone || '6281234567890')
               .replace(/[^0-9]/g, '')
@@ -183,6 +193,23 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
         </div>
         </div>
       </FadeUp>
+
+      {/* Catatan Pembinaan / Evaluasi dari Admin PAC (Hanya tampil jika ada) */}
+      {unit.statusNotes && unit.statusNotes.trim() && (
+        <div className="glass-surface rounded-2xl border border-amber-300/80 bg-amber-50/85 px-3.5 py-3 sm:px-5 sm:py-4 flex items-start gap-2.5 sm:gap-3">
+          <div className="w-8 h-8 rounded-xl bg-amber-100 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
+            <AlertCircle className="w-4 h-4" />
+          </div>
+          <div className="min-w-0 space-y-0.5">
+            <div className="text-[11px] sm:text-xs font-bold text-amber-900">
+              Catatan Pembinaan / Evaluasi dari PAC
+            </div>
+            <p className="text-[11px] sm:text-xs text-amber-900/90 leading-relaxed whitespace-pre-line">
+              {unit.statusNotes}
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* 4 Soft-Colored KPI Tiles */}
       <div ref={kpiGridRef} className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">

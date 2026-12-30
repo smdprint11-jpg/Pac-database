@@ -18,6 +18,7 @@ import {
   slugifyIdentifier,
 } from '../../utils/rbac';
 import { isArticleActivity } from '../../utils/activityMedia';
+import { useSwipeGesture } from '../../hooks/useSwipeGesture';
 
 interface HeroCarouselProps {
   onOpenLogin: () => void;
@@ -231,8 +232,29 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
       ? layout.heroAutoPlayMs
       : 6000;
 
+  const goToNextSlide = () => {
+    setSceneIdx((prev) => (prev + 1) % HERO_LANDMARK_SCENES.length);
+    if (heroSlides.length > 1) {
+      setCurrentIdx((prev) => (prev + 1) % heroSlides.length);
+    }
+  };
+
+  const goToPrevSlide = () => {
+    setSceneIdx((prev) => (prev - 1 + HERO_LANDMARK_SCENES.length) % HERO_LANDMARK_SCENES.length);
+    if (heroSlides.length > 1) {
+      setCurrentIdx((prev) => (prev - 1 + heroSlides.length) % heroSlides.length);
+    }
+  };
+
+  const heroSwipe = useSwipeGesture({
+    onSwipeLeft: goToNextSlide,
+    onSwipeRight: goToPrevSlide,
+    enabled: HERO_LANDMARK_SCENES.length > 1 || heroSlides.length > 1,
+    threshold: 38,
+  });
+
   useEffect(() => {
-    if (heroAutoPlayMs <= 0 || isHeroHovered || isPageHidden) return;
+    if (heroAutoPlayMs <= 0 || isHeroHovered || heroSwipe.isDragging || isPageHidden) return;
     const timer = window.setInterval(() => {
       setSceneIdx((prev) => (prev + 1) % HERO_LANDMARK_SCENES.length);
       if (heroSlides.length > 1) {
@@ -240,7 +262,7 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
       }
     }, heroAutoPlayMs);
     return () => window.clearInterval(timer);
-  }, [heroAutoPlayMs, heroSlides.length, isHeroHovered, isPageHidden]);
+  }, [heroAutoPlayMs, heroSlides.length, isHeroHovered, heroSwipe.isDragging, isPageHidden]);
 
   useEffect(() => {
     if (currentIdx >= heroSlides.length) setCurrentIdx(0);
@@ -278,7 +300,7 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
       ? 'min-h-[560px] sm:min-h-[640px] lg:min-h-[700px]'
       : 'min-h-[490px] sm:min-h-[550px] lg:min-h-[620px]';
 
-  const isCenteredHero = layout.heroTextAlign === 'center';
+  const isCenteredHero = true;
   const effectiveTitle = layout.heroTitleOverride?.trim() || currentSlide.title;
   const effectiveDescription = layout.heroDescriptionOverride?.trim() || currentSlide.description;
 
@@ -305,9 +327,22 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
       onTouchEnd={() => setIsHeroHovered(false)}
     >
       {/* Mobile layout: Full-bleed panorama with translucent mountain wave + partial text overlay & 1-row minimalist stats */}
-      <div className="sm:hidden">
+      <div
+        className="sm:hidden touch-pan-y select-none"
+        {...heroSwipe.swipeHandlers}
+      >
         {/* Full-width Panoramic Illustration Stage (no enclosing box) */}
-        <div className="relative w-full aspect-[16/10] min-h-[235px] bg-[#0B2B1E] overflow-hidden">
+        <div
+          className="relative w-full aspect-[16/10] min-h-[235px] bg-[#0B2B1E] overflow-hidden"
+          style={{
+            transform: heroSwipe.dragOffset
+              ? `translate3d(${heroSwipe.dragOffset * 0.25}px, 0, 0)`
+              : undefined,
+            transition: heroSwipe.isDragging
+              ? 'none'
+              : 'transform 320ms cubic-bezier(0.22, 1, 0.36, 1)',
+          }}
+        >
           <motion.div
             style={
               prefersReduced
@@ -519,7 +554,8 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
 
       {/* Tablet & Desktop layout: Full-width edge-to-edge hero panorama + layered translucent bottom wave connector */}
       <div
-        className={`hidden sm:flex relative w-full ${heroHeightClass} items-center bg-[#0B2B1E] overflow-hidden`}
+        className={`hidden sm:flex relative w-full ${heroHeightClass} items-center bg-[#0B2B1E] overflow-hidden touch-pan-y`}
+        {...heroSwipe.swipeHandlers}
       >
         {/* Main Hero Panorama: Full-width, Smooth Crossfade, Gentle Zoom, & Scroll Sink Parallax */}
         <motion.div
@@ -635,24 +671,20 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
                 initial={prefersReduced ? false : { opacity: 0.01, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                className="space-y-4"
+                className="space-y-4 text-center"
               >
-                <h1 className="text-[clamp(1.9rem,4vw,3.15rem)] font-extrabold tracking-[-0.025em] leading-[1.1] text-white hero-text-shadow">
+                <h1 className="text-[clamp(1.9rem,4vw,3.15rem)] font-extrabold tracking-[-0.025em] leading-[1.1] text-white hero-text-shadow text-center">
                   {effectiveTitle}
                 </h1>
 
                 <p
-                  className={`text-sm sm:text-[16px] text-[#ECF8F1] leading-relaxed line-clamp-3 hero-text-shadow ${
-                    isCenteredHero ? 'max-w-2xl mx-auto' : 'max-w-xl'
-                  }`}
+                  className="text-sm sm:text-[16px] text-[#ECF8F1] leading-relaxed line-clamp-3 hero-text-shadow max-w-2xl mx-auto text-center"
                 >
                   {effectiveDescription}
                 </p>
 
                 <div
-                  className={`flex flex-wrap items-center gap-3 pt-2 ${
-                    isCenteredHero ? 'justify-center' : ''
-                  }`}
+                  className="flex flex-wrap items-center gap-3 pt-2 justify-center"
                 >
                   <button
                     type="button"

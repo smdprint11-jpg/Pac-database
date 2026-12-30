@@ -233,7 +233,11 @@ export const BranchesDirectoryView: React.FC = () => {
     if (selectedUnit) {
       if (isBranchUser && selectedUnit.id !== targetUnitId) return;
       const safePayload = isBranchUser
-        ? { ...formUnit, name: selectedUnit.name, socialLinks: cleanedSocialLinks }
+        ? {
+            villageOrSchool: formUnit.villageOrSchool,
+            type: formUnit.type,
+            socialLinks: cleanedSocialLinks,
+          }
         : { ...formUnit, socialLinks: cleanedSocialLinks };
       updateUnit(selectedUnit.id, safePayload);
     } else {
@@ -1013,7 +1017,7 @@ export const BranchesDirectoryView: React.FC = () => {
               </select>
             </div>
 
-            <div>
+            <div className={isBranchUser ? 'sm:col-span-2' : ''}>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Desa / Asal Lembaga *
               </label>
@@ -1027,45 +1031,55 @@ export const BranchesDirectoryView: React.FC = () => {
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Status Keaktifan Organisasi *
-              </label>
-              <select
-                value={formUnit.activeStatus}
-                onChange={(e) => setFormUnit({ ...formUnit, activeStatus: e.target.value as any })}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 font-bold"
-              >
-                <option value="AKTIF">Aktif Beroperasi</option>
-                <option value="PERLU_PERHATIAN">Perlu Perhatian</option>
-                <option value="TIDAK_AKTIF">Tidak Aktif</option>
-              </select>
-            </div>
+            {!isBranchUser && (
+              <>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Status Keaktifan Organisasi *
+                  </label>
+                  <select
+                    value={formUnit.activeStatus}
+                    onChange={(e) => setFormUnit({ ...formUnit, activeStatus: e.target.value as any })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 font-bold"
+                  >
+                    <option value="AKTIF">Aktif Beroperasi</option>
+                    <option value="PERLU_PERHATIAN">Perlu Perhatian</option>
+                    <option value="TIDAK_AKTIF">Tidak Aktif</option>
+                  </select>
+                </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Nama Ketua IPNU
-              </label>
-              <input
-                type="text"
-                value={formUnit.leaderIpnu}
-                onChange={(e) => setFormUnit({ ...formUnit, leaderIpnu: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Nama Ketua IPNU
+                  </label>
+                  <input
+                    type="text"
+                    value={formUnit.leaderIpnu}
+                    onChange={(e) => setFormUnit({ ...formUnit, leaderIpnu: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Nama Ketua IPPNU
-              </label>
-              <input
-                type="text"
-                value={formUnit.leaderIppnu}
-                onChange={(e) => setFormUnit({ ...formUnit, leaderIppnu: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Nama Ketua IPPNU
+                  </label>
+                  <input
+                    type="text"
+                    value={formUnit.leaderIppnu}
+                    onChange={(e) => setFormUnit({ ...formUnit, leaderIppnu: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+              </>
+            )}
           </div>
+
+          {isBranchUser && (
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 leading-relaxed">
+              Status keaktifan ditentukan oleh Admin PAC berdasarkan statistik penilaian &amp; kelengkapan database. Nama Ketua IPNU &amp; IPPNU otomatis tersinkron dari data yang diinput pada menu <strong>Database Anggota</strong>. Catatan pembinaan dari PAC akan tampil di Dashboard jika ada.
+            </div>
+          )}
 
           <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200/80 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-1">
@@ -1153,18 +1167,20 @@ export const BranchesDirectoryView: React.FC = () => {
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Catatan Pembinaan / Evaluasi PAC
-            </label>
-            <textarea
-              rows={2}
-              value={formUnit.statusNotes}
-              onChange={(e) => setFormUnit({ ...formUnit, statusNotes: e.target.value })}
-              placeholder="Catatan aktivitas, kepengurusan, atau koordinasi..."
-              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 resize-none"
-            />
-          </div>
+          {!isBranchUser && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Catatan Pembinaan / Evaluasi PAC
+              </label>
+              <textarea
+                rows={2}
+                value={formUnit.statusNotes}
+                onChange={(e) => setFormUnit({ ...formUnit, statusNotes: e.target.value })}
+                placeholder="Catatan aktivitas, kepengurusan, atau koordinasi..."
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 resize-none"
+              />
+            </div>
+          )}
 
           <div className="pt-4 border-t border-slate-200 flex justify-end gap-2">
             <button

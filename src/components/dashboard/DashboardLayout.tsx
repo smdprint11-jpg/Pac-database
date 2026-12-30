@@ -191,11 +191,15 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
   const [userSwitcherOpen, setUserSwitcherOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [isScrollContainerReady, setIsScrollContainerReady] = useState(false);
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    return window.innerWidth >= 1024;
+  });
 
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const mainContentRef = useRef<HTMLDivElement | null>(null);
   const prefersReduced = useReducedMotion();
-  const lenisRef = useLenisContainerScroll(mainScrollRef, mainContentRef, true);
+  const lenisRef = useLenisContainerScroll(mainScrollRef, mainContentRef, isDesktopViewport);
 
   const sidebarSpring = prefersReduced
     ? { duration: 0 }
@@ -203,6 +207,16 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
 
   useEffect(() => {
     setIsScrollContainerReady(true);
+    if (typeof window === 'undefined') return;
+    const mql = window.matchMedia('(min-width: 1024px)');
+    const handleViewportChange = () => setIsDesktopViewport(mql.matches);
+    handleViewportChange();
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', handleViewportChange);
+      return () => mql.removeEventListener('change', handleViewportChange);
+    }
+    mql.addListener(handleViewportChange);
+    return () => mql.removeListener(handleViewportChange);
   }, []);
 
   const isAdmin = isAdminRole(currentUser);
@@ -344,7 +358,10 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
       label: menuLabels.logs || 'Log Aktivitas',
       icon: <Clock className="w-4 h-4" />,
     },
-  ].filter((item) => canAccessTab(currentUser, item.id));
+  ].filter((item) => {
+    if (isBranchUser && item.id === 'branches') return false;
+    return canAccessTab(currentUser, item.id);
+  });
 
   const handleSelectTab = (tabId: string) => {
     const safeNextTab = canAccessTab(currentUser, tabId) ? tabId : 'dashboard';
@@ -361,10 +378,15 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
         window.history.pushState({ viewMode: 'dashboard', tab: safeNextTab }, '', nextHash);
       }
     }
-    if (lenisRef.current) {
+    if (lenisRef.current && isDesktopViewport) {
       lenisRef.current.scrollTo(0, { immediate: Boolean(prefersReduced) });
-    } else if (mainScrollRef.current) {
+    } else if (isDesktopViewport && mainScrollRef.current) {
       mainScrollRef.current.scrollTo({
+        top: 0,
+        behavior: prefersReduced ? 'auto' : 'smooth',
+      });
+    } else if (typeof window !== 'undefined') {
+      window.scrollTo({
         top: 0,
         behavior: prefersReduced ? 'auto' : 'smooth',
       });
@@ -433,10 +455,12 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
   };
 
   const activeMenuLabel =
-    navMenuItems.find((i) => i.id === currentTab)?.label || 'Dashboard Utama';
+    isBranchUser && (currentTab === 'branches' || currentTab === 'pk-units')
+      ? 'Data & Sosmed Pangkalan'
+      : navMenuItems.find((i) => i.id === currentTab)?.label || 'Dashboard Utama';
 
   return (
-    <div className="h-dvh min-h-0 overflow-hidden glass-canvas flex antialiased text-[#12211A]">
+    <div className="min-h-dvh lg:h-dvh lg:min-h-0 lg:overflow-hidden glass-canvas flex antialiased text-[#12211A]">
       {/* Rounded Liquid-Glass Calm Emerald Desktop Sidebar with animated sliding indicators */}
       <motion.aside
         initial={false}
@@ -606,9 +630,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
       </motion.aside>
 
       {/* Main Full-Width Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Full-width Frosted Glass Sticky Header */}
-        <header className="sticky top-0 z-30 glass-surface-strong rounded-none border-x-0 border-t-0 border-b border-white/75 px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 shrink-0 w-full">
+      <div className="flex-1 flex flex-col min-w-0 min-h-dvh lg:min-h-0">
+        {/* Full-width Frosted Glass Header (fixed on mobile to prevent iOS Safari clipping, sticky on desktop) */}
+        <header className="fixed top-0 inset-x-0 lg:sticky lg:top-0 z-40 glass-surface-strong rounded-none border-x-0 border-t-0 border-b border-white/75 px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 shrink-0 w-full">
           {isScrollContainerReady && (
             <ScrollProgressBar
               containerRef={mainScrollRef}
@@ -1022,7 +1046,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
         {/* Scrollable Workspace Body */}
         <main
           ref={mainScrollRef}
-          className="flex-1 p-2.5 sm:p-5 lg:p-6 overflow-y-auto overscroll-contain"
+          className="flex-1 pt-[68px] sm:pt-[76px] px-2.5 pb-8 sm:px-5 sm:pb-8 lg:pt-6 lg:px-6 lg:pb-6 lg:overflow-y-auto lg:overscroll-contain"
         >
           <div ref={mainContentRef} className="max-w-7xl mx-auto">
             {hasCustomAccessRestrictions(currentUser) && (

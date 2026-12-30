@@ -25,6 +25,7 @@ export const GallerySection: React.FC<GallerySectionProps> = ({ onViewAll }) => 
   const { activities, settings } = useApp();
   const [selectedPhoto, setSelectedPhoto] = useState<GalleryPhoto | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef({ active: false, startX: 0, scrollLeft: 0, moved: false });
 
   const allPhotos = useMemo<GalleryPhoto[]>(() => {
     const list: GalleryPhoto[] = [];
@@ -96,12 +97,40 @@ export const GallerySection: React.FC<GallerySectionProps> = ({ onViewAll }) => 
     });
   };
 
+  const handlePointerDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    dragStateRef.current = {
+      active: true,
+      startX: e.pageX,
+      scrollLeft: el.scrollLeft,
+      moved: false,
+    };
+  };
+
+  const handlePointerMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!dragStateRef.current.active || !scrollerRef.current) return;
+    const dx = e.pageX - dragStateRef.current.startX;
+    if (Math.abs(dx) > 5) dragStateRef.current.moved = true;
+    scrollerRef.current.scrollLeft = dragStateRef.current.scrollLeft - dx;
+  };
+
+  const handlePointerEnd = () => {
+    dragStateRef.current.active = false;
+  };
+
   const renderTile = (item: GalleryPhoto, idx: number, rowKey: string) => (
     <button
       key={`${rowKey}-${item.url}-${idx}`}
       type="button"
-      onClick={() => setSelectedPhoto(item)}
-      className="group relative w-[200px] sm:w-[240px] md:w-[265px] aspect-[4/3] shrink-0 rounded-2xl overflow-hidden glass-card cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6B43]"
+      onClick={() => {
+        if (dragStateRef.current.moved) {
+          dragStateRef.current.moved = false;
+          return;
+        }
+        setSelectedPhoto(item);
+      }}
+      className="group relative w-[200px] sm:w-[240px] md:w-[265px] aspect-[4/3] shrink-0 rounded-2xl overflow-hidden glass-card cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6B43] select-none"
       title={`${item.title} — ${item.organizer}`}
     >
       <img
@@ -178,7 +207,11 @@ export const GallerySection: React.FC<GallerySectionProps> = ({ onViewAll }) => 
             <div
               ref={scrollerRef}
               data-lenis-prevent
-              className="overflow-x-auto no-scrollbar scroll-smooth py-1 cursor-grab active:cursor-grabbing"
+              onMouseDown={handlePointerDown}
+              onMouseMove={handlePointerMove}
+              onMouseUp={handlePointerEnd}
+              onMouseLeave={handlePointerEnd}
+              className="overflow-x-auto no-scrollbar py-1 touch-pan-x cursor-grab active:cursor-grabbing [-webkit-overflow-scrolling:touch]"
             >
               <div className="inline-flex flex-col gap-3 sm:gap-3.5 px-1 sm:px-2">
                 <div className="flex items-center gap-3 sm:gap-3.5">
