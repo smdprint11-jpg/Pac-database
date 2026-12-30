@@ -15,7 +15,9 @@ import {
   handleImageError,
   LOCAL_FALLBACK_IMAGES,
   resolveImageUrl,
+  slugifyIdentifier,
 } from '../../utils/rbac';
+import { isArticleActivity } from '../../utils/activityMedia';
 
 interface HeroCarouselProps {
   onOpenLogin: () => void;
@@ -113,56 +115,91 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
         if (cover) galleryPool.push(cover);
       });
 
-    const activeConfigured = slides
-      .filter((s) => s.isActive !== false)
-      .sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0));
+    const selectedActivityIds = Array.isArray(layout.heroSelectedActivityIds)
+      ? layout.heroSelectedActivityIds
+      : [];
 
-    activeConfigured.forEach((s, idx) => {
-      const id = `hero-${s.id || idx}`;
-      if (seenIds.has(id)) return;
-      seenIds.add(id);
-      const rawImg =
-        s.imageUrl && s.imageUrl !== LOCAL_FALLBACK_IMAGES.hero
-          ? s.imageUrl
-          : galleryPool[idx] || s.imageUrl || LOCAL_FALLBACK_IMAGES.activity;
-
-      const rawCtaText = (s.buttonText || '').trim();
-      const isLoginCta =
-        s.buttonLink === '#login' || /login|masuk pengurus/i.test(rawCtaText);
-
-      list.push({
-        id,
-        imageUrl: resolveImageUrl(rawImg, LOCAL_FALLBACK_IMAGES.activity),
-        title: s.title || 'Pangkalan Data Pelajar NU Dukun',
-        description:
-          s.description ||
-          'Data anggota, pengurus, arsip SP, dan dokumentasi kegiatan dalam satu portal terpadu.',
-        ctaText: isLoginCta ? 'Jelajahi Direktori' : rawCtaText || 'Jelajahi Direktori',
-        ctaLink: isLoginCta ? '#ranting-pk' : s.buttonLink || '#ranting-pk',
-      });
-    });
-
-    if (Array.isArray(settings.activityGallery)) {
-      settings.activityGallery.forEach((item, idx) => {
-        if (!item.imageUrl || !item.imageUrl.trim()) return;
-        const alreadyUsed = list.some(
-          (existing) =>
-            existing.title.toLowerCase() === item.title.toLowerCase() ||
-            (existing.imageUrl === resolveImageUrl(item.imageUrl, LOCAL_FALLBACK_IMAGES.activity) &&
-              item.imageUrl !== LOCAL_FALLBACK_IMAGES.activity)
+    if (selectedActivityIds.length > 0) {
+      selectedActivityIds.forEach((actId) => {
+        const act = activities.find(
+          (a) => a.id === actId && a.publicationStatus !== 'DRAFT'
         );
-        if (alreadyUsed) return;
+        if (!act) return;
+        const slideId = `act-${act.id}`;
+        if (seenIds.has(slideId)) return;
+        seenIds.add(slideId);
+        const slug = slugifyIdentifier(act.title || act.id) || encodeURIComponent(act.id);
+        const isArt = isArticleActivity(act);
         list.push({
-          id: `gal-${item.id || idx}`,
-          imageUrl: resolveImageUrl(item.imageUrl, LOCAL_FALLBACK_IMAGES.activity),
-          title: item.title,
-          description: `Dokumentasi resmi kegiatan ${item.unitName || 'PAC IPNU IPPNU Dukun'}${
-            item.date ? ` pada ${item.date}` : ''
-          }.`,
-          ctaText: 'Lihat Galeri',
-          ctaLink: '#galeri',
+          id: slideId,
+          imageUrl: resolveImageUrl(
+            act.coverImage || act.imageUrl,
+            LOCAL_FALLBACK_IMAGES.activity
+          ),
+          title: act.title || 'Berita & Kegiatan Pelajar NU',
+          description:
+            act.summary ||
+            act.description ||
+            (act.content ? act.content.slice(0, 150) : '') ||
+            `Dokumentasi resmi ${act.organizer || 'PAC IPNU IPPNU Dukun'}.`,
+          ctaText: isArt ? 'Lihat Unduhan' : 'Baca Berita',
+          ctaLink: `#kegiatan/${slug}`,
         });
       });
+    }
+
+    if (list.length === 0) {
+      const activeConfigured = slides
+        .filter((s) => s.isActive !== false)
+        .sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0));
+
+      activeConfigured.forEach((s, idx) => {
+        const id = `hero-${s.id || idx}`;
+        if (seenIds.has(id)) return;
+        seenIds.add(id);
+        const rawImg =
+          s.imageUrl && s.imageUrl !== LOCAL_FALLBACK_IMAGES.hero
+            ? s.imageUrl
+            : galleryPool[idx] || s.imageUrl || LOCAL_FALLBACK_IMAGES.activity;
+
+        const rawCtaText = (s.buttonText || '').trim();
+        const isLoginCta =
+          s.buttonLink === '#login' || /login|masuk pengurus/i.test(rawCtaText);
+
+        list.push({
+          id,
+          imageUrl: resolveImageUrl(rawImg, LOCAL_FALLBACK_IMAGES.activity),
+          title: s.title || 'Pangkalan Data Pelajar NU Dukun',
+          description:
+            s.description ||
+            'Data anggota, pengurus, arsip SP, dan dokumentasi kegiatan dalam satu portal terpadu.',
+          ctaText: isLoginCta ? 'Jelajahi Direktori' : rawCtaText || 'Jelajahi Direktori',
+          ctaLink: isLoginCta ? '#ranting-pk' : s.buttonLink || '#ranting-pk',
+        });
+      });
+
+      if (Array.isArray(settings.activityGallery)) {
+        settings.activityGallery.forEach((item, idx) => {
+          if (!item.imageUrl || !item.imageUrl.trim()) return;
+          const alreadyUsed = list.some(
+            (existing) =>
+              existing.title.toLowerCase() === item.title.toLowerCase() ||
+              (existing.imageUrl === resolveImageUrl(item.imageUrl, LOCAL_FALLBACK_IMAGES.activity) &&
+                item.imageUrl !== LOCAL_FALLBACK_IMAGES.activity)
+          );
+          if (alreadyUsed) return;
+          list.push({
+            id: `gal-${item.id || idx}`,
+            imageUrl: resolveImageUrl(item.imageUrl, LOCAL_FALLBACK_IMAGES.activity),
+            title: item.title,
+            description: `Dokumentasi resmi kegiatan ${item.unitName || 'PAC IPNU IPPNU Dukun'}${
+              item.date ? ` pada ${item.date}` : ''
+            }.`,
+            ctaText: 'Lihat Galeri',
+            ctaLink: '#galeri',
+          });
+        });
+      }
     }
 
     if (list.length === 0) {
@@ -177,8 +214,8 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
       });
     }
 
-    return list.slice(0, 7);
-  }, [activities, settings.activityGallery, slides]);
+    return list.slice(0, 10);
+  }, [activities, layout.heroSelectedActivityIds, settings.activityGallery, slides]);
 
   useEffect(() => {
     const handleVisibility = () => {
@@ -215,6 +252,11 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
     if (link === '#login') {
       e.preventDefault();
       onOpenLogin();
+      return;
+    }
+    if (link.startsWith('#kegiatan/') || link.startsWith('#berita/')) {
+      e.preventDefault();
+      window.location.hash = link;
       return;
     }
     if (link.startsWith('#')) {
@@ -411,32 +453,24 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({ onOpenLogin }) => {
           </svg>
         </div>
 
-        {/* Borderless Headline rising partway onto lower image + compact pills & 1-row stats */}
-        <div
-          className={`relative z-20 -mt-14 px-3.5 pb-3 space-y-2.5 ${
-            isCenteredHero ? 'text-center' : ''
-          }`}
-        >
+        {/* Centered bold headline & description balanced over lower wave + compact pills & 1-row stats */}
+        <div className="relative z-20 -mt-12 px-4 pt-1 pb-3 space-y-2.5 text-center">
           <motion.div
             key={`mobile-slide-${currentSlide.id}`}
             initial={prefersReduced ? false : { opacity: 0.01, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-            className="space-y-1.5"
+            className="flex flex-col items-center justify-center text-center space-y-2 min-h-[108px]"
           >
-            <h1 className="text-[1.24rem] font-extrabold tracking-[-0.025em] leading-[1.16] text-[#0B5D3A] drop-shadow-[0_1px_2px_rgba(255,255,255,0.9)]">
+            <h1 className="text-[1.35rem] font-black tracking-[-0.025em] leading-[1.15] text-[#0B5D3A] drop-shadow-[0_1px_2px_rgba(255,255,255,0.95)] text-center max-w-[330px] mx-auto">
               {effectiveTitle}
             </h1>
 
-            <p className="text-[11.5px] text-[#176843] leading-snug line-clamp-2 max-w-md mx-auto">
+            <p className="text-[11.5px] font-medium text-[#176843] leading-snug line-clamp-2 max-w-[310px] mx-auto text-center">
               {effectiveDescription}
             </p>
 
-            <div
-              className={`flex items-center gap-2 pt-1 ${
-                isCenteredHero ? 'justify-center' : ''
-              }`}
-            >
+            <div className="flex items-center justify-center gap-2 pt-1 w-full">
               <button
                 type="button"
                 onClick={onOpenLogin}

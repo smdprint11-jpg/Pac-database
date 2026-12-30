@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
   IdCard,
   Loader2,
   Mail,
@@ -42,6 +43,7 @@ import {
   buildWhatsAppShareUrl,
   copyNewsShareLink,
 } from '../../utils/shareNews';
+import { getActivityDownloadLinks } from '../../utils/activityMedia';
 
 interface DedicatedPageBaseProps {
   onBackHome: () => void;
@@ -89,6 +91,9 @@ export const BeritaDedicatedPage: React.FC<BeritaDedicatedPageProps> = ({
   const categories = useMemo(() => {
     const base = [
       'ALL',
+      'Artikel',
+      'Template SP',
+      'Logo & Desain',
       'Kaderisasi',
       'Organisasi',
       'Keagamaan',
@@ -380,6 +385,39 @@ export const BeritaDedicatedPage: React.FC<BeritaDedicatedPageProps> = ({
                     )}
                   </div>
 
+                  {(() => {
+                    const dlLinks = getActivityDownloadLinks(activeArticle);
+                    if (dlLinks.length === 0) return null;
+                    return (
+                      <div className="p-4 sm:p-5 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-3">
+                        <h3 className="text-xs sm:text-sm font-bold text-emerald-950 flex items-center gap-2">
+                          <Download className="w-4 h-4 text-emerald-700" />
+                          <span>Unduhan Media &amp; Template ({dlLinks.length})</span>
+                        </h3>
+                        <div className="flex flex-wrap gap-2.5">
+                          {dlLinks.map((dl) => (
+                            <a
+                              key={dl.id}
+                              href={dl.href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              download
+                              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-bold shadow-xs transition"
+                            >
+                              <Download className="w-4 h-4 shrink-0" />
+                              <span>{dl.label}</span>
+                              {dl.size && (
+                                <span className="text-[11px] font-normal text-emerald-100">
+                                  ({dl.size})
+                                </span>
+                              )}
+                            </a>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {activeArticle.photos && activeArticle.photos.length > 0 && (
                     <div className="pt-5 border-t border-slate-200 space-y-3">
                       <h3 className="text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-700">
@@ -487,6 +525,25 @@ export const BeritaDedicatedPage: React.FC<BeritaDedicatedPageProps> = ({
                         <p className="text-xs text-[#465950] leading-relaxed line-clamp-2">
                           {item.description || item.summary || item.content}
                         </p>
+                        {(() => {
+                          const dlLinks = getActivityDownloadLinks(item);
+                          if (dlLinks.length === 0) return null;
+                          return (
+                            <div className="pt-1">
+                              <a
+                                href={dlLinks[0].href}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                download
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold shadow-xs transition max-w-full"
+                              >
+                                <Download className="w-3.5 h-3.5 shrink-0" />
+                                <span className="truncate">{dlLinks[0].label}</span>
+                              </a>
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                     <div className="px-4 py-3 border-t border-white/60 flex items-center justify-between gap-2 text-xs">

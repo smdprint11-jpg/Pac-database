@@ -33,6 +33,12 @@ import { generateMySqlDump } from '../../utils/phpMysqlExport';
 import { generateCloudflareD1Sql } from '../../utils/cloudflareD1Export';
 import { uploadMediaFile } from '../../lib/mediaUpload';
 import { resolveBrandingLogo } from '../../lib/syncClient';
+import {
+  handleImageError,
+  LOCAL_FALLBACK_IMAGES,
+  resolveImageUrl,
+} from '../../utils/rbac';
+import { isArticleActivity } from '../../utils/activityMedia';
 
 export const WebsiteSettingsView: React.FC = () => {
   const {
@@ -2140,6 +2146,157 @@ export const WebsiteSettingsView: React.FC = () => {
             </div>
           </form>
 
+          {/* Tabel Centang Pilihan Konten Hero (diambil dari Data Berita & Artikel) */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Tabel Pilihan Konten Hero (dari Berita &amp; Artikel)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Centang berita atau artikel yang ingin ditampilkan pada slide banner utama. Jika tidak ada yang dicentang, hero otomatis memakai Daftar Slide manual di bawah.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
+                  {(settings.landingLayout?.heroSelectedActivityIds || []).length} dipilih
+                </span>
+                {(settings.landingLayout?.heroSelectedActivityIds || []).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateSettings({
+                        landingLayout: {
+                          ...(settings.landingLayout || {}),
+                          heroSelectedActivityIds: [],
+                        },
+                      });
+                      showToast('Pilihan konten berita/artikel pada hero dikosongkan', 'info');
+                    }}
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600 text-[11px] font-semibold cursor-pointer"
+                  >
+                    Reset Pilihan
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {(() => {
+              const selectableActivities = activities.filter(
+                (a) => a.publicationStatus !== 'DRAFT'
+              );
+              const selectedIds = new Set(
+                settings.landingLayout?.heroSelectedActivityIds || []
+              );
+              const toggleHeroActivity = (id: string) => {
+                const current = Array.isArray(settings.landingLayout?.heroSelectedActivityIds)
+                  ? settings.landingLayout!.heroSelectedActivityIds!
+                  : [];
+                const next = current.includes(id)
+                  ? current.filter((item) => item !== id)
+                  : [...current, id];
+                updateSettings({
+                  landingLayout: {
+                    ...(settings.landingLayout || {}),
+                    heroSelectedActivityIds: next,
+                  },
+                });
+                showToast(
+                  current.includes(id)
+                    ? 'Konten dihapus dari slide hero'
+                    : 'Konten ditambahkan ke slide hero',
+                  'success'
+                );
+              };
+
+              if (selectableActivities.length === 0) {
+                return (
+                  <div className="p-6 text-center text-xs text-slate-400">
+                    Belum ada data berita atau artikel yang dipublikasikan.
+                  </div>
+                );
+              }
+
+              return (
+                <div className="overflow-x-auto max-h-80 overflow-y-auto">
+                  <table className="w-full text-left border-collapse min-w-[520px]">
+                    <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 z-10">
+                      <tr className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                        <th className="py-2.5 px-4 w-12 text-center">Tampil</th>
+                        <th className="py-2.5 px-3 w-20">Foto</th>
+                        <th className="py-2.5 px-3">Judul Konten</th>
+                        <th className="py-2.5 px-3 w-28">Jenis</th>
+                        <th className="py-2.5 px-4 w-28 text-right">Tanggal</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {selectableActivities.map((act) => {
+                        const checked = selectedIds.has(act.id);
+                        const isArt = isArticleActivity(act);
+                        return (
+                          <tr
+                            key={act.id}
+                            onClick={() => toggleHeroActivity(act.id)}
+                            className={`transition-colors cursor-pointer ${
+                              checked ? 'bg-emerald-50/70 hover:bg-emerald-50' : 'hover:bg-slate-50'
+                            }`}
+                          >
+                            <td className="py-2.5 px-4 text-center">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleHeroActivity(act.id)}
+                                onClick={(e) => e.stopPropagation()}
+                                className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+                                aria-label={`Tampilkan ${act.title} di hero`}
+                              />
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="w-14 h-9 rounded-lg overflow-hidden bg-slate-100 border border-slate-200">
+                                <img
+                                  src={resolveImageUrl(
+                                    act.coverImage || act.imageUrl,
+                                    LOCAL_FALLBACK_IMAGES.activity
+                                  )}
+                                  alt={act.title}
+                                  referrerPolicy="no-referrer"
+                                  onError={(e) =>
+                                    handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)
+                                  }
+                                  className="w-full h-full object-cover"
+                                />
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <p className="font-bold text-slate-900 line-clamp-1">{act.title}</p>
+                              <p className="text-[11px] text-slate-500 truncate">
+                                {act.organizer} · {act.category}
+                              </p>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <span
+                                className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  isArt
+                                    ? 'bg-emerald-700 text-white'
+                                    : 'bg-slate-100 text-slate-700'
+                                }`}
+                              >
+                                {isArt ? 'Artikel' : 'Berita'}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-4 text-right text-[11px] text-slate-500 whitespace-nowrap">
+                              {act.date || '-'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
+          </div>
+
           {/* Daftar Slide Banner Hero */}
           <div className="flex items-center justify-between">
             <div>
@@ -2168,7 +2325,13 @@ export const WebsiteSettingsView: React.FC = () => {
               >
                 <div>
                   <div className="aspect-video relative bg-slate-100 overflow-hidden">
-                    <img src={s.imageUrl} alt={s.title} className="w-full h-full object-cover" />
+                    <img
+                      src={resolveImageUrl(s.imageUrl, LOCAL_FALLBACK_IMAGES.activity)}
+                      alt={s.title}
+                      referrerPolicy="no-referrer"
+                      onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.activity)}
+                      className="w-full h-full object-cover"
+                    />
                     <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/60 text-white">
                       Slide {idx + 1}
                     </span>

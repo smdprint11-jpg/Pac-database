@@ -2,7 +2,7 @@ import React, { useState, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { ConfirmModal } from '../common/ConfirmModal';
-import { Activity, ActivityCategory } from '../../types';
+import { Activity, ActivityAttachment, ActivityCategory } from '../../types';
 import {
   getUserScopeId,
   handleImageError,
@@ -19,6 +19,11 @@ import {
 } from '../../lib/mediaUpload';
 import { ActivitiesBase64MigrationPanel } from './ActivitiesBase64MigrationPanel';
 import { renderTextWithLinks } from '../../utils/linkify';
+import {
+  formatAttachmentSize,
+  getActivityDownloadLinks,
+  isArticleActivity,
+} from '../../utils/activityMedia';
 import {
   Calendar,
   Plus,
@@ -41,6 +46,9 @@ import {
   X,
   Lock,
   ExternalLink,
+  Download,
+  FileText,
+  Link2,
 } from 'lucide-react';
 
 export const ActivitiesView: React.FC = () => {
@@ -62,7 +70,7 @@ export const ActivitiesView: React.FC = () => {
   const targetUnitId = getUserScopeId(currentUser);
   const targetUnitName = currentUser?.targetUnitName;
 
-  const [viewMode, setViewMode] = useState<'berita' | 'foto'>('berita');
+  const [viewMode, setViewMode] = useState<'berita' | 'artikel' | 'foto'>('berita');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | string>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | ActivityCategory>('ALL');
@@ -76,13 +84,16 @@ export const ActivitiesView: React.FC = () => {
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [isUploadingCover, setIsUploadingCover] = useState(false);
   const [isUploadingPhotos, setIsUploadingPhotos] = useState(false);
+  const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const docPhotosInputRef = useRef<HTMLInputElement>(null);
+  const attachmentInputRef = useRef<HTMLInputElement>(null);
 
   // Form state
   const [formData, setFormData] = useState({
     title: '',
+    contentType: 'BERITA' as 'BERITA' | 'ARTIKEL',
     category: 'Kaderisasi' as ActivityCategory,
     organizer: isBranchUser && targetUnitName ? targetUnitName : 'PAC IPNU IPPNU DUKUN',
     unitId: isBranchUser && targetUnitId ? targetUnitId : '',
@@ -95,6 +106,9 @@ export const ActivitiesView: React.FC = () => {
     coverViewUrl: '',
     photos: [] as string[],
     galleryMeta: [] as NonNullable<Activity['galleryMeta']>,
+    downloadUrl: '',
+    downloadLabel: '',
+    attachments: [] as ActivityAttachment[],
     fontFamily: 'font-sans',
     paragraphStyle: 'normal',
     publicationStatus: (isAdmin ? 'PUBLISHED' : 'PENDING_MODERATION') as Activity['publicationStatus'],
@@ -112,6 +126,8 @@ export const ActivitiesView: React.FC = () => {
       : []
     : activities;
 
+  const artikelCount = availableActivities.filter((a) => isArticleActivity(a)).length;
+
   const filtered = availableActivities.filter((a) => {
     const matchesSearch =
       a.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -120,8 +136,9 @@ export const ActivitiesView: React.FC = () => {
 
     const matchesStatus = statusFilter === 'ALL' || a.publicationStatus === statusFilter;
     const matchesCategory = categoryFilter === 'ALL' || a.category === categoryFilter;
+    const matchesMode = viewMode === 'artikel' ? isArticleActivity(a) : true;
 
-    return matchesSearch && matchesStatus && matchesCategory;
+    return matchesSearch && matchesStatus && matchesCategory && matchesMode;
   });
 
   // Compress & upload cover image to Google Drive (use branch-allowed 'gallery' folder for Ranting/PK)
@@ -203,11 +220,60 @@ export const ActivitiesView: React.FC = () => {
     }
   };
 
-  const handleOpenAdd = () => {
+  // Upload downloadable media file (PDF/JPG/PNG/WebP) via existing upload contract
+  const handleAttachmentUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+    const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(file.name);
+    if (!isPdf && !isImage) {
+      showToast(
+        'Untuk file selain PDF/JPG/PNG/WebP (mis. ZIP, DOCX, CDR, PSD), tempelkan link download (Drive/dll) di bawah agar dibungkus jadi tombol download.',
+        'warning'
+      );
+      return;
+    }
+    try {
+      setIsUploadingAttachment(true);
+      showToast('Mengunggah file lampiran media ke Google Drive...', 'info');
+      const uploaded = await uploadMediaFile({
+        file,
+        folder: isPdf ? 'sp-docs' : 'gallery',
+        entityId: selectedActivity?.id || formData.title || 'media',
+        fetchWithAuth,
+        maxWidth: 1920,
+        quality: 0.9,
+      });
+      const newAttachment: ActivityAttachment = {
+        id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: uploaded.name || file.name,
+        url: uploaded.viewUrl || uploaded.url,
+        downloadUrl: uploaded.downloadUrl || uploaded.url || uploaded.viewUrl,
+        fileId: uploaded.fileId,
+        size: formatAttachmentSize(file.size),
+        mimeType: file.type,
+        label: `Download ${file.name}`,
+      };
+      setFormData((prev) => ({
+        ...prev,
+        contentType: 'ARTIKEL',
+        attachments: [...prev.attachments, newAttachment],
+      }));
+      showToast('File media berhasil diunggah & siap didownload', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Gagal mengunggah file media', 'error');
+    } finally {
+      setIsUploadingAttachment(false);
+    }
+  };
+
+  const handleOpenAdd = (defaultType: 'BERITA' | 'ARTIKEL' = 'BERITA') => {
     setSelectedActivity(null);
     setFormData({
       title: '',
-      category: 'Kaderisasi',
+      contentType: defaultType,
+      category: defaultType === 'ARTIKEL' ? 'Artikel' : 'Kaderisasi',
       organizer: isBranchUser && targetUnitName ? targetUnitName : 'PAC IPNU IPPNU DUKUN',
       unitId: isBranchUser && targetUnitId ? targetUnitId : '',
       date: new Date().toISOString().split('T')[0],
@@ -219,6 +285,9 @@ export const ActivitiesView: React.FC = () => {
       coverViewUrl: '',
       photos: [],
       galleryMeta: [],
+      downloadUrl: '',
+      downloadLabel: '',
+      attachments: [],
       fontFamily: 'font-sans',
       paragraphStyle: 'normal',
       publicationStatus: isAdmin ? 'PUBLISHED' : 'PENDING_MODERATION',
@@ -236,6 +305,7 @@ export const ActivitiesView: React.FC = () => {
     setSelectedActivity(act);
     setFormData({
       title: act.title,
+      contentType: isArticleActivity(act) ? 'ARTIKEL' : 'BERITA',
       category: act.category,
       organizer: act.organizer,
       unitId: act.unitId || '',
@@ -248,6 +318,9 @@ export const ActivitiesView: React.FC = () => {
       coverViewUrl: act.coverViewUrl || '',
       photos: act.photos || [],
       galleryMeta: Array.isArray(act.galleryMeta) ? act.galleryMeta : [],
+      downloadUrl: act.downloadUrl || '',
+      downloadLabel: act.downloadLabel || '',
+      attachments: Array.isArray(act.attachments) ? act.attachments : [],
       fontFamily: act.fontFamily || 'font-sans',
       paragraphStyle: act.paragraphStyle || 'normal',
       publicationStatus: act.publicationStatus,
@@ -260,48 +333,51 @@ export const ActivitiesView: React.FC = () => {
     e.preventDefault();
     const finalUnitId = isBranchUser && targetUnitId ? targetUnitId : formData.unitId;
     const finalOrganizer = isBranchUser && targetUnitName ? targetUnitName : formData.organizer;
+    const trimmedDownloadUrl = formData.downloadUrl.trim();
+    const trimmedDownloadLabel = formData.downloadLabel.trim();
+
+    const payload = {
+      title: formData.title,
+      contentType: formData.contentType,
+      category: formData.category,
+      organizer: finalOrganizer,
+      unitId: finalUnitId,
+      date: formData.date,
+      location: formData.location,
+      summary: formData.summary || formData.content.slice(0, 160),
+      content: formData.content,
+      imageUrl: formData.imageUrl,
+      coverFileId: formData.coverFileId || undefined,
+      coverViewUrl: formData.coverViewUrl || undefined,
+      photos: formData.photos,
+      galleryMeta: formData.galleryMeta,
+      downloadUrl: trimmedDownloadUrl || undefined,
+      downloadLabel: trimmedDownloadLabel || undefined,
+      attachments: formData.attachments,
+      fontFamily: formData.fontFamily,
+      paragraphStyle: formData.paragraphStyle,
+      isFeatured: formData.isFeatured,
+    };
 
     if (selectedActivity) {
-      updateActivity(selectedActivity.id, {
-        title: formData.title,
-        category: formData.category,
-        organizer: finalOrganizer,
-        unitId: finalUnitId,
-        date: formData.date,
-        location: formData.location,
-        summary: formData.summary || formData.content.slice(0, 160),
-        content: formData.content,
-        imageUrl: formData.imageUrl,
-        coverFileId: formData.coverFileId || undefined,
-        coverViewUrl: formData.coverViewUrl || undefined,
-        photos: formData.photos,
-        galleryMeta: formData.galleryMeta,
-        fontFamily: formData.fontFamily,
-        paragraphStyle: formData.paragraphStyle,
-        isFeatured: formData.isFeatured,
-      });
-      showToast('Laporan kegiatan berhasil diperbarui', 'success');
+      updateActivity(selectedActivity.id, payload);
+      showToast(
+        formData.contentType === 'ARTIKEL'
+          ? 'Artikel & media unduhan berhasil diperbarui'
+          : 'Laporan kegiatan berhasil diperbarui',
+        'success'
+      );
     } else {
       addActivity({
-        title: formData.title,
-        category: formData.category,
-        organizer: finalOrganizer,
-        unitId: finalUnitId,
-        date: formData.date,
-        location: formData.location,
-        summary: formData.summary || formData.content.slice(0, 160),
-        content: formData.content,
-        imageUrl: formData.imageUrl,
-        coverFileId: formData.coverFileId || undefined,
-        coverViewUrl: formData.coverViewUrl || undefined,
-        photos: formData.photos,
-        galleryMeta: formData.galleryMeta,
-        fontFamily: formData.fontFamily,
-        paragraphStyle: formData.paragraphStyle,
+        ...payload,
         publicationStatus: formData.publicationStatus,
-        isFeatured: formData.isFeatured,
       });
-      showToast('Kegiatan baru berhasil dicatat', 'success');
+      showToast(
+        formData.contentType === 'ARTIKEL'
+          ? 'Artikel & media unduhan berhasil diterbitkan'
+          : 'Kegiatan baru berhasil dicatat',
+        'success'
+      );
     }
     setIsModalOpen(false);
   };
@@ -328,13 +404,24 @@ export const ActivitiesView: React.FC = () => {
           </p>
         </div>
 
-        <button
-          onClick={handleOpenAdd}
-          className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Input Kegiatan Baru</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => handleOpenAdd('ARTIKEL')}
+            className="px-3.5 py-2 rounded-xl bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold flex items-center gap-1.5 shadow-xs transition active:scale-95 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Tambah Artikel / Media</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleOpenAdd('BERITA')}
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Input Kegiatan Baru</span>
+          </button>
+        </div>
       </div>
 
       {/* Panel Migrasi Base64 ke URL Upload (khusus Super Admin, tampil otomatis bila ada base64) */}
@@ -347,23 +434,35 @@ export const ActivitiesView: React.FC = () => {
         />
       )}
 
-      {/* View Mode Tabs (Berita vs Dokumentasi Foto) */}
-      <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white border border-slate-200/80 shadow-xs">
+      {/* View Mode Tabs (Berita vs Artikel/Unduhan vs Dokumentasi Foto) */}
+      <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white border border-slate-200/80 shadow-xs">
         <button
           type="button"
           onClick={() => setViewMode('berita')}
-          className={`px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+          className={`px-3 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
             viewMode === 'berita'
               ? 'bg-emerald-600 text-white shadow-xs'
               : 'text-slate-600 hover:bg-emerald-50 hover:text-emerald-800'
           }`}
         >
-          Daftar Berita &amp; Agenda ({filtered.length})
+          Daftar Berita &amp; Agenda ({availableActivities.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewMode('artikel')}
+          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+            viewMode === 'artikel'
+              ? 'bg-emerald-600 text-white shadow-xs'
+              : 'text-slate-600 hover:bg-emerald-50 hover:text-emerald-800'
+          }`}
+        >
+          <Download className="w-3.5 h-3.5" />
+          <span>Artikel &amp; Unduhan ({artikelCount})</span>
         </button>
         <button
           type="button"
           onClick={() => setViewMode('foto')}
-          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
             viewMode === 'foto'
               ? 'bg-emerald-600 text-white shadow-xs'
               : 'text-slate-600 hover:bg-emerald-50 hover:text-emerald-800'
@@ -393,6 +492,9 @@ export const ActivitiesView: React.FC = () => {
           className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-medium bg-white text-slate-700 focus:outline-hidden"
         >
           <option value="ALL">Semua Kategori</option>
+          <option value="Artikel">Artikel</option>
+          <option value="Template SP">Template SP</option>
+          <option value="Logo & Desain">Logo &amp; Desain</option>
           <option value="Kaderisasi">Kaderisasi</option>
           <option value="Organisasi">Organisasi</option>
           <option value="Keagamaan">Keagamaan</option>
@@ -500,6 +602,12 @@ export const ActivitiesView: React.FC = () => {
                     <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-white/95 text-emerald-800 shadow-xs backdrop-blur-xs">
                       {act.category}
                     </span>
+                    {isArticleActivity(act) && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-700 text-white flex items-center gap-1 shadow-xs">
+                        <Download className="w-3 h-3" />
+                        <span>Artikel</span>
+                      </span>
+                    )}
                     {act.isFeatured && (
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-400 text-slate-950 flex items-center gap-1 shadow-xs">
                         <Sparkles className="w-3 h-3" />
@@ -530,6 +638,31 @@ export const ActivitiesView: React.FC = () => {
                     <p className="text-xs text-slate-600 mt-2 line-clamp-2 leading-relaxed">
                       {act.summary || act.description || act.content}
                     </p>
+
+                    {(() => {
+                      const dlLinks = getActivityDownloadLinks(act);
+                      if (dlLinks.length === 0) return null;
+                      return (
+                        <div className="mt-2.5 flex flex-wrap gap-1.5">
+                          <a
+                            href={dlLinks[0].href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            download
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shadow-xs transition"
+                          >
+                            <Download className="w-3 h-3 shrink-0" />
+                            <span className="truncate max-w-[180px]">{dlLinks[0].label}</span>
+                          </a>
+                          {dlLinks.length > 1 && (
+                            <span className="inline-flex items-center px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-semibold">
+                              +{dlLinks.length - 1} file
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px]">
@@ -600,6 +733,55 @@ export const ActivitiesView: React.FC = () => {
               />
             </div>
 
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Jenis Konten *
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      contentType: 'BERITA',
+                      category:
+                        prev.category === 'Artikel' ||
+                        prev.category === 'Template SP' ||
+                        prev.category === 'Logo & Desain'
+                          ? 'Kaderisasi'
+                          : prev.category,
+                    }))
+                  }
+                  className={`px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                    formData.contentType === 'BERITA'
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-emerald-50'
+                  }`}
+                >
+                  Berita &amp; Laporan Kegiatan
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      contentType: 'ARTIKEL',
+                      category:
+                        prev.category === 'Kaderisasi' ? 'Artikel' : prev.category,
+                    }))
+                  }
+                  className={`px-3 py-2 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    formData.contentType === 'ARTIKEL'
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-emerald-50'
+                  }`}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Artikel &amp; Upload/Download Media</span>
+                </button>
+              </div>
+            </div>
+
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Kategori *</label>
               <select
@@ -607,6 +789,9 @@ export const ActivitiesView: React.FC = () => {
                 onChange={(e) => setFormData({ ...formData, category: e.target.value as any })}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
               >
+                <option value="Artikel">Artikel</option>
+                <option value="Template SP">Template SP</option>
+                <option value="Logo & Desain">Logo &amp; Desain</option>
                 <option value="Kaderisasi">Kaderisasi</option>
                 <option value="Organisasi">Organisasi</option>
                 <option value="Keagamaan">Keagamaan</option>
@@ -808,6 +993,102 @@ export const ActivitiesView: React.FC = () => {
             )}
           </div>
 
+          {/* Media Download & Lampiran File Panel (Template SP, Logo Resmi, Desain) */}
+          <div className="p-3.5 bg-emerald-50/60 border border-emerald-200 rounded-xl space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <label className="block text-xs font-bold text-emerald-950 flex items-center gap-1.5">
+                  <Download className="w-4 h-4 text-emerald-700" />
+                  <span>Lampiran Media &amp; Tombol Download (Opsional / Artikel)</span>
+                </label>
+                <p className="text-[11px] text-emerald-800/80 mt-0.5">
+                  Unggah Template SP, Logo Resmi, atau Logo Hari Peringatan (PDF/PNG/JPG/WebP), atau tempelkan link download untuk dibungkus menjadi tombol Download.
+                </p>
+              </div>
+              <div>
+                <input
+                  type="file"
+                  ref={attachmentInputRef}
+                  accept=".pdf,image/png,image/jpeg,image/webp"
+                  onChange={handleAttachmentUpload}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={isUploadingAttachment}
+                  onClick={() => attachmentInputRef.current?.click()}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{isUploadingAttachment ? 'Mengunggah...' : 'Upload File Media'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1 flex items-center gap-1">
+                  <Link2 className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Link Download Eksternal (Google Drive / MediaFire / Canva)</span>
+                </label>
+                <input
+                  type="url"
+                  value={formData.downloadUrl}
+                  onChange={(e) => setFormData({ ...formData, downloadUrl: e.target.value })}
+                  placeholder="https://drive.google.com/file/d/..."
+                  className="w-full px-3 py-2 rounded-lg border border-emerald-300 bg-white text-xs focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Teks Tombol Download
+                </label>
+                <input
+                  type="text"
+                  value={formData.downloadLabel}
+                  onChange={(e) => setFormData({ ...formData, downloadLabel: e.target.value })}
+                  placeholder="Contoh: Download Template SP (DOCX)"
+                  className="w-full px-3 py-2 rounded-lg border border-emerald-300 bg-white text-xs focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+            </div>
+
+            {formData.attachments.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                <span className="text-[11px] font-semibold text-emerald-900">
+                  File Terlampir ({formData.attachments.length}):
+                </span>
+                {formData.attachments.map((att) => (
+                  <div
+                    key={att.id}
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white border border-emerald-200 text-xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <FileText className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900 truncate">{att.name}</p>
+                        {att.size && <p className="text-[10px] text-slate-500">{att.size}</p>}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          attachments: prev.attachments.filter((item) => item.id !== att.id),
+                        }))
+                      }
+                      className="p-1 rounded-lg text-red-500 hover:bg-red-50 cursor-pointer shrink-0"
+                      title="Hapus lampiran"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
               Ringkasan Singkat (Lead Berita)
@@ -973,6 +1254,39 @@ export const ActivitiesView: React.FC = () => {
                   'Belum ada isi laporan kegiatan.'
               )}
             </div>
+
+            {(() => {
+              const dlLinks = getActivityDownloadLinks(detailActivity);
+              if (dlLinks.length === 0) return null;
+              return (
+                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2.5">
+                  <h4 className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
+                    <Download className="w-4 h-4 text-emerald-700" />
+                    <span>Unduhan Media &amp; Lampiran ({dlLinks.length})</span>
+                  </h4>
+                  <div className="flex flex-wrap gap-2">
+                    {dlLinks.map((dl) => (
+                      <a
+                        key={dl.id}
+                        href={dl.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        download
+                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-xs transition"
+                      >
+                        <Download className="w-3.5 h-3.5 shrink-0" />
+                        <span>{dl.label}</span>
+                        {dl.size && (
+                          <span className="text-[10px] font-normal text-emerald-100">
+                            ({dl.size})
+                          </span>
+                        )}
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
 
             {detailActivity.photos && detailActivity.photos.length > 0 && (
               <div className="pt-3 border-t border-slate-100 space-y-2">

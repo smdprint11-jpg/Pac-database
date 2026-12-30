@@ -18,6 +18,7 @@ import {
   Check,
   MessageCircle,
   Share2,
+  Download,
 } from 'lucide-react';
 import {
   findActivityByIdentifier,
@@ -31,6 +32,10 @@ import {
   buildWhatsAppShareUrl,
   copyNewsShareLink,
 } from '../../utils/shareNews';
+import {
+  getActivityDownloadLinks,
+  isArticleActivity,
+} from '../../utils/activityMedia';
 import { FadeUp } from '../common/MotionPrimitives';
 
 interface NewsSectionProps {
@@ -45,7 +50,7 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
   onViewAll,
 }) => {
   const { activities, settings, fetchWithAuth, showToast } = useApp();
-  const [contentMode, setContentMode] = useState<'berita' | 'foto'>('berita');
+  const [contentMode, setContentMode] = useState<'berita' | 'artikel' | 'foto'>('berita');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [showAllNews, setShowAllNews] = useState(false);
   const [activeArticle, setActiveArticle] = useState<Activity | null>(null);
@@ -178,10 +183,18 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
     [activities]
   );
 
+  const publishedArticles = useMemo(
+    () => published.filter((a) => isArticleActivity(a)),
+    [published]
+  );
+
   // Dynamically include EVERY category present in published activities
   const categories = useMemo(() => {
     const base = [
       'ALL',
+      'Artikel',
+      'Template SP',
+      'Logo & Desain',
       'Kaderisasi',
       'Organisasi',
       'Keagamaan',
@@ -200,13 +213,12 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
     );
   }, [published]);
 
-  const filtered = useMemo(
-    () =>
-      published.filter((a) =>
-        selectedCategory === 'ALL' ? true : a.category === selectedCategory
-      ),
-    [published, selectedCategory]
-  );
+  const filtered = useMemo(() => {
+    const pool = contentMode === 'artikel' ? publishedArticles : published;
+    return pool.filter((a) =>
+      selectedCategory === 'ALL' ? true : a.category === selectedCategory
+    );
+  }, [contentMode, published, publishedArticles, selectedCategory]);
 
   const visibleItems = showAllNews ? filtered : filtered.slice(0, 6);
 
@@ -294,7 +306,7 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 self-start md:self-auto">
-            {/* Berita / Foto Tab Switcher */}
+            {/* Berita / Artikel / Foto Tab Switcher */}
             <div className="inline-flex items-center gap-1 p-0.5 sm:p-1 glass-tint rounded-full sm:rounded-xl">
               <button
                 type="button"
@@ -307,6 +319,18 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
               >
                 <Newspaper className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                 <span>Berita ({published.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setContentMode('artikel')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full sm:rounded-lg text-[11px] sm:text-xs font-semibold transition-all cursor-pointer ${
+                  contentMode === 'artikel'
+                    ? 'glass-btn-primary'
+                    : 'text-[#465950] hover:text-[#12211A]'
+                }`}
+              >
+                <Download className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                <span>Artikel ({publishedArticles.length})</span>
               </button>
               <button
                 type="button"
@@ -358,12 +382,14 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
           ))}
         </div>
 
-        {/* Content Grid: Berita vs Foto */}
-        {contentMode === 'berita' ? (
+        {/* Content Grid: Berita / Artikel vs Foto */}
+        {contentMode === 'berita' || contentMode === 'artikel' ? (
           visibleItems.length > 0 ? (
             <div className="space-y-4 sm:space-y-5">
               <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-5">
-                {visibleItems.map((item) => (
+                {visibleItems.map((item) => {
+                  const dlLinks = getActivityDownloadLinks(item);
+                  return (
                   <article
                     key={item.id}
                     onClick={() => openArticleDetail(item)}
@@ -396,6 +422,22 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
                         <p className="hidden sm:line-clamp-2 text-xs text-[#465950] leading-relaxed">
                           {renderTextWithLinks(item.description || item.summary || '')}
                         </p>
+
+                        {dlLinks.length > 0 && (
+                          <div className="pt-1">
+                            <a
+                              href={dlLinks[0].href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              download
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg glass-btn-primary text-[10px] sm:text-[11px] font-semibold max-w-full"
+                            >
+                              <Download className="w-3 h-3 shrink-0" />
+                              <span className="truncate">{dlLinks[0].label}</span>
+                            </a>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -435,7 +477,8 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
                       </div>
                     </div>
                   </article>
-                ))}
+                  );
+                })}
               </div>
 
               {filtered.length > 6 && (
@@ -461,7 +504,9 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
                 <BookOpen className="w-4 h-4 sm:w-5 sm:h-5" />
               </span>
               <p className="text-xs sm:text-sm font-semibold text-[#12211A]">
-                Belum ada berita pada kategori ini
+                {contentMode === 'artikel'
+                  ? 'Belum ada artikel atau media unduhan pada kategori ini'
+                  : 'Belum ada berita pada kategori ini'}
               </p>
             </div>
           )
@@ -601,6 +646,39 @@ export const NewsSection: React.FC<NewsSectionProps> = ({
                     'Isi lengkap artikel belum tersedia.'
                 )}
               </div>
+
+              {(() => {
+                const dlLinks = getActivityDownloadLinks(activeArticle);
+                if (dlLinks.length === 0) return null;
+                return (
+                  <div className="glass-tint rounded-2xl p-3.5 sm:p-4 space-y-2.5 border border-emerald-200/80">
+                    <div className="flex items-center gap-2 text-xs font-bold text-[#0B5D3A]">
+                      <Download className="w-4 h-4 text-[#0F6B43]" />
+                      <span>Unduhan Media &amp; Template ({dlLinks.length})</span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {dlLinks.map((dl) => (
+                        <a
+                          key={dl.id}
+                          href={dl.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          download
+                          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl glass-btn-primary text-xs font-semibold shadow-xs"
+                        >
+                          <Download className="w-3.5 h-3.5 shrink-0" />
+                          <span>{dl.label}</span>
+                          {dl.size && (
+                            <span className="text-[10px] font-normal text-emerald-100">
+                              ({dl.size})
+                            </span>
+                          )}
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {activeArticle.photos && activeArticle.photos.length > 0 && (
                 <div className="pt-4 border-t border-white/60">

@@ -23,7 +23,10 @@ export type ActivityCategory =
   | 'Pelatihan'
   | 'Kegiatan Ranting'
   | 'Kegiatan PK'
-  | 'Kegiatan PAC';
+  | 'Kegiatan PAC'
+  | 'Artikel'
+  | 'Template SP'
+  | 'Logo & Desain';
 
 export interface UserAccessPermissions {
   readOnly?: boolean;
@@ -286,9 +289,24 @@ export interface Activity {
   }>;
   fontFamily?: string; // Selected font
   paragraphStyle?: string; // Paragraph formatting
+  contentType?: 'BERITA' | 'ARTIKEL';
+  downloadUrl?: string;
+  downloadLabel?: string;
+  attachments?: ActivityAttachment[];
   isFeatured?: boolean;
   publicationStatus: 'PUBLISHED' | 'DRAFT' | 'PENDING_MODERATION' | 'Dipublikasikan' | 'Menunggu Moderasi';
   createdAt?: string;
+}
+
+export interface ActivityAttachment {
+  id: string;
+  name: string;
+  url: string;
+  downloadUrl?: string;
+  fileId?: string;
+  size?: string;
+  mimeType?: string;
+  label?: string;
 }
 
 export interface ActivityGalleryItem {
@@ -506,6 +524,7 @@ export interface LandingLayoutConfig {
   heroHeight?: 'compact' | 'normal' | 'tall';
   heroTextAlign?: 'left' | 'center';
   heroAutoPlayMs?: number;
+  heroSelectedActivityIds?: string[];
   // Hero Ketua & Pengurus Slideshow
   heroOfficerSectionTitle?: string;
   heroOfficerSliderPosition?: 'bottom' | 'right' | 'hidden';

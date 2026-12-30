@@ -120,6 +120,7 @@ const DEFAULT_LANDING_LAYOUT: Required<Omit<LandingLayoutConfig, 'sectionVisibil
   heroHeight: 'normal',
   heroTextAlign: 'left',
   heroAutoPlayMs: 5200,
+  heroSelectedActivityIds: [],
   heroOfficerSectionTitle: 'Ketua & Pengurus Harian PAC',
   heroOfficerSliderPosition: 'bottom',
   heroOfficerCardSize: 'md',

@@ -99,9 +99,9 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) =
   );
 
   return (
-    <div className="space-y-3.5 sm:space-y-6">
+    <div className="space-y-2.5 sm:space-y-6">
       {/* Header Row */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
         <div className="min-w-0">
           <h2 className="text-base sm:text-xl font-bold text-[#12211A] tracking-tight">
             Ringkasan Data Organisasi
@@ -180,28 +180,28 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) =
         </div>
       )}
 
-      {/* Row 1: 4 Soft-Colored KPI Tiles (2x2 compact on mobile, 4-col on xl) */}
+      {/* Row 1: 4 Soft-Colored KPI Tiles (1 single compact row on mobile, 4-col on xl) */}
       <div
         ref={kpiGridRef}
-        className="grid grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-4"
+        className="grid grid-cols-4 gap-1.5 sm:gap-4"
       >
         <button
           type="button"
           data-gsap-card
           onClick={() => onNavigateTab('branches')}
-          className="text-left p-3 sm:p-5 rounded-xl sm:rounded-2xl kpi-emerald text-white flex items-center justify-between gap-2 sm:gap-3 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer"
+          className="text-center sm:text-left px-1.5 py-2 sm:p-5 rounded-xl sm:rounded-2xl kpi-emerald text-white flex flex-col sm:flex-row items-center sm:justify-between gap-0.5 sm:gap-3 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer min-w-0"
         >
-          <div className="min-w-0">
-            <p className="text-[10px] sm:text-[11px] font-medium text-emerald-50/90 truncate">Ranting &amp; PK</p>
-            <div className="text-xl sm:text-3xl font-bold tracking-tight tabular-nums mt-0.5">
+          <div className="min-w-0 w-full">
+            <p className="text-[8.5px] sm:text-[11px] font-medium text-emerald-50/95 truncate leading-tight">Ranting &amp; PK</p>
+            <div className="text-base sm:text-3xl font-extrabold sm:font-bold tracking-tight tabular-nums mt-0.5 leading-none sm:leading-tight">
               {units.length}
             </div>
-            <p className="text-[10px] sm:text-[11px] text-emerald-50/85 mt-0.5 sm:mt-1 truncate">
+            <p className="hidden sm:block text-[11px] text-emerald-50/85 mt-1 truncate">
               {activeUnits.length} aktif · {pkList.length} PK
             </p>
           </div>
-          <div className="w-8 h-8 sm:w-11 sm:h-11 rounded-full bg-white/25 backdrop-blur-md border border-white/40 flex items-center justify-center shrink-0">
-            <Building2 className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+          <div className="hidden sm:flex w-11 h-11 rounded-full bg-white/25 backdrop-blur-md border border-white/40 items-center justify-center shrink-0">
+            <Building2 className="w-5 h-5 text-white" />
           </div>
         </button>
 
@@ -209,19 +209,19 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) =
           type="button"
           data-gsap-card
           onClick={() => onNavigateTab('members')}
-          className="text-left p-3 sm:p-5 rounded-xl sm:rounded-2xl kpi-teal text-white flex items-center justify-between gap-2 sm:gap-3 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer"
+          className="text-center sm:text-left px-1.5 py-2 sm:p-5 rounded-xl sm:rounded-2xl kpi-teal text-white flex flex-col sm:flex-row items-center sm:justify-between gap-0.5 sm:gap-3 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer min-w-0"
         >
-          <div className="min-w-0">
-            <p className="text-[10px] sm:text-[11px] font-medium text-teal-50/90 truncate">Total Anggota</p>
-            <div className="text-xl sm:text-3xl font-bold tracking-tight tabular-nums mt-0.5">
+          <div className="min-w-0 w-full">
+            <p className="text-[8.5px] sm:text-[11px] font-medium text-teal-50/95 truncate leading-tight">Anggota</p>
+            <div className="text-base sm:text-3xl font-extrabold sm:font-bold tracking-tight tabular-nums mt-0.5 leading-none sm:leading-tight">
               {totalUnitMembers.toLocaleString('id-ID')}
             </div>
-            <p className="text-[10px] sm:text-[11px] text-teal-50/85 mt-0.5 sm:mt-1 truncate">
+            <p className="hidden sm:block text-[11px] text-teal-50/85 mt-1 truncate">
               {officers.length} pengurus
             </p>
           </div>
-          <div className="w-8 h-8 sm:w-11 sm:h-11 rounded-full bg-white/25 backdrop-blur-md border border-white/40 flex items-center justify-center shrink-0">
-            <Users className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+          <div className="hidden sm:flex w-11 h-11 rounded-full bg-white/25 backdrop-blur-md border border-white/40 items-center justify-center shrink-0">
+            <Users className="w-5 h-5 text-white" />
           </div>
         </button>
 
@@ -229,19 +229,19 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) =
           type="button"
           data-gsap-card
           onClick={() => onNavigateTab('sp')}
-          className="text-left p-3 sm:p-5 rounded-xl sm:rounded-2xl kpi-sage text-white flex items-center justify-between gap-2 sm:gap-3 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer"
+          className="text-center sm:text-left px-1.5 py-2 sm:p-5 rounded-xl sm:rounded-2xl kpi-sage text-white flex flex-col sm:flex-row items-center sm:justify-between gap-0.5 sm:gap-3 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer min-w-0"
         >
-          <div className="min-w-0">
-            <p className="text-[10px] sm:text-[11px] font-medium text-emerald-50/90 truncate">Arsip SP Aktif</p>
-            <div className="text-xl sm:text-3xl font-bold tracking-tight tabular-nums mt-0.5">
+          <div className="min-w-0 w-full">
+            <p className="text-[8.5px] sm:text-[11px] font-medium text-emerald-50/95 truncate leading-tight">SP Aktif</p>
+            <div className="text-base sm:text-3xl font-extrabold sm:font-bold tracking-tight tabular-nums mt-0.5 leading-none sm:leading-tight">
               {activeSps.length}
             </div>
-            <p className="text-[10px] sm:text-[11px] text-emerald-50/85 mt-0.5 sm:mt-1 truncate">
+            <p className="hidden sm:block text-[11px] text-emerald-50/85 mt-1 truncate">
               {spDocuments.length} total SP
             </p>
           </div>
-          <div className="w-8 h-8 sm:w-11 sm:h-11 rounded-full bg-white/25 backdrop-blur-md border border-white/40 flex items-center justify-center shrink-0">
-            <FileText className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+          <div className="hidden sm:flex w-11 h-11 rounded-full bg-white/25 backdrop-blur-md border border-white/40 items-center justify-center shrink-0">
+            <FileText className="w-5 h-5 text-white" />
           </div>
         </button>
 
@@ -249,52 +249,52 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) =
           type="button"
           data-gsap-card
           onClick={() => onNavigateTab('activities')}
-          className="text-left p-3 sm:p-5 rounded-xl sm:rounded-2xl kpi-amber text-white flex items-center justify-between gap-2 sm:gap-3 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer"
+          className="text-center sm:text-left px-1.5 py-2 sm:p-5 rounded-xl sm:rounded-2xl kpi-amber text-white flex flex-col sm:flex-row items-center sm:justify-between gap-0.5 sm:gap-3 hover:-translate-y-0.5 transition-all duration-300 cursor-pointer min-w-0"
         >
-          <div className="min-w-0">
-            <p className="text-[10px] sm:text-[11px] font-medium text-amber-50/95 truncate">Berita &amp; Agenda</p>
-            <div className="text-xl sm:text-3xl font-bold tracking-tight tabular-nums mt-0.5">
+          <div className="min-w-0 w-full">
+            <p className="text-[8.5px] sm:text-[11px] font-medium text-amber-50/95 truncate leading-tight">Berita</p>
+            <div className="text-base sm:text-3xl font-extrabold sm:font-bold tracking-tight tabular-nums mt-0.5 leading-none sm:leading-tight">
               {activities.length}
             </div>
-            <p className="text-[10px] sm:text-[11px] text-amber-50/90 mt-0.5 sm:mt-1 truncate">
+            <p className="hidden sm:block text-[11px] text-amber-50/90 mt-1 truncate">
               Skor rata-rata {avgCompleteness}%
             </p>
           </div>
-          <div className="w-8 h-8 sm:w-11 sm:h-11 rounded-full bg-white/25 backdrop-blur-md border border-white/40 flex items-center justify-center shrink-0">
-            <Calendar className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+          <div className="hidden sm:flex w-11 h-11 rounded-full bg-white/25 backdrop-blur-md border border-white/40 items-center justify-center shrink-0">
+            <Calendar className="w-5 h-5 text-white" />
           </div>
         </button>
       </div>
 
       {/* Row 2: Stacked BarChart (Left) + Elevated Donut Chart Card with Centered Metric (Right) */}
       <FadeUp delay={0.05} distance={18}>
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-5 items-stretch">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 sm:gap-5 items-stretch">
         {/* Left Stacked Bar Chart */}
-        <div className="lg:col-span-7 glass-surface rounded-2xl sm:rounded-3xl p-3.5 sm:p-6 flex flex-col justify-between">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3 sm:mb-4">
+        <div className="lg:col-span-7 glass-surface rounded-2xl sm:rounded-3xl p-3 sm:p-6 flex flex-col justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 mb-2 sm:mb-4">
             <div>
               <h3 className="text-xs sm:text-base font-bold text-[#12211A]">
                 Pertumbuhan Kader per Unit
               </h3>
-              <p className="text-[10.5px] sm:text-[11px] text-[#465950]">
+              <p className="text-[10px] sm:text-[11px] text-[#465950] hidden sm:block">
                 Gabungan anggota &amp; pengurus pada pangkalan teratas
               </p>
             </div>
-            <div className="flex items-center gap-3 text-[10.5px] sm:text-[11px] text-[#465950]">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#0F6B43]" />
+            <div className="flex items-center gap-2.5 sm:gap-3 text-[10px] sm:text-[11px] text-[#465950]">
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-[#0F6B43]" />
                 Anggota
               </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#69BE96]" />
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-[#69BE96]" />
                 Pengurus
               </span>
             </div>
           </div>
 
-          <div className="h-44 sm:h-60 w-full">
+          <div className="h-32 sm:h-60 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={stackedData} margin={{ top: 10, right: 8, left: -24, bottom: 6 }}>
+              <BarChart data={stackedData} margin={{ top: 6, right: 6, left: -26, bottom: 2 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(15,107,67,0.12)" />
                 <XAxis
                   dataKey="name"
@@ -338,13 +338,13 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) =
         </div>
 
         {/* Right Elevated Donut Card with Centered Primary Metric & 3-Column Legend */}
-        <div className="lg:col-span-5 glass-surface-strong rounded-2xl sm:rounded-3xl p-3.5 sm:p-6 flex flex-col justify-between shadow-[0_18px_38px_-20px_rgba(12,72,44,0.28)]">
+        <div className="lg:col-span-5 glass-surface-strong rounded-2xl sm:rounded-3xl p-3 sm:p-6 flex flex-col justify-between shadow-[0_18px_38px_-20px_rgba(12,72,44,0.28)]">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h3 className="text-xs sm:text-base font-bold text-[#12211A]">
                 Kelengkapan Rata-Rata
               </h3>
-              <p className="text-[10.5px] sm:text-[11px] text-[#465950]">Distribusi status {units.length} pangkalan</p>
+              <p className="text-[10px] sm:text-[11px] text-[#465950] hidden sm:block">Distribusi status {units.length} pangkalan</p>
             </div>
             <button
               type="button"
@@ -355,7 +355,7 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) =
             </button>
           </div>
 
-          <div className="relative h-40 sm:h-52 w-full my-1">
+          <div className="relative h-28 sm:h-52 w-full my-0.5 sm:my-1">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
@@ -366,8 +366,8 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) =
                   }
                   cx="50%"
                   cy="50%"
-                  innerRadius={52}
-                  outerRadius={72}
+                  innerRadius="62%"
+                  outerRadius="88%"
                   paddingAngle={4}
                   dataKey="value"
                   stroke="none"
@@ -391,32 +391,33 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigateTab }) =
               </PieChart>
             </ResponsiveContainer>
             <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-              <span className="text-xl sm:text-3xl font-extrabold text-[#12211A] tabular-nums leading-none">
+              <span className="text-base sm:text-3xl font-extrabold text-[#12211A] tabular-nums leading-none">
                 {avgCompleteness}%
               </span>
-              <span className="text-[10px] sm:text-[11px] text-[#465950] mt-1 font-medium">Skor Rata-Rata</span>
+              <span className="text-[9px] sm:text-[11px] text-[#465950] mt-0.5 sm:mt-1 font-medium">Rata-Rata</span>
             </div>
           </div>
 
           {/* 3-Column Percentage Legend */}
-          <div className="grid grid-cols-3 gap-2 pt-2.5 sm:pt-3 border-t border-white/70">
+          <div className="grid grid-cols-3 gap-2 pt-2 sm:pt-3 border-t border-white/70">
             {[
               { label: 'Aktif', count: activeUnits.length, color: '#0F6B43' },
               { label: 'Perhatian', count: attentionUnits.length, color: '#D4A137' },
               { label: 'Nonaktif', count: inactiveUnits.length, color: '#64A38A' },
             ].map((item) => (
               <div key={item.label} className="text-left min-w-0">
-                <div className="flex items-center gap-1.5 text-[10.5px] sm:text-[11px] text-[#465950] truncate">
+                <div className="flex items-center gap-1 text-[10px] sm:text-[11px] text-[#465950] truncate">
                   <span
-                    className="w-2 h-2 rounded-full shrink-0"
+                    className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shrink-0"
                     style={{ backgroundColor: item.color }}
                   />
                   <span className="truncate">{item.label}</span>
                 </div>
-                <div className="text-xs sm:text-sm font-bold text-[#12211A] tabular-nums mt-0.5">
+                <div className="text-xs sm:text-sm font-bold text-[#12211A] tabular-nums">
                   {Math.round((item.count / totalUnitsSafe) * 100)}%
+                  <span className="text-[9.5px] sm:hidden font-normal text-[#465950] ml-1">({item.count})</span>
                 </div>
-                <div className="text-[10px] text-[#465950] tabular-nums">{item.count} unit</div>
+                <div className="hidden sm:block text-[10px] text-[#465950] tabular-nums">{item.count} unit</div>
               </div>
             ))}
           </div>
