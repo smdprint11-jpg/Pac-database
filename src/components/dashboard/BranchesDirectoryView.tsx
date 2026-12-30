@@ -8,7 +8,9 @@ import {
   getActiveStatusBadge,
   normalizeSocialUrl,
   countUnitSocialLinks,
+  DEFAULT_WEIGHTS,
 } from '../../utils/scoring';
+import { uploadMediaFile } from '../../lib/mediaUpload';
 import {
   findUnitByIdentifier,
   getOfficerFallbackAvatar,
@@ -48,6 +50,8 @@ import {
   Facebook,
   Youtube,
   Share2,
+  Upload,
+  Loader2,
 } from 'lucide-react';
 
 export const BranchesDirectoryView: React.FC = () => {
@@ -63,7 +67,11 @@ export const BranchesDirectoryView: React.FC = () => {
     deleteUnit,
     currentUser,
     settings,
+    weights,
+    fetchWithAuth,
+    showToast,
   } = useApp();
+  const socialWeight = Number(weights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10);
 
   const rawPacPhone = (settings.footerPhone || settings.phone || '6281234567890').replace(/[^0-9]/g, '');
   const pacWaNumber = rawPacPhone.startsWith('0') ? '62' + rawPacPhone.slice(1) : rawPacPhone;
@@ -94,11 +102,14 @@ export const BranchesDirectoryView: React.FC = () => {
   >('profil');
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
 
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+
   // Form state
   const [formUnit, setFormUnit] = useState({
     name: '',
     villageOrSchool: '',
     type: 'RANTING' as UnitType,
+    logo: '',
     leaderIpnu: '',
     leaderIppnu: '',
     phoneLeader: '',
@@ -152,6 +163,7 @@ export const BranchesDirectoryView: React.FC = () => {
       name: 'PR IPNU IPPNU Desa Baru',
       villageOrSchool: 'Desa Baru',
       type: 'RANTING',
+      logo: '',
       leaderIpnu: '',
       leaderIppnu: '',
       phoneLeader: '',
@@ -199,6 +211,7 @@ export const BranchesDirectoryView: React.FC = () => {
       name: unit.name,
       villageOrSchool: unit.villageOrSchool,
       type: unit.type,
+      logo: unit.logo || '',
       leaderIpnu: syncedIpnu,
       leaderIppnu: syncedIppnu,
       phoneLeader: unit.phoneLeader || '',
@@ -222,6 +235,29 @@ export const BranchesDirectoryView: React.FC = () => {
     setIsAddModalOpen(true);
   };
 
+  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsUploadingLogo(true);
+    try {
+      const uploaded = await uploadMediaFile({
+        file,
+        folder: 'avatars',
+        entityId: selectedUnit?.id || 'unit-new',
+        fetchWithAuth,
+        maxWidth: 960,
+        quality: 0.84,
+      });
+      setFormUnit((prev) => ({ ...prev, logo: uploaded.viewUrl || uploaded.url }));
+      showToast('Foto profil pangkalan berhasil diunggah', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Gagal mengunggah foto profil pangkalan', 'error');
+    } finally {
+      setIsUploadingLogo(false);
+    }
+  };
+
   const handleSaveUnit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanedSocialLinks = {
@@ -234,15 +270,20 @@ export const BranchesDirectoryView: React.FC = () => {
       if (isBranchUser && selectedUnit.id !== targetUnitId) return;
       const safePayload = isBranchUser
         ? {
+            logo: formUnit.logo.trim(),
             villageOrSchool: formUnit.villageOrSchool,
             type: formUnit.type,
+            address: formUnit.address.trim(),
+            phoneLeader: formUnit.phoneLeader.trim(),
+            email: formUnit.email.trim(),
+            foundedYear: formUnit.foundedYear.trim(),
             socialLinks: cleanedSocialLinks,
           }
-        : { ...formUnit, socialLinks: cleanedSocialLinks };
+        : { ...formUnit, logo: formUnit.logo.trim(), socialLinks: cleanedSocialLinks };
       updateUnit(selectedUnit.id, safePayload);
     } else {
       if (!isAdmin) return;
-      addUnit({ ...formUnit, socialLinks: cleanedSocialLinks });
+      addUnit({ ...formUnit, logo: formUnit.logo.trim(), socialLinks: cleanedSocialLinks });
     }
     setIsAddModalOpen(false);
   };
@@ -399,14 +440,27 @@ export const BranchesDirectoryView: React.FC = () => {
                     </td>
                     <td className="py-3 px-4">
                       <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                        {unit.type === 'RANTING' ? (
+                        {unit.logo ? (
+                          <img
+                            src={resolveImageUrl(unit.logo, LOCAL_FALLBACK_IMAGES.logo)}
+                            alt={unit.name}
+                            referrerPolicy="no-referrer"
+                            onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.logo)}
+                            className="w-6 h-6 rounded-md object-cover border border-slate-200 shrink-0"
+                          />
+                        ) : unit.type === 'RANTING' ? (
                           <Building2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                         ) : (
                           <School className="w-3.5 h-3.5 text-teal-600 shrink-0" />
                         )}
                         <span>{unit.name}</span>
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">{unit.villageOrSchool}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <span>{unit.villageOrSchool}</span>
+                        <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-1.5 py-0.2 rounded-md">
+                          {countUnitSocialLinks(unit.socialLinks)}/4 Sosmed
+                        </span>
+                      </div>
                     </td>
                     <td className="py-3 px-4 text-slate-700">
                       <div className="truncate max-w-[170px]">
@@ -535,17 +589,32 @@ export const BranchesDirectoryView: React.FC = () => {
             {/* Tab 1: Profil Ranting */}
             {activeDetailTab === 'profil' && (
               <div className="space-y-4 text-xs">
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                    <span className="text-slate-400 block">Nama Resmi</span>
-                    <strong className="text-slate-900 text-sm">{liveSelectedUnit.name}</strong>
+                <div className="flex flex-col sm:flex-row items-center gap-4 p-3.5 bg-slate-50 rounded-xl border border-slate-200">
+                  <div className="w-20 h-20 rounded-xl overflow-hidden border border-slate-200 bg-white flex items-center justify-center shrink-0">
+                    {liveSelectedUnit.logo ? (
+                      <img
+                        src={resolveImageUrl(liveSelectedUnit.logo, LOCAL_FALLBACK_IMAGES.logo)}
+                        alt={liveSelectedUnit.name}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.logo)}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <Building2 className="w-7 h-7 text-emerald-600/60" />
+                    )}
                   </div>
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                    <span className="text-slate-400 block">Jenis Unit & Wilayah</span>
-                    <strong className="text-slate-900 text-sm">
+                  <div className="text-center sm:text-left min-w-0">
+                    <div className="text-[11px] font-semibold uppercase text-emerald-700">
                       {liveSelectedUnit.type} • {liveSelectedUnit.villageOrSchool}
-                    </strong>
+                    </div>
+                    <strong className="text-slate-900 text-base block">{liveSelectedUnit.name}</strong>
+                    <span className="text-[11px] text-slate-500">
+                      {liveSelectedUnit.email || 'Email belum diisi'}
+                      {liveSelectedUnit.foundedYear ? ` · Berdiri ${liveSelectedUnit.foundedYear}` : ''}
+                    </span>
                   </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
                   <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
                     <span className="text-slate-400 block">Ketua IPNU</span>
                     <strong className="text-slate-900">{liveSelectedUnit.leaderIpnu || '-'}</strong>
@@ -978,6 +1047,58 @@ export const BranchesDirectoryView: React.FC = () => {
         maxWidth="xl"
       >
         <form onSubmit={handleSaveUnit} className="space-y-4">
+          {/* Foto Profil / Logo Pangkalan */}
+          <div className="flex flex-col sm:flex-row items-center gap-3.5 p-3 rounded-xl bg-slate-50 border border-slate-200">
+            <div className="w-16 h-16 rounded-xl overflow-hidden border border-slate-200 bg-white flex items-center justify-center shrink-0">
+              {formUnit.logo ? (
+                <img
+                  src={resolveImageUrl(formUnit.logo, LOCAL_FALLBACK_IMAGES.logo)}
+                  alt="Preview foto profil unit"
+                  referrerPolicy="no-referrer"
+                  onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.logo)}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <Camera className="w-5 h-5 text-slate-400" />
+              )}
+            </div>
+            <div className="flex-1 w-full space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer">
+                  {isUploadingLogo ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isUploadingLogo ? 'Mengunggah...' : 'Upload Foto Profil'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={isUploadingLogo}
+                    onChange={handleLogoFileChange}
+                    className="hidden"
+                  />
+                </label>
+                {formUnit.logo && (
+                  <button
+                    type="button"
+                    onClick={() => setFormUnit((prev) => ({ ...prev, logo: '' }))}
+                    className="px-2.5 py-1.5 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 text-[11px] font-semibold cursor-pointer"
+                  >
+                    Hapus Foto
+                  </button>
+                )}
+              </div>
+              <input
+                type="text"
+                value={formUnit.logo}
+                onChange={(e) => setFormUnit({ ...formUnit, logo: e.target.value })}
+                placeholder="Atau tempel URL foto / link Google Drive"
+                className="w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-[11px] focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1081,6 +1202,45 @@ export const BranchesDirectoryView: React.FC = () => {
             </div>
           )}
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Alamat Sekretariat
+              </label>
+              <input
+                type="text"
+                value={formUnit.address}
+                onChange={(e) => setFormUnit({ ...formUnit, address: e.target.value })}
+                placeholder="Contoh: Gedung MWCNU / Balai Desa RT 02"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                No. HP / WhatsApp
+              </label>
+              <input
+                type="text"
+                value={formUnit.phoneLeader}
+                onChange={(e) => setFormUnit({ ...formUnit, phoneLeader: e.target.value })}
+                placeholder="08xx..."
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Email Resmi
+              </label>
+              <input
+                type="email"
+                value={formUnit.email}
+                onChange={(e) => setFormUnit({ ...formUnit, email: e.target.value })}
+                placeholder="ranting@email.com"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+          </div>
+
           <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200/80 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-1">
               <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
@@ -1088,7 +1248,7 @@ export const BranchesDirectoryView: React.FC = () => {
                 <span>Media Sosial Resmi Ranting / PK</span>
               </div>
               <span className="text-[10px] font-semibold text-emerald-700">
-                {countUnitSocialLinks(formUnit.socialLinks)}/4 terisi · Masuk nilai keaktifan
+                {countUnitSocialLinks(formUnit.socialLinks)}/4 terisi · Bobot keaktifan {socialWeight}%
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
