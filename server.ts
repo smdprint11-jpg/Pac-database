@@ -1024,11 +1024,13 @@ function getRecordScopeId(record: any): string {
 function normalizeSpDocServer(doc: any): any {
   if (!doc || typeof doc !== 'object') return doc;
   const uid = getRecordScopeId(doc);
+  const scopeLevel = doc.scopeLevel === 'PAC' || uid === 'pac-dukun' ? 'PAC' : 'UNIT';
   return {
     ...doc,
-    unitId: uid,
-    ranting_id: uid,
-    unit_id: uid,
+    scopeLevel,
+    unitId: uid || (scopeLevel === 'PAC' ? 'pac-dukun' : ''),
+    ranting_id: uid || (scopeLevel === 'PAC' ? 'pac-dukun' : ''),
+    unit_id: uid || (scopeLevel === 'PAC' ? 'pac-dukun' : ''),
     unitName: doc.unitName || doc.unit_name || '',
     spNumber: doc.spNumber || doc.nomor_sp || '',
     validFrom: doc.validFrom || doc.issueDate || doc.tanggal_terbit || doc.legalizationDate || '',
@@ -1036,7 +1038,7 @@ function normalizeSpDocServer(doc: any): any {
     legalizationDate: doc.legalizationDate || doc.issueDate || doc.tanggal_terbit || '',
     fileUrl: doc.fileUrl || doc.file_url || '',
     fileName: doc.fileName || doc.file_name || '',
-    verificationNotes: doc.verificationNotes || doc.verification_notes || '',
+    verificationNotes: doc.verificationNotes || doc.verification_notes || doc.verifierNote || '',
   };
 }
 
@@ -2763,6 +2765,9 @@ async function startServer() {
         currentItem.title ||
         currentItem.name ||
         targetId;
+      const isPacScopedSp =
+        collectionKey === 'spDocs' &&
+        (updatedItem?.scopeLevel === 'PAC' || scopeId === 'pac-dukun');
       const notification = {
         id: `notif-ver-${collectionKey}-${targetId}-${Date.now()}`,
         type: 'verification',
@@ -2771,15 +2776,15 @@ async function startServer() {
         status: parsed.verificationStatus,
         title:
           collectionKey === 'spDocs'
-            ? `Status SP: ${parsed.label}`
+            ? `Status SP${isPacScopedSp ? ' PAC' : ''}: ${parsed.label}`
             : `Verifikasi ${cleanType}: ${parsed.label}`,
         message: note
           ? `${entityLabel} telah ${parsed.label.toLowerCase()} oleh ${session.fullName || session.username}. Catatan: ${note}`
           : `${entityLabel} telah ${parsed.label.toLowerCase()} oleh ${session.fullName || session.username}.`,
         note,
-        targetRole: scopeId ? 'operator_ranting' : 'all',
-        targetUnitId: scopeId || undefined,
-        scopeId: scopeId || undefined,
+        targetRole: isPacScopedSp ? 'admin_pac' : scopeId ? 'operator_ranting' : 'all',
+        targetUnitId: isPacScopedSp ? undefined : scopeId || undefined,
+        scopeId: isPacScopedSp ? undefined : scopeId || undefined,
         timestamp: nowIso.replace('T', ' ').substring(0, 16),
         isRead: false,
         read: false,

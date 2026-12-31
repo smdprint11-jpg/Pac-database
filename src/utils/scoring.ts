@@ -2,13 +2,45 @@ import { CompletenessIndicators, CompletenessWeights, ActiveStatus, UnitSocialLi
 
 export const DEFAULT_WEIGHTS: CompletenessWeights = {
   profile: 10,
-  officers: 20,
-  members: 20,
-  sp: 20,
-  activities: 15,
-  documentation: 5,
+  officers: 25,
+  members: 0,
+  sp: 25,
+  activities: 20,
+  documentation: 10,
   socialMedia: 10,
 };
+
+/**
+ * Rounds any weight to the nearest 0.5 step safely using integer half-units.
+ */
+export function roundHalfWeight(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  const clamped = Math.min(100, Math.max(0, n));
+  return Math.round(clamped * 2) / 2;
+}
+
+/**
+ * Sums the 6 active scoring indicators using integer half-units to eliminate floating-point drift.
+ */
+export function sumActiveWeights(weights: CompletenessWeights): number {
+  const halves =
+    Math.round(roundHalfWeight(weights.profile) * 2) +
+    Math.round(roundHalfWeight(weights.officers) * 2) +
+    Math.round(roundHalfWeight(weights.sp) * 2) +
+    Math.round(roundHalfWeight(weights.activities) * 2) +
+    Math.round(roundHalfWeight(weights.documentation) * 2) +
+    Math.round(roundHalfWeight(weights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10) * 2);
+  return halves / 2;
+}
+
+/**
+ * Formats a weight value cleanly (e.g., 10 -> "10", 12.5 -> "12.5").
+ */
+export function formatWeight(value: unknown): string {
+  const rounded = roundHalfWeight(value);
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
 
 export interface UnitProgressMetrics {
   leaderIpnu?: string;
@@ -133,25 +165,31 @@ export function calculateProportionalCompletenessScore(
   weights: CompletenessWeights = DEFAULT_WEIGHTS
 ): number {
   const ratios = computeProportionalRatios(unit);
-  const socialWeight = Number(weights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10);
-  const totalWeight =
-    Number(weights.profile || 0) +
-    Number(weights.officers || 0) +
-    Number(weights.members || 0) +
-    Number(weights.sp || 0) +
-    Number(weights.activities || 0) +
-    Number(weights.documentation || 0) +
-    socialWeight;
+  const wProfile = roundHalfWeight(weights.profile);
+  const wOfficers = roundHalfWeight(weights.officers);
+  const wSp = roundHalfWeight(weights.sp);
+  const wActivities = roundHalfWeight(weights.activities);
+  const wDocumentation = roundHalfWeight(weights.documentation);
+  const wSocial = roundHalfWeight(weights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10);
+
+  const totalWeight = sumActiveWeights({
+    profile: wProfile,
+    officers: wOfficers,
+    members: 0,
+    sp: wSp,
+    activities: wActivities,
+    documentation: wDocumentation,
+    socialMedia: wSocial,
+  });
   const divisor = totalWeight > 0 ? totalWeight / 100 : 1;
 
   const raw =
-    ratios.profile * Number(weights.profile || 0) +
-    ratios.officers * Number(weights.officers || 0) +
-    ratios.members * Number(weights.members || 0) +
-    ratios.sp * Number(weights.sp || 0) +
-    ratios.activities * Number(weights.activities || 0) +
-    ratios.documentation * Number(weights.documentation || 0) +
-    ratios.socialMedia * socialWeight;
+    ratios.profile * wProfile +
+    ratios.officers * wOfficers +
+    ratios.sp * wSp +
+    ratios.activities * wActivities +
+    ratios.documentation * wDocumentation +
+    ratios.socialMedia * wSocial;
 
   return Math.min(100, Math.max(0, Math.round(raw / divisor)));
 }
@@ -160,15 +198,16 @@ export function calculateCompletenessScore(
   indicators: CompletenessIndicators,
   weights: CompletenessWeights = DEFAULT_WEIGHTS
 ): number {
-  let score = 0;
-  if (indicators.profile) score += weights.profile;
-  if (indicators.officers) score += weights.officers;
-  if (indicators.members) score += weights.members;
-  if (indicators.sp) score += weights.sp;
-  if (indicators.activities) score += weights.activities;
-  if (indicators.documentation) score += weights.documentation;
-  if (indicators.socialMedia) score += Number(weights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10);
-  return Math.min(100, Math.max(0, Math.round(score)));
+  let halves = 0;
+  if (indicators.profile) halves += Math.round(roundHalfWeight(weights.profile) * 2);
+  if (indicators.officers) halves += Math.round(roundHalfWeight(weights.officers) * 2);
+  if (indicators.sp) halves += Math.round(roundHalfWeight(weights.sp) * 2);
+  if (indicators.activities) halves += Math.round(roundHalfWeight(weights.activities) * 2);
+  if (indicators.documentation) halves += Math.round(roundHalfWeight(weights.documentation) * 2);
+  if (indicators.socialMedia) {
+    halves += Math.round(roundHalfWeight(weights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10) * 2);
+  }
+  return Math.min(100, Math.max(0, Math.round(halves / 2)));
 }
 
 export type CompletenessGrade = 'Sangat Baik' | 'Baik' | 'Cukup' | 'Perlu Pembinaan' | 'Belum Terdata';

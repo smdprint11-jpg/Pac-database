@@ -103,6 +103,7 @@ import {
   AlertTriangle,
   ArrowLeft,
 } from 'lucide-react';
+import { ErrorBoundary } from '../common/ErrorBoundary';
 
 const DASHBOARD_TAB_KEY = 'pac_nu_dashboard_tab';
 const VALID_DASHBOARD_TABS = new Set([
@@ -142,12 +143,13 @@ const readInitialDashboardTab = (): string => {
   const fromUrl = readDashboardTabFromUrl();
   if (fromUrl && fromUrl !== 'dashboard') return fromUrl;
   try {
-    const stored = window.sessionStorage.getItem(DASHBOARD_TAB_KEY) || '';
-    if (stored && VALID_DASHBOARD_TABS.has(stored)) {
-      if (fromUrl === 'dashboard' && !window.location.hash.startsWith('#dashboard/')) {
-        return stored;
-      }
-      return stored;
+    const fromSession = window.sessionStorage.getItem(DASHBOARD_TAB_KEY) || '';
+    if (fromSession && VALID_DASHBOARD_TABS.has(fromSession)) {
+      return fromSession;
+    }
+    const fromLocal = window.localStorage.getItem(DASHBOARD_TAB_KEY) || '';
+    if (fromLocal && VALID_DASHBOARD_TABS.has(fromLocal)) {
+      return fromLocal;
     }
   } catch {
     // ignore storage errors
@@ -223,16 +225,20 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
   const isBranchUser = isBranchRole(currentUser);
   const canSwitchAccount = isSuperAdmin(currentUser) || !!impersonatedBy;
 
-  // Keep sessionStorage & URL hash synced with currentTab so page reload retains exact tab
+  // Keep sessionStorage, localStorage & URL hash synced with currentTab so page reload retains exact tab
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
       window.sessionStorage.setItem(DASHBOARD_TAB_KEY, currentTab);
+      window.localStorage.setItem(DASHBOARD_TAB_KEY, currentTab);
     } catch {
       // ignore storage errors
     }
     const targetHash = currentTab === 'dashboard' ? '#dashboard' : `#dashboard/${currentTab}`;
-    if (window.location.hash !== targetHash && (window.location.hash === '' || window.location.hash.startsWith('#dashboard'))) {
+    if (
+      window.location.hash !== targetHash &&
+      (window.location.hash === '' || window.location.hash.startsWith('#dashboard'))
+    ) {
       window.history.replaceState({ viewMode: 'dashboard', tab: currentTab }, '', targetHash);
     }
   }, [currentTab]);
@@ -370,6 +376,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
     if (typeof window !== 'undefined') {
       try {
         window.sessionStorage.setItem(DASHBOARD_TAB_KEY, safeNextTab);
+        window.localStorage.setItem(DASHBOARD_TAB_KEY, safeNextTab);
       } catch {
         // ignore storage errors
       }
@@ -1094,26 +1101,33 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
                 </div>
               </div>
             )}
-            <Suspense
-              fallback={
-                <div className="glass-surface rounded-3xl p-10 flex items-center justify-center">
-                  <div className="w-7 h-7 border-3 border-[#0F6B43]/25 border-t-[#0F6B43] rounded-full animate-spin" />
-                </div>
-              }
+            <ErrorBoundary
+              key={currentTab}
+              scopeLabel={activeMenuLabel}
+              onRetrySync={() => void forceSyncFromServer()}
+              onBackHome={onBackToLanding}
             >
-              {prefersReduced ? (
-                renderActiveView()
-              ) : (
-                <motion.div
-                  key={currentTab}
-                  initial={{ opacity: 0.01, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                >
-                  {renderActiveView()}
-                </motion.div>
-              )}
-            </Suspense>
+              <Suspense
+                fallback={
+                  <div className="glass-surface rounded-3xl p-10 flex items-center justify-center">
+                    <div className="w-7 h-7 border-3 border-[#0F6B43]/25 border-t-[#0F6B43] rounded-full animate-spin" />
+                  </div>
+                }
+              >
+                {prefersReduced ? (
+                  renderActiveView()
+                ) : (
+                  <motion.div
+                    key={currentTab}
+                    initial={{ opacity: 0.85, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                  >
+                    {renderActiveView()}
+                  </motion.div>
+                )}
+              </Suspense>
+            </ErrorBoundary>
           </div>
         </main>
       </div>

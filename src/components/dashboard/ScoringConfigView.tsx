@@ -1,7 +1,14 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { CompletenessWeights, OrganizationType } from '../../types';
-import { DEFAULT_WEIGHTS, getGradeBadgeColor, getActiveStatusBadge } from '../../utils/scoring';
+import {
+  DEFAULT_WEIGHTS,
+  formatWeight,
+  getGradeBadgeColor,
+  getActiveStatusBadge,
+  roundHalfWeight,
+  sumActiveWeights,
+} from '../../utils/scoring';
 import {
   getRecordUnitKey,
   getUserScopeId,
@@ -59,7 +66,8 @@ export const ScoringConfigView: React.FC<ScoringConfigViewProps> = ({ onNavigate
   const [formWeights, setFormWeights] = useState<CompletenessWeights>({
     ...DEFAULT_WEIGHTS,
     ...weights,
-    socialMedia: weights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10,
+    members: 0,
+    socialMedia: roundHalfWeight(weights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10),
   });
   const [isQuickSpModalOpen, setIsQuickSpModalOpen] = useState(false);
   const [spUploadForm, setSpUploadForm] = useState({
@@ -121,16 +129,18 @@ export const ScoringConfigView: React.FC<ScoringConfigViewProps> = ({ onNavigate
     setIsQuickSpModalOpen(false);
   };
 
-  const totalWeights =
-    Number(formWeights.profile) +
-    Number(formWeights.officers) +
-    Number(formWeights.members) +
-    Number(formWeights.sp) +
-    Number(formWeights.activities) +
-    Number(formWeights.documentation) +
-    Number(formWeights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10);
+  const updateDecimalWeight = (key: keyof CompletenessWeights, raw: string) => {
+    const parsed = parseFloat(String(raw).replace(',', '.'));
+    setFormWeights((prev) => ({
+      ...prev,
+      members: 0,
+      [key]: Number.isFinite(parsed) ? roundHalfWeight(Math.min(50, Math.max(0, parsed))) : 0,
+    }));
+  };
 
-  const isValidTotal = totalWeights === 100;
+  const totalWeights = sumActiveWeights(formWeights);
+  const totalHalfUnits = Math.round(totalWeights * 2);
+  const isValidTotal = totalHalfUnits === 200;
 
   const handleSaveWeights = (e: React.FormEvent) => {
     e.preventDefault();
@@ -139,17 +149,17 @@ export const ScoringConfigView: React.FC<ScoringConfigViewProps> = ({ onNavigate
       return;
     }
     if (!isValidTotal) {
-      showToast(`Total bobot saat ini ${totalWeights}%, harus tepat 100%!`, 'error');
+      showToast(`Total bobot saat ini ${formatWeight(totalWeights)}%, harus tepat 100,0%!`, 'error');
       return;
     }
     updateWeights({
-      profile: Number(formWeights.profile),
-      officers: Number(formWeights.officers),
-      members: Number(formWeights.members),
-      sp: Number(formWeights.sp),
-      activities: Number(formWeights.activities),
-      documentation: Number(formWeights.documentation),
-      socialMedia: Number(formWeights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10),
+      profile: roundHalfWeight(formWeights.profile),
+      officers: roundHalfWeight(formWeights.officers),
+      members: 0,
+      sp: roundHalfWeight(formWeights.sp),
+      activities: roundHalfWeight(formWeights.activities),
+      documentation: roundHalfWeight(formWeights.documentation),
+      socialMedia: roundHalfWeight(formWeights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10),
     });
   };
 
@@ -282,7 +292,7 @@ export const ScoringConfigView: React.FC<ScoringConfigViewProps> = ({ onNavigate
         <div>
           <span className="font-bold">Prinsip Tata Kelola: </span>
           <span className="text-emerald-900/90">
-            Persentase Kelengkapan Database dihitung otomatis dari 7 indikator (termasuk Upload SP &amp; Media Sosial). Unggah berkas SP dan lengkapi sosmed agar skor pangkalan meningkat.
+            Persentase Kelengkapan Database dihitung otomatis dari 6 indikator (termasuk Upload SP &amp; Media Sosial) dengan dukungan bobot desimal kelipatan 0,5%.
           </span>
         </div>
       </div>
@@ -294,7 +304,7 @@ export const ScoringConfigView: React.FC<ScoringConfigViewProps> = ({ onNavigate
           <div className="flex items-center justify-between pb-3 border-b border-slate-100">
             <div className="flex items-center gap-2">
               <Sliders className="w-4 h-4 text-emerald-600" />
-              <h3 className="text-sm font-bold text-slate-800">Bobot 7 Indikator Penilaian</h3>
+              <h3 className="text-sm font-bold text-slate-800">Bobot 6 Indikator Penilaian</h3>
             </div>
             <div
               className={`px-3 py-1 rounded-full text-xs font-mono font-bold ${
@@ -303,151 +313,57 @@ export const ScoringConfigView: React.FC<ScoringConfigViewProps> = ({ onNavigate
                   : 'bg-red-100 text-red-700 animate-pulse'
               }`}
             >
-              Total: {totalWeights}%
+              Total: {totalWeights.toFixed(1)}%
             </div>
           </div>
 
           <form onSubmit={handleSaveWeights} className="space-y-3.5 text-xs">
-            <div>
-              <div className="flex justify-between mb-1 font-semibold text-slate-700">
-                <span>1. Profil Organisasi (Ketua & Alamat)</span>
-                <span className="font-mono text-emerald-700">{formWeights.profile}%</span>
-              </div>
-              <input
-                type="range"
-                min="0"
-                max="50"
-                step="5"
-                disabled={!isPacAdmin}
-                value={formWeights.profile}
-                onChange={(e) => setFormWeights({ ...formWeights, profile: Number(e.target.value) })}
-                className={`w-full accent-emerald-600 ${
-                  isPacAdmin ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
-                }`}
-              />
-            </div>
-
-            <div>
-              <div className="flex justify-between mb-1 font-semibold text-slate-700">
-                <span>2. Data Pengurus Ranting/PK</span>
-                <span className="font-mono text-emerald-700">{formWeights.officers}%</span>
-              </div>
-              <input
-                type="range"
-                min="0"
-                max="50"
-                step="5"
-                disabled={!isPacAdmin}
-                value={formWeights.officers}
-                onChange={(e) => setFormWeights({ ...formWeights, officers: Number(e.target.value) })}
-                className={`w-full accent-emerald-600 ${
-                  isPacAdmin ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
-                }`}
-              />
-            </div>
-
-            <div>
-              <div className="flex justify-between mb-1 font-semibold text-slate-700">
-                <span>3. Database Anggota (Kader)</span>
-                <span className="font-mono text-emerald-700">{formWeights.members}%</span>
-              </div>
-              <input
-                type="range"
-                min="0"
-                max="50"
-                step="5"
-                disabled={!isPacAdmin}
-                value={formWeights.members}
-                onChange={(e) => setFormWeights({ ...formWeights, members: Number(e.target.value) })}
-                className={`w-full accent-emerald-600 ${
-                  isPacAdmin ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
-                }`}
-              />
-            </div>
-
-            <div>
-              <div className="flex justify-between mb-1 font-semibold text-slate-700">
-                <span>4. Dokumen SP IPNU & IPPNU</span>
-                <span className="font-mono text-emerald-700">{formWeights.sp}%</span>
-              </div>
-              <input
-                type="range"
-                min="0"
-                max="50"
-                step="5"
-                disabled={!isPacAdmin}
-                value={formWeights.sp}
-                onChange={(e) => setFormWeights({ ...formWeights, sp: Number(e.target.value) })}
-                className={`w-full accent-emerald-600 ${
-                  isPacAdmin ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
-                }`}
-              />
-            </div>
-
-            <div>
-              <div className="flex justify-between mb-1 font-semibold text-slate-700">
-                <span>5. Laporan Agenda & Kegiatan</span>
-                <span className="font-mono text-emerald-700">{formWeights.activities}%</span>
-              </div>
-              <input
-                type="range"
-                min="0"
-                max="50"
-                step="5"
-                disabled={!isPacAdmin}
-                value={formWeights.activities}
-                onChange={(e) =>
-                  setFormWeights({ ...formWeights, activities: Number(e.target.value) })
-                }
-                className={`w-full accent-emerald-600 ${
-                  isPacAdmin ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
-                }`}
-              />
-            </div>
-
-            <div>
-              <div className="flex justify-between mb-1 font-semibold text-slate-700">
-                <span>6. Dokumentasi Foto Kegiatan</span>
-                <span className="font-mono text-emerald-700">{formWeights.documentation}%</span>
-              </div>
-              <input
-                type="range"
-                min="0"
-                max="50"
-                step="5"
-                disabled={!isPacAdmin}
-                value={formWeights.documentation}
-                onChange={(e) =>
-                  setFormWeights({ ...formWeights, documentation: Number(e.target.value) })
-                }
-                className={`w-full accent-emerald-600 ${
-                  isPacAdmin ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
-                }`}
-              />
-            </div>
-
-            <div>
-              <div className="flex justify-between mb-1 font-semibold text-slate-700">
-                <span>7. Media Sosial (IG, FB, YT, TikTok)</span>
-                <span className="font-mono text-emerald-700">
-                  {Number(formWeights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10)}%
-                </span>
-              </div>
-              <input
-                type="range"
-                min="0"
-                max="50"
-                step="5"
-                disabled={!isPacAdmin}
-                value={Number(formWeights.socialMedia ?? DEFAULT_WEIGHTS.socialMedia ?? 10)}
-                onChange={(e) =>
-                  setFormWeights({ ...formWeights, socialMedia: Number(e.target.value) })
-                }
-                className={`w-full accent-emerald-600 ${
-                  isPacAdmin ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
-                }`}
-              />
-            </div>
+            {(
+              [
+                { key: 'profile', label: '1. Profil Organisasi (Ketua & Alamat)' },
+                { key: 'officers', label: '2. Data Pengurus Ranting/PK' },
+                { key: 'sp', label: '3. Dokumen SP IPNU & IPPNU' },
+                { key: 'activities', label: '4. Laporan Agenda & Kegiatan' },
+                { key: 'documentation', label: '5. Dokumentasi Foto Kegiatan' },
+                { key: 'socialMedia', label: '6. Media Sosial (IG, FB, YT, TikTok)' },
+              ] as Array<{ key: keyof CompletenessWeights; label: string }>
+            ).map((item) => {
+              const currentVal = roundHalfWeight(
+                formWeights[item.key] ?? (item.key === 'socialMedia' ? DEFAULT_WEIGHTS.socialMedia : 0)
+              );
+              return (
+                <div key={item.key}>
+                  <div className="flex items-center justify-between gap-2 mb-1 font-semibold text-slate-700">
+                    <span>{item.label}</span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <input
+                        type="number"
+                        min="0"
+                        max="50"
+                        step="0.5"
+                        disabled={!isPacAdmin}
+                        value={currentVal}
+                        onChange={(e) => updateDecimalWeight(item.key, e.target.value)}
+                        className="w-16 px-1.5 py-0.5 rounded-lg border border-slate-300 text-right font-mono text-[11px] font-bold text-emerald-700 focus:ring-2 focus:ring-emerald-500 disabled:bg-slate-100 disabled:cursor-not-allowed"
+                      />
+                      <span className="font-mono text-emerald-700">%</span>
+                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="50"
+                    step="0.5"
+                    disabled={!isPacAdmin}
+                    value={currentVal}
+                    onChange={(e) => updateDecimalWeight(item.key, e.target.value)}
+                    className={`w-full accent-emerald-600 ${
+                      isPacAdmin ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
+                    }`}
+                  />
+                </div>
+              );
+            })}
 
             {isPacAdmin ? (
               <div className="pt-4 border-t border-slate-100 flex items-center justify-between">

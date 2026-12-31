@@ -38,6 +38,26 @@ import {
 } from 'lucide-react';
 import { exportOfficersToPdf } from '../../utils/pdfExport';
 
+const EDUCATION_LEVEL_OPTIONS = [
+  'SD/MI',
+  'SMP/MTs',
+  'SMA/SMK/MA',
+  'D1-D3',
+  'D4/S1',
+  'S2',
+  'S3',
+];
+
+const KADERISASI_LEVEL_OPTIONS = [
+  'Belum Mengikuti',
+  'MAKESTA',
+  'LAKMUD',
+  'LAKUT',
+  'LATIN',
+  'LATPEL',
+  'Lainnya',
+];
+
 export const PacOfficersView: React.FC = () => {
   const {
     officers,
@@ -84,11 +104,36 @@ export const PacOfficersView: React.FC = () => {
     photoUrl: '',
     photoFileId: '',
     photoViewUrl: '',
-    period: settings.period || '2024 - 2026',
+    period: settings.period || '2026 - 2028',
     status: 'Aktif' as 'Aktif' | 'Demisioner' | 'Nonaktif',
     bio: '',
+    educationLevel: '',
+    kaderisasiLevel: '',
+    kaderisasiYear: '',
     orderIndex: 1,
   });
+
+  const buildNextNia2026 = (existingList: Officer[]): string => {
+    const existing = new Set(
+      existingList.map((o) => String(o.nia || '').trim()).filter(Boolean)
+    );
+    let seq = 1;
+    for (const o of existingList) {
+      const m = String(o.nia || '').match(/^35\.25\.04\.2026\.(\d+)$/);
+      if (m) {
+        const parsed = Number.parseInt(m[1], 10);
+        if (Number.isFinite(parsed) && parsed >= seq) {
+          seq = parsed + 1;
+        }
+      }
+    }
+    let candidate = `35.25.04.2026.${String(seq).padStart(2, '0')}`;
+    while (existing.has(candidate)) {
+      seq += 1;
+      candidate = `35.25.04.2026.${String(seq).padStart(2, '0')}`;
+    }
+    return candidate;
+  };
 
   const scopedOfficers = officers.filter((o) => {
     const recUnitKey = getRecordUnitKey(o);
@@ -131,7 +176,7 @@ export const PacOfficersView: React.FC = () => {
 
     setFormData({
       fullName: '',
-      nia: `35.25.04.2024.${Math.floor(10 + Math.random() * 90)}`,
+      nia: buildNextNia2026(officers),
       gender: 'L',
       position: 'Ketua',
       department: 'Badan Pengurus Harian',
@@ -143,9 +188,12 @@ export const PacOfficersView: React.FC = () => {
       photoUrl: '',
       photoFileId: '',
       photoViewUrl: '',
-      period: settings.period || '2024 - 2026',
+      period: settings.period || '2026 - 2028',
       status: 'Aktif',
       bio: '',
+      educationLevel: '',
+      kaderisasiLevel: '',
+      kaderisasiYear: '',
       orderIndex: scopedOfficers.length + 1,
     });
     setIsModalOpen(true);
@@ -171,9 +219,12 @@ export const PacOfficersView: React.FC = () => {
       photoUrl: officer.photoUrl || officer.avatar || '',
       photoFileId: officer.photoFileId || '',
       photoViewUrl: officer.photoViewUrl || '',
-      period: officer.period || settings.period || '2024 - 2026',
+      period: officer.period || settings.period || '2026 - 2028',
       status: (officer.status as any) || 'Aktif',
       bio: officer.bio || officer.description || '',
+      educationLevel: officer.educationLevel || '',
+      kaderisasiLevel: officer.kaderisasiLevel || '',
+      kaderisasiYear: officer.kaderisasiYear || '',
       orderIndex: officer.orderIndex ?? officer.displayOrder ?? 1,
     });
     setIsModalOpen(true);
@@ -265,7 +316,21 @@ export const PacOfficersView: React.FC = () => {
   };
 
   const handleExportCsv = () => {
-    const headers = ['No', 'Nama Lengkap', 'NIA', 'Gender', 'Jabatan', 'Departemen', 'Organisasi', 'No HP', 'Periode', 'Status'];
+    const headers = [
+      'No',
+      'Nama Lengkap',
+      'NIA',
+      'Gender',
+      'Jabatan',
+      'Departemen',
+      'Organisasi',
+      'Jenjang Pendidikan',
+      'Jenjang Kaderisasi',
+      'Tahun Kaderisasi',
+      'No HP',
+      'Periode',
+      'Status',
+    ];
     const rows = filteredOfficers.map((o, idx) => [
       idx + 1,
       `"${o.fullName}"`,
@@ -274,6 +339,9 @@ export const PacOfficersView: React.FC = () => {
       `"${o.position}"`,
       `"${o.department}"`,
       o.organization,
+      `"${o.educationLevel || ''}"`,
+      `"${o.kaderisasiLevel || ''}"`,
+      `"${o.kaderisasiYear || ''}"`,
       `"${o.phone}"`,
       `"${o.period}"`,
       o.status,
@@ -440,6 +508,21 @@ export const PacOfficersView: React.FC = () => {
                         <div>
                           <div>{officer.fullName}</div>
                           <div className="text-[11px] font-mono text-emerald-700">{officer.nia || '-'}</div>
+                          {(officer.educationLevel || officer.kaderisasiLevel) && (
+                            <div className="flex flex-wrap items-center gap-1 mt-1">
+                              {officer.educationLevel && (
+                                <span className="inline-block px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-medium">
+                                  {officer.educationLevel}
+                                </span>
+                              )}
+                              {officer.kaderisasiLevel && (
+                                <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200/70 text-[10px] font-semibold">
+                                  {officer.kaderisasiLevel}
+                                  {officer.kaderisasiYear ? ` ${officer.kaderisasiYear}` : ''}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </td>
@@ -507,7 +590,7 @@ export const PacOfficersView: React.FC = () => {
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         title={selectedOfficer ? 'Edit Data Pengurus' : 'Tambah Data Pengurus Baru'}
-        subtitle="Masa Khidmat 2024 - 2026 • Sinkronisasi Real-Time"
+        subtitle={`Masa Khidmat ${settings.period || '2026 - 2028'} • Sinkronisasi Real-Time`}
         maxWidth="lg"
       >
         <form onSubmit={handleSave} className="space-y-4">
@@ -544,12 +627,24 @@ export const PacOfficersView: React.FC = () => {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Nomor Induk Anggota (NIA) *</label>
+              <div className="flex items-center justify-between mb-1 gap-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Nomor Induk Anggota (NIA) *
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setFormData((prev) => ({ ...prev, nia: buildNextNia2026(officers) }))}
+                  className="text-[10px] font-bold text-emerald-700 hover:text-emerald-800 hover:underline cursor-pointer"
+                >
+                  Buat NIA 2026
+                </button>
+              </div>
               <input
                 type="text"
                 required
                 value={formData.nia}
                 onChange={(e) => setFormData({ ...formData, nia: e.target.value })}
+                placeholder="35.25.04.2026.01"
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono focus:ring-2 focus:ring-emerald-500"
               />
             </div>
@@ -595,6 +690,57 @@ export const PacOfficersView: React.FC = () => {
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
               />
             </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Jenjang Pendidikan</label>
+              <select
+                value={formData.educationLevel}
+                onChange={(e) => setFormData({ ...formData, educationLevel: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white focus:ring-2 focus:ring-emerald-500"
+              >
+                <option value="">-- Pilih Jenjang Pendidikan --</option>
+                {EDUCATION_LEVEL_OPTIONS.map((lvl) => (
+                  <option key={lvl} value={lvl}>
+                    {lvl}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Jenjang Kaderisasi</label>
+              <select
+                value={formData.kaderisasiLevel}
+                onChange={(e) => setFormData({ ...formData, kaderisasiLevel: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white focus:ring-2 focus:ring-emerald-500"
+              >
+                <option value="">-- Pilih Jenjang Kaderisasi --</option>
+                {KADERISASI_LEVEL_OPTIONS.map((lvl) => (
+                  <option key={lvl} value={lvl}>
+                    {lvl}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {formData.kaderisasiLevel && formData.kaderisasiLevel !== 'Belum Mengikuti' && (
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Tahun Kaderisasi (Opsional)
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={formData.kaderisasiYear}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      kaderisasiYear: e.target.value.replace(/[^0-9]/g, '').slice(0, 4),
+                    })
+                  }
+                  placeholder="Contoh: 2026"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+            )}
           </div>
 
           {/* Pas Foto Upload & Gallery Picker */}

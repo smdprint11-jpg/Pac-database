@@ -205,12 +205,6 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
       desc: `${Math.max(unit.officersCount, unitOfficers.length)} terdaftar (target 5)`,
     },
     {
-      title: 'Anggota Aktif',
-      weight: weights.members,
-      ratio: ratios.members,
-      desc: `${activeMembers.length} aktif (target 10)`,
-    },
-    {
       title: 'Surat Pengesahan (SP)',
       weight: weights.sp,
       ratio: ratios.sp,

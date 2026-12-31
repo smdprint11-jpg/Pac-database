@@ -171,7 +171,11 @@ interface AppContextType {
 
   // SP Documents
   addSpDocument: (doc: Omit<SpDocument, 'id' | 'submittedAt'>) => void;
-  verifySpDocument: (id: string, status: SpStatus, notes?: string) => void;
+  verifySpDocument: (
+    id: string,
+    status: SpStatus,
+    notes?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   deleteSpDocument: (id: string) => void;
 
   // Activities
@@ -658,13 +662,17 @@ function normalizeSpDocument(doc: SpDocument): SpDocument {
     anyDoc.spStatus || (anyDoc.needsRevision ? 'PERLU_REVISI' : anyDoc.verificationStatus || doc.status),
     doc.status || 'MENUNGGU_VERIFIKASI'
   ) as SpStatus;
+  const scopeLevel: 'PAC' | 'UNIT' =
+    doc.scopeLevel === 'PAC' || uid === 'pac-dukun' ? 'PAC' : 'UNIT';
+  const resolvedUid = uid || (scopeLevel === 'PAC' ? 'pac-dukun' : '');
   return {
     ...doc,
+    scopeLevel,
     status: normalizedStatus,
-    unitId: uid,
-    ranting_id: uid,
-    unit_id: uid,
-    unitName: doc.unitName || anyDoc.unit_name || '',
+    unitId: resolvedUid,
+    ranting_id: resolvedUid,
+    unit_id: resolvedUid,
+    unitName: doc.unitName || anyDoc.unit_name || (scopeLevel === 'PAC' ? 'PAC IPNU IPPNU Kecamatan Dukun' : ''),
     spNumber: doc.spNumber || anyDoc.nomor_sp || anyDoc.docNumber || '',
     validFrom: doc.validFrom || doc.issueDate || anyDoc.tanggal_terbit || doc.legalizationDate || '',
     validUntil: doc.validUntil || doc.expiryDate || anyDoc.berlaku_hingga || '',
@@ -750,6 +758,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const stateEtagRef = useRef<string>('');
   const updatedAtRef = useRef<string>('');
   const isRefreshingRef = useRef(false);
+  const inFlightRefreshPromiseRef = useRef<Promise<boolean> | null>(null);
+  const inFlightVersionPromiseRef = useRef<Promise<void> | null>(null);
+  const lastHiddenAtRef = useRef<number>(0);
+  const lastVersionCheckAtRef = useRef<number>(0);
   const currentUserRef = useRef<UserAccount | null>(null);
   const lastRemoteFetchAtRef = useRef<number>(0);
 
@@ -791,23 +803,29 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     if (Array.isArray(cols.slides)) {
       const next = filterLocallyTombstoned('slides', cols.slides);
-      remote.slides = next;
-      sanitizedForCache.slides = next;
-      setSlides(next);
+      if (next.length > 0 || isAuthed || !Array.isArray(remote.slides) || remote.slides.length === 0) {
+        remote.slides = next;
+        sanitizedForCache.slides = next;
+        setSlides(next);
+      }
     }
     if (Array.isArray(cols.units)) {
       const next = sortByDisplayOrder(filterLocallyTombstoned('units', cols.units as UnitOrganization[]));
-      remote.units = next;
-      sanitizedForCache.units = next;
-      setUnits(next);
+      if (next.length > 0 || isAuthed || !Array.isArray(remote.units) || remote.units.length === 0) {
+        remote.units = next;
+        sanitizedForCache.units = next;
+        setUnits(next);
+      }
     }
     if (Array.isArray(cols.officers)) {
       const next = sortByDisplayOrder(
         filterLocallyTombstoned('officers', cols.officers as Officer[]).map(normalizeOfficer)
       );
-      remote.officers = next;
-      sanitizedForCache.officers = next;
-      setOfficers(next);
+      if (next.length > 0 || isAuthed || !Array.isArray(remote.officers) || remote.officers.length === 0) {
+        remote.officers = next;
+        sanitizedForCache.officers = next;
+        setOfficers(next);
+      }
     }
     if (Array.isArray(cols.members) && (isAuthed || cols.members.length > 0)) {
       const next = filterLocallyTombstoned('members', cols.members as Member[]).map(normalizeMember);
@@ -816,15 +834,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     if (Array.isArray(cols.supervisors)) {
       const next = filterLocallyTombstoned('supervisors', cols.supervisors as Supervisor[]).map(normalizeSupervisor);
-      remote.supervisors = next;
-      sanitizedForCache.supervisors = next;
-      setSupervisors(next);
+      if (next.length > 0 || isAuthed || !Array.isArray(remote.supervisors) || remote.supervisors.length === 0) {
+        remote.supervisors = next;
+        sanitizedForCache.supervisors = next;
+        setSupervisors(next);
+      }
     }
     if (Array.isArray(cols.alumni)) {
       const next = filterLocallyTombstoned('alumni', cols.alumni as Alumni[]).map(normalizeAlumni);
-      remote.alumni = next;
-      sanitizedForCache.alumni = next;
-      setAlumni(next);
+      if (next.length > 0 || isAuthed || !Array.isArray(remote.alumni) || remote.alumni.length === 0) {
+        remote.alumni = next;
+        sanitizedForCache.alumni = next;
+        setAlumni(next);
+      }
     }
     if (Array.isArray(cols.spDocs) && (isAuthed || cols.spDocs.length > 0)) {
       const next = filterLocallyTombstoned('spDocs', cols.spDocs as SpDocument[]).map(normalizeSpDocument);
@@ -833,11 +855,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     if (Array.isArray(cols.activities)) {
       const next = filterLocallyTombstoned('activities', cols.activities as Activity[]).map(normalizeActivity);
-      remote.activities = next;
-      sanitizedForCache.activities = next;
-      setActivities(next);
+      if (next.length > 0 || isAuthed || !Array.isArray(remote.activities) || remote.activities.length === 0) {
+        remote.activities = next;
+        sanitizedForCache.activities = next;
+        setActivities(next);
+      }
     }
-    if (Array.isArray(cols.users)) {
+    if (Array.isArray(cols.users) && (cols.users.length > 0 || !Array.isArray(remote.users) || remote.users.length === 0)) {
       const next = filterLocallyTombstoned('users', cols.users);
       remote.users = next;
       setUsers(next);
@@ -904,95 +928,120 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const refreshStateFromServer = async (forceNoStore = false): Promise<boolean> => {
-    if (isRefreshingRef.current) return false;
+    if (inFlightRefreshPromiseRef.current) {
+      return inFlightRefreshPromiseRef.current;
+    }
     isRefreshingRef.current = true;
     setSyncStatus((prev) => (prev === 'conflict' ? 'conflict' : 'syncing'));
-    try {
-      const headers = getAuthHeaders();
-      if (!forceNoStore && stateEtagRef.current) {
-        headers['If-None-Match'] = stateEtagRef.current;
-      }
-      const res = await fetch('/api/state', {
-        credentials: 'include',
-        cache: forceNoStore ? 'no-store' : 'no-cache',
-        headers,
-      });
-      if (res.status === 304) {
-        const etag304 = res.headers.get('ETag');
-        const ver304 = res.headers.get('X-State-Version');
-        const upd304 = res.headers.get('X-State-Updated-At');
-        if (ver304 || etag304) {
-          commitVersion(ver304 || stateVersionRef.current, {
-            stateEtag: etag304 || stateEtagRef.current,
-            updatedAt: upd304 || undefined,
-          });
+
+    const run = (async (): Promise<boolean> => {
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 15_000);
+      try {
+        const headers = getAuthHeaders();
+        if (!forceNoStore && stateEtagRef.current) {
+          headers['If-None-Match'] = stateEtagRef.current;
         }
-        lastRemoteFetchAtRef.current = Date.now();
-        setLastSyncedAt(new Date().toISOString());
-        setSyncStatus('synced');
-        return true;
-      }
-      if (!res.ok) {
+        const res = await fetch('/api/state', {
+          credentials: 'include',
+          cache: forceNoStore ? 'no-store' : 'no-cache',
+          headers,
+          signal: controller.signal,
+        });
+        if (res.status === 304) {
+          const etag304 = res.headers.get('ETag');
+          const ver304 = res.headers.get('X-State-Version');
+          const upd304 = res.headers.get('X-State-Updated-At');
+          if (ver304 || etag304) {
+            commitVersion(ver304 || stateVersionRef.current, {
+              stateEtag: etag304 || stateEtagRef.current,
+              updatedAt: upd304 || undefined,
+            });
+          }
+          lastRemoteFetchAtRef.current = Date.now();
+          setLastSyncedAt(new Date().toISOString());
+          setSyncStatus('synced');
+          return true;
+        }
+        if (!res.ok) {
+          setSyncStatus('error');
+          return false;
+        }
+        const payload = await res.json();
+        const remoteCols = payload?.collections || payload?.state;
+        const remoteVer = String(
+          payload?.version || res.headers.get('X-State-Version') || ''
+        ).trim();
+        const nextStateEtag = String(res.headers.get('ETag') || '').trim();
+        const nextUpdatedAt = String(
+          payload?.updatedAt || res.headers.get('X-State-Updated-At') || new Date().toISOString()
+        ).trim();
+        if (remoteCols && typeof remoteCols === 'object') {
+          stripBase64Assets(remoteCols, { strip: false, logWarnings: true });
+          onStateUpdated(remoteCols, remoteVer || stateVersionRef.current, {
+            isAuthed: Boolean(currentUserRef.current),
+            stateEtag: nextStateEtag,
+            updatedAt: nextUpdatedAt,
+          });
+          return true;
+        }
         setSyncStatus('error');
         return false;
+      } catch {
+        setSyncStatus('error');
+        return false;
+      } finally {
+        window.clearTimeout(timeoutId);
+        isRefreshingRef.current = false;
+        inFlightRefreshPromiseRef.current = null;
       }
-      const payload = await res.json();
-      const remoteCols = payload?.collections || payload?.state;
-      const remoteVer = String(
-        payload?.version || res.headers.get('X-State-Version') || ''
-      ).trim();
-      const nextStateEtag = String(res.headers.get('ETag') || '').trim();
-      const nextUpdatedAt = String(
-        payload?.updatedAt || res.headers.get('X-State-Updated-At') || new Date().toISOString()
-      ).trim();
-      if (remoteCols && typeof remoteCols === 'object') {
-        stripBase64Assets(remoteCols, { strip: false, logWarnings: true });
-        onStateUpdated(remoteCols, remoteVer || stateVersionRef.current, {
-          isAuthed: Boolean(currentUserRef.current),
-          stateEtag: nextStateEtag,
-          updatedAt: nextUpdatedAt,
-        });
-        return true;
-      }
-      setSyncStatus('error');
-      return false;
-    } catch {
-      setSyncStatus('error');
-      return false;
-    } finally {
-      isRefreshingRef.current = false;
-    }
+    })();
+
+    inFlightRefreshPromiseRef.current = run;
+    return run;
   };
 
   const checkServerVersion = async (): Promise<void> => {
     if (!hasInitializedFromApi.current || isRefreshingRef.current) return;
+    if (inFlightVersionPromiseRef.current) return inFlightVersionPromiseRef.current;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-    try {
-      const verInfo = await fetchVersionWithEtag({
-        currentVersion: stateVersionRef.current,
-        currentEtag: versionEtagRef.current,
-        headers: getAuthHeaders(),
-      });
-      if (!verInfo) return;
-      if (!verInfo.changed) {
-        if (pendingPersists.size === 0 && persistTimers.size === 0) {
-          setSyncStatus('synced');
+    const now = Date.now();
+    if (now - lastVersionCheckAtRef.current < 4_000) return;
+    lastVersionCheckAtRef.current = now;
+
+    const run = (async (): Promise<void> => {
+      try {
+        const verInfo = await fetchVersionWithEtag({
+          currentVersion: stateVersionRef.current,
+          currentEtag: versionEtagRef.current,
+          headers: getAuthHeaders(),
+        });
+        if (!verInfo) return;
+        if (!verInfo.changed) {
+          if (pendingPersists.size === 0 && persistTimers.size === 0) {
+            setSyncStatus('synced');
+          }
+          return;
         }
-        return;
+        // Version changed on another browser/device
+        if (pendingPersists.size > 0 || persistTimers.size > 0) {
+          setSyncStatus('conflict');
+          showToast(
+            'Ada pembaruan data baru dari perangkat lain. Klik Sinkronkan Ulang setelah menyimpan.',
+            'warning'
+          );
+          return;
+        }
+        await refreshStateFromServer(false);
+      } catch {
+        // Ignore transient polling failures
+      } finally {
+        inFlightVersionPromiseRef.current = null;
       }
-      // Version changed on another browser/device
-      if (pendingPersists.size > 0 || persistTimers.size > 0) {
-        setSyncStatus('conflict');
-        showToast(
-          'Ada pembaruan data baru dari perangkat lain. Klik Sinkronkan Ulang setelah menyimpan.',
-          'warning'
-        );
-        return;
-      }
-      await refreshStateFromServer(false);
-    } catch {
-      // Ignore transient polling failures
-    }
+    })();
+
+    inFlightVersionPromiseRef.current = run;
+    return run;
   };
 
   const forceSyncFromServer = async (): Promise<void> => {
@@ -1055,22 +1104,53 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   ): Promise<{ ok: boolean; version?: string; item?: any; notification?: any; error?: string }> => {
     const cleanType = String(type || 'sp-docs').trim().toLowerCase();
     const encodedId = encodeURIComponent(String(id || '').trim());
-    const endpoint =
-      cleanType === 'sp-docs' || cleanType === 'sp' || cleanType === 'spdocs'
-        ? `/api/sp-docs/${encodedId}/verify`
-        : `/api/verifications/${encodeURIComponent(cleanType)}/${encodedId}`;
+    const isSp = cleanType === 'sp-docs' || cleanType === 'sp' || cleanType === 'spdocs';
+    const primaryEndpoint = isSp
+      ? `/api/sp-docs/${encodedId}/verify`
+      : `/api/verifications/${encodeURIComponent(cleanType)}/${encodedId}`;
+    const fallbackEndpoint = isSp
+      ? `/api/verifications/${encodeURIComponent(cleanType)}/${encodedId}`
+      : null;
     const action = mapSpStatusToVerifyAction(status);
+    const bodyJson = JSON.stringify({
+      id: String(id || '').trim(),
+      action,
+      status,
+      note: String(note || '').trim(),
+      notes: String(note || '').trim(),
+    });
+
     setSyncStatus('syncing');
+    const postVerify = async (url: string) => {
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 15_000);
+      try {
+        const res = await fetchWithAuth(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: bodyJson,
+          signal: controller.signal,
+        });
+        const payload = await res.json().catch(() => null);
+        return { res, payload, url };
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+    };
+
     try {
-      const res = await fetchWithAuth(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, status, note: String(note || '').trim() }),
-      });
-      const payload = await res.json().catch(() => null);
+      let attempt = await postVerify(primaryEndpoint);
+      if (attempt.res.status === 404 && fallbackEndpoint) {
+        const fallbackRes = await postVerify(fallbackEndpoint);
+        if (fallbackRes.res.ok || fallbackRes.res.status !== 404) {
+          attempt = fallbackRes;
+        }
+      }
+      const { res, payload, url } = attempt;
       if (!res.ok || !payload?.ok) {
         setSyncStatus('error');
-        return { ok: false, error: payload?.error || `Verifikasi gagal (HTTP ${res.status}).` };
+        const detail = payload?.error || 'Verifikasi gagal.';
+        return { ok: false, error: `${detail} [${url} • HTTP ${res.status}]` };
       }
       const nextVer = String(payload.version || res.headers.get('X-State-Version') || '').trim();
       const nextUpd = String(payload.updatedAt || res.headers.get('X-State-Updated-At') || new Date().toISOString()).trim();
@@ -1085,7 +1165,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       };
     } catch (err: any) {
       setSyncStatus('error');
-      return { ok: false, error: err?.message || 'Koneksi terputus saat verifikasi.' };
+      const message =
+        err?.name === 'AbortError'
+          ? `Waktu tunggu verifikasi habis [${primaryEndpoint}].`
+          : err?.message || `Koneksi terputus saat verifikasi [${primaryEndpoint}].`;
+      return { ok: false, error: message };
     }
   };
 
@@ -1369,18 +1453,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const handleVisibilityChange = () => {
       if (document.hidden || document.visibilityState === 'hidden') {
+        lastHiddenAtRef.current = Date.now();
         stopPolling();
         flushPendingPersists(true);
         return;
       }
-      if (hasInitializedFromApi.current) {
-        void checkServerVersion();
+      const idleMs = lastHiddenAtRef.current > 0 ? Date.now() - lastHiddenAtRef.current : 0;
+      if (hasInitializedFromApi.current && Date.now() - lastRemoteFetchAtRef.current > 8_000) {
+        if (idleMs > 60_000 && pendingPersists.size === 0) {
+          void refreshStateFromServer(false);
+        } else {
+          void checkServerVersion();
+        }
       }
       startPolling();
     };
 
     const handleFocus = () => {
-      if (!document.hidden && hasInitializedFromApi.current && Date.now() - lastRemoteFetchAtRef.current > 4_000) {
+      if (!document.hidden && hasInitializedFromApi.current && Date.now() - lastRemoteFetchAtRef.current > 8_000) {
         void checkServerVersion();
       }
     };
@@ -3058,32 +3148,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       id: 'sp-' + Date.now(),
       submittedAt: new Date().toISOString().split('T')[0],
     });
+    const isPacOnly = newDoc.scopeLevel === 'PAC' || newDoc.unitId === 'pac-dukun';
     setSpDocuments((prev) => [newDoc, ...prev]);
 
-    // Immediately sync SP status and leader name to unit
-    setUnits((prev) =>
-      prev.map((u) => {
-        if (u.id === newDoc.unitId) {
-          return {
-            ...u,
-            spIpnuStatus: newDoc.organization === 'IPNU' ? newDoc.status : u.spIpnuStatus,
-            spIppnuStatus: newDoc.organization === 'IPPNU' ? newDoc.status : u.spIppnuStatus,
-            spIpnuNumber: newDoc.organization === 'IPNU' ? newDoc.spNumber : u.spIpnuNumber,
-            spIppnuNumber: newDoc.organization === 'IPPNU' ? newDoc.spNumber : u.spIppnuNumber,
-            leaderIpnu: newDoc.organization === 'IPNU' && newDoc.leaderName ? newDoc.leaderName : u.leaderIpnu,
-            leaderIppnu: newDoc.organization === 'IPPNU' && newDoc.leaderName ? newDoc.leaderName : u.leaderIppnu,
-            spValidUntil: newDoc.validUntil,
-            lastUpdated: new Date().toISOString().split('T')[0],
-          };
-        }
-        return u;
-      })
-    );
+    // Immediately sync SP status and leader name to Ranting/PK unit (skip PAC-only SP)
+    if (!isPacOnly) {
+      setUnits((prev) =>
+        prev.map((u) => {
+          if (u.id === newDoc.unitId) {
+            return {
+              ...u,
+              spIpnuStatus: newDoc.organization === 'IPNU' ? newDoc.status : u.spIpnuStatus,
+              spIppnuStatus: newDoc.organization === 'IPPNU' ? newDoc.status : u.spIppnuStatus,
+              spIpnuNumber: newDoc.organization === 'IPNU' ? newDoc.spNumber : u.spIpnuNumber,
+              spIppnuNumber: newDoc.organization === 'IPPNU' ? newDoc.spNumber : u.spIppnuNumber,
+              leaderIpnu: newDoc.organization === 'IPNU' && newDoc.leaderName ? newDoc.leaderName : u.leaderIpnu,
+              leaderIppnu: newDoc.organization === 'IPPNU' && newDoc.leaderName ? newDoc.leaderName : u.leaderIppnu,
+              spValidUntil: newDoc.validUntil,
+              lastUpdated: new Date().toISOString().split('T')[0],
+            };
+          }
+          return u;
+        })
+      );
+    }
 
     // Send notification to Admin PAC
     const notif: SystemNotification = {
       id: 'notif-' + Date.now(),
-      title: 'Pengajuan SP Baru',
+      title: isPacOnly ? `SP Khusus PAC (${newDoc.organization})` : 'Pengajuan SP Baru',
       message: `${newDoc.unitName} mengajukan pengesahan SP ${newDoc.organization} No. ${newDoc.spNumber}`,
       type: 'warning',
       timestamp: new Date().toISOString().replace('T', ' ').substring(0, 16),
@@ -3093,14 +3186,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
     setNotifications((prev) => [notif, ...prev]);
 
-    logActivity('Pengajuan Dokumen SP', newDoc.unitName, `Nomor: ${newDoc.spNumber}`);
-    showToast('Dokumen SP berhasil diunggah dan disinkronkan', 'success');
+    logActivity(
+      isPacOnly ? 'Upload SP Khusus PAC' : 'Pengajuan Dokumen SP',
+      newDoc.unitName,
+      `Nomor: ${newDoc.spNumber}`
+    );
+    showToast(
+      isPacOnly
+        ? `SP khusus PAC (${newDoc.organization}) berhasil diunggah`
+        : 'Dokumen SP berhasil diunggah dan disinkronkan',
+      'success'
+    );
   };
 
-  const verifySpDocument = (id: string, status: SpStatus, notes?: string) => {
-    if (!ensureMutationAllowed('edit', 'sp')) return;
+  const verifySpDocument = async (
+    id: string,
+    status: SpStatus,
+    notes?: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!ensureMutationAllowed('edit', 'sp')) {
+      return { ok: false, error: 'Anda tidak memiliki akses untuk memverifikasi dokumen SP.' };
+    }
     const doc = spDocuments.find((s) => s.id === id);
-    if (!doc) return;
+    if (!doc) {
+      return { ok: false, error: 'Dokumen SP tidak ditemukan pada data aktif.' };
+    }
+    const isPacOnly = doc.scopeLevel === 'PAC' || doc.unitId === 'pac-dukun';
 
     const applyVerifiedLocally = (serverItem?: any, serverNotif?: any) => {
       const updatedDoc: SpDocument = serverItem
@@ -3108,35 +3219,38 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         : {
             ...doc,
             status,
-            verificationNotes: notes || doc.verificationNotes,
-            verifiedBy: currentUser ? currentUser.fullName : 'Admin PAC',
+            verificationNotes: notes ?? doc.verificationNotes,
+            verifiedBy: currentUserRef.current ? currentUserRef.current.fullName : 'Admin PAC',
             verifiedAt: new Date().toISOString().split('T')[0],
           };
 
-      if (serverItem) {
-        lastRemoteRef.current.spDocs = spDocuments.map((s) => (s.id === id ? updatedDoc : s));
-        setSpDocuments(lastRemoteRef.current.spDocs as SpDocument[]);
-      } else {
-        setSpDocuments((prev) => prev.map((s) => (s.id === id ? updatedDoc : s)));
-      }
+      setSpDocuments((prev) => {
+        const nextDocs = prev.map((s) => (s.id === id ? updatedDoc : s));
+        if (serverItem) {
+          lastRemoteRef.current.spDocs = nextDocs;
+        }
+        return nextDocs;
+      });
 
-      // Update corresponding unit SP status
-      setUnits((prev) =>
-        prev.map((u) => {
-          if (u.id === doc.unitId) {
-            return {
-              ...u,
-              spIpnuStatus: doc.organization === 'IPNU' ? updatedDoc.status : u.spIpnuStatus,
-              spIppnuStatus: doc.organization === 'IPPNU' ? updatedDoc.status : u.spIppnuStatus,
-              spIpnuNumber: doc.organization === 'IPNU' ? doc.spNumber : u.spIpnuNumber,
-              spIppnuNumber: doc.organization === 'IPPNU' ? doc.spNumber : u.spIppnuNumber,
-              spValidUntil: doc.validUntil,
-              lastUpdated: new Date().toISOString().split('T')[0],
-            };
-          }
-          return u;
-        })
-      );
+      // Update corresponding Ranting/PK unit SP status (skip PAC-only SP)
+      if (!isPacOnly) {
+        setUnits((prev) =>
+          prev.map((u) => {
+            if (u.id === doc.unitId) {
+              return {
+                ...u,
+                spIpnuStatus: doc.organization === 'IPNU' ? updatedDoc.status : u.spIpnuStatus,
+                spIppnuStatus: doc.organization === 'IPPNU' ? updatedDoc.status : u.spIppnuStatus,
+                spIpnuNumber: doc.organization === 'IPNU' ? doc.spNumber : u.spIpnuNumber,
+                spIppnuNumber: doc.organization === 'IPPNU' ? doc.spNumber : u.spIppnuNumber,
+                spValidUntil: doc.validUntil,
+                lastUpdated: new Date().toISOString().split('T')[0],
+              };
+            }
+            return u;
+          })
+        );
+      }
 
       const notif: SystemNotification = serverNotif
         ? {
@@ -3150,46 +3264,47 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 new Date().toISOString().replace('T', ' ').substring(0, 16)
             ),
             isRead: false,
-            targetUnitId: serverNotif.targetUnitId || doc.unitId,
+            targetUnitId: isPacOnly ? undefined : serverNotif.targetUnitId || doc.unitId,
             actionLink: 'sp',
           }
         : {
             id: 'notif-' + Date.now(),
-            title: `Status Dokumen SP: ${status === 'AKTIF' ? 'Disetujui' : 'Perlu Perbaikan'}`,
+            title: `Status Dokumen SP${isPacOnly ? ' PAC' : ''}: ${status === 'AKTIF' ? 'Disetujui' : 'Perlu Perbaikan'}`,
             message: `Pengajuan SP ${doc.organization} (${doc.unitName}) telah ${
               status === 'AKTIF' ? 'diverifikasi dan berstatus AKTIF' : 'ditolak/memerlukan revisi: ' + (notes || '')
             }`,
             type: status === 'AKTIF' ? 'success' : 'error',
             timestamp: new Date().toISOString().replace('T', ' ').substring(0, 16),
             isRead: false,
-            targetUnitId: doc.unitId,
+            targetUnitId: isPacOnly ? undefined : doc.unitId,
             actionLink: 'sp',
           };
 
-      if (serverNotif) {
-        const nextNotifs = [notif, ...notifications.filter((n) => n.id !== notif.id)];
-        lastRemoteRef.current.notifications = nextNotifs;
-        setNotifications(nextNotifs);
-      } else {
-        setNotifications((prev) => [notif, ...prev]);
-      }
+      setNotifications((prev) => {
+        const nextNotifs = [notif, ...prev.filter((n) => n.id !== notif.id)];
+        if (serverNotif) {
+          lastRemoteRef.current.notifications = nextNotifs;
+        }
+        return nextNotifs;
+      });
 
       logActivity('Verifikasi Dokumen SP', `${doc.unitName} - ${updatedDoc.status}`, notes);
       showToast(`Dokumen SP berhasil diverifikasi (${updatedDoc.status})`, 'success');
     };
 
     if (currentUserRef.current || activeServerSessionToken) {
-      void verifyItem('sp-docs', id, status, notes).then((res) => {
-        if (res.ok) {
-          applyVerifiedLocally(res.item, res.notification);
-          return;
-        }
-        showToast(res.error || 'Gagal memverifikasi dokumen SP di server.', 'error');
-      });
-      return;
+      const res = await verifyItem('sp-docs', id, status, notes);
+      if (res.ok) {
+        applyVerifiedLocally(res.item, res.notification);
+        return { ok: true };
+      }
+      const errMsg = res.error || 'Gagal memverifikasi dokumen SP di server.';
+      showToast(errMsg, 'error');
+      return { ok: false, error: errMsg };
     }
 
     applyVerifiedLocally();
+    return { ok: true };
   };
 
   const deleteSpDocument = (id: string) => {

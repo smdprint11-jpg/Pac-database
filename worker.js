@@ -3407,9 +3407,13 @@ export default {
         });
       }
 
-      // 4e. Verifikasi Satuan Admin: POST/PATCH /api/verifications/:type/:id
+      // 4e. Verifikasi Satuan Admin: POST/PATCH/PUT /api/sp-docs/:id/verify, /api/sp-docs/verify, dan /api/verifications/:type/:id
+      const spVerifyByIdMatch = pathname.match(/^\/api\/sp-docs\/([^/]+)\/verify$/);
+      const isSpVerifyBodyRoute = pathname === "/api/sp-docs/verify";
       const verMatch = pathname.match(/^\/api\/verifications\/([^/]+)\/([^/]+)$/);
-      if (verMatch && (request.method === "POST" || request.method === "PATCH")) {
+      const isVerifyMethod =
+        request.method === "POST" || request.method === "PATCH" || request.method === "PUT";
+      if ((spVerifyByIdMatch || isSpVerifyBodyRoute || verMatch) && isVerifyMethod) {
         const session = await getSession(request, env);
         if (!session) {
           return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
@@ -3417,14 +3421,26 @@ export default {
         if (!isAdmin(session)) {
           return json(request, env, { ok: false, error: "Hanya Admin/Super Admin yang dapat memverifikasi." }, 403);
         }
-        const rawType = safeDecodeParam(verMatch[1]).toLowerCase();
-        const collectionKey = VERIFICATION_TYPE_MAP[rawType];
-        const targetId = safeDecodeParam(verMatch[2]);
-        if (!collectionKey) {
-          return json(request, env, { ok: false, error: "Tipe verifikasi tidak valid." }, 400);
+        if (isSessionReadOnly(session)) {
+          return json(request, env, { ok: false, error: "Akses ditolak (403): Akun Anda dalam mode Baca Saja." }, 403);
         }
         const body = await request.json().catch(() => null);
-        const parsedAction = parseVerificationAction(body?.action || body?.status);
+        const rawType = verMatch
+          ? safeDecodeParam(verMatch[1]).toLowerCase()
+          : String(body?.type || "sp-docs").trim().toLowerCase();
+        const collectionKey = VERIFICATION_TYPE_MAP[rawType];
+        const targetId = spVerifyByIdMatch
+          ? safeDecodeParam(spVerifyByIdMatch[1])
+          : verMatch
+          ? safeDecodeParam(verMatch[2])
+          : String(body?.id || body?.docId || body?.recordId || "").trim();
+        if (!collectionKey) {
+          return json(request, env, { ok: false, error: `Tipe verifikasi "${rawType}" tidak valid.` }, 400);
+        }
+        if (!targetId) {
+          return json(request, env, { ok: false, error: "ID item verifikasi wajib diisi." }, 400);
+        }
+        const parsedAction = parseVerificationAction(body?.action || body?.status || body?.decision);
         if (!parsedAction) {
           return json(request, env, { ok: false, error: "Status/aksi verifikasi tidak valid." }, 400);
         }
@@ -3432,27 +3448,55 @@ export default {
         const list = Array.isArray(await readCol(env, collectionKey)) ? await readCol(env, collectionKey) : [];
         const idx = list.findIndex((item) => String(item?.id || "") === targetId);
         if (idx === -1) {
-          return json(request, env, { ok: false, error: "Data target tidak ditemukan." }, 404);
+          return json(
+            request,
+            env,
+            { ok: false, error: `Data ${collectionKey} dengan ID "${targetId}" tidak ditemukan.` },
+            404
+          );
         }
 
         const nowIso = new Date().toISOString();
-        const note = String(body?.note || body?.reason || "").trim();
-        const updatedItem = {
-          ...list[idx],
-          status: parsedAction.status,
-          verificationStatus: parsedAction.verificationStatus,
-          spStatus: parsedAction.spStatus,
-          needsRevision: parsedAction.needsRevision,
-          verificationNote: note || undefined,
-          verifiedBy: session.username,
-          verifiedAt: nowIso,
-          updatedAt: nowIso,
-        };
+        const note = String(body?.note ?? body?.notes ?? body?.verifierNote ?? body?.reason ?? "").trim();
+        const currentItem = list[idx];
+        const updatedItem =
+          collectionKey === "spDocs"
+            ? {
+                ...currentItem,
+                status: parsedAction.status,
+                verificationStatus: parsedAction.verificationStatus,
+                spStatus: parsedAction.spStatus,
+                needsRevision: parsedAction.needsRevision,
+                verifierNote: note || currentItem.verifierNote || "",
+                verificationNote: note || currentItem.verificationNote || "",
+                verificationNotes: note || currentItem.verificationNotes || "",
+                notes: note || currentItem.notes || "",
+                verifiedBy: session.fullName || session.username,
+                verifiedById: session.userId,
+                verifiedAt: nowIso,
+                updatedAt: nowIso,
+              }
+            : {
+                ...currentItem,
+                status: collectionKey === "units" || collectionKey === "activities" ? currentItem.status : parsedAction.status,
+                verificationStatus: parsedAction.verificationStatus,
+                needsRevision: parsedAction.needsRevision,
+                verifierNote: note || currentItem.verifierNote || "",
+                verificationNote: note || currentItem.verificationNote || "",
+                notes: note || currentItem.notes || "",
+                verifiedBy: session.fullName || session.username,
+                verifiedById: session.userId,
+                verifiedAt: nowIso,
+                updatedAt: nowIso,
+              };
         const nextList = [...list];
         nextList[idx] = updatedItem;
         await writeCol(env, collectionKey, nextList, { skipVersionBump: true });
 
         const targetUnitId = getRecordScopeId(updatedItem);
+        const isPacSp =
+          collectionKey === "spDocs" &&
+          (updatedItem.scopeLevel === "PAC" || updatedItem.unitId === "pac-dukun");
         const prevNotifs = Array.isArray(await readCol(env, "notifications"))
           ? await readCol(env, "notifications")
           : [];
@@ -3462,14 +3506,20 @@ export default {
           collection: collectionKey,
           recordId: targetId,
           status: parsedAction.status,
-          targetUnitId: targetUnitId || undefined,
-          targetRole: targetUnitId ? undefined : "all",
-          title: `Verifikasi ${collectionKey}: ${parsedAction.label}`,
+          targetUnitId: !isPacSp && targetUnitId ? targetUnitId : undefined,
+          targetRole: isPacSp || !targetUnitId ? "all" : undefined,
+          title:
+            collectionKey === "spDocs"
+              ? `Status SP: ${parsedAction.label}`
+              : `Verifikasi ${collectionKey}: ${parsedAction.label}`,
           message: note
-            ? `${updatedItem.title || updatedItem.name || targetId} — ${note}`
-            : `${updatedItem.title || updatedItem.name || targetId} diperbarui menjadi ${parsedAction.label}.`,
+            ? `${updatedItem.spNumber || updatedItem.title || updatedItem.name || targetId} — ${note}`
+            : `${updatedItem.spNumber || updatedItem.title || updatedItem.name || targetId} diperbarui menjadi ${parsedAction.label}.`,
           createdAt: nowIso,
+          timestamp: nowIso.replace("T", " ").substring(0, 16),
           read: false,
+          isRead: false,
+          actionLink: collectionKey === "spDocs" ? "sp" : undefined,
         };
         await writeCol(env, "notifications", [notifItem, ...prevNotifs].slice(0, 200), {
           skipVersionBump: true,
@@ -3492,6 +3542,10 @@ export default {
           ok: true,
           version: meta.version,
           updatedAt: meta.updatedAt,
+          savedKeys: [collectionKey, "notifications"],
+          type: rawType,
+          collection: collectionKey,
+          id: targetId,
           item: updatedItem,
           notification: notifItem,
         });
@@ -3499,7 +3553,15 @@ export default {
 
       // 5. Fallback API 404 (jangan pernah kembalikan HTML SPA untuk /api/*)
       if (pathname.startsWith("/api/")) {
-        return json(request, env, { ok: false, error: "Endpoint API tidak ditemukan." }, 404);
+        return json(
+          request,
+          env,
+          {
+            ok: false,
+            error: `Endpoint API tidak ditemukan: ${request.method} ${pathname} (HTTP 404).`,
+          },
+          404
+        );
       }
 
       if (env?.ASSETS && typeof env.ASSETS.fetch === "function") {

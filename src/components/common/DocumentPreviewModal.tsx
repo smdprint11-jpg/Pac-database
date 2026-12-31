@@ -22,7 +22,11 @@ interface DocumentPreviewModalProps {
   isOpen: boolean;
   onClose: () => void;
   canVerify?: boolean;
-  onVerify?: (id: string, status: SpStatus, notes: string) => void;
+  onVerify?: (
+    id: string,
+    status: SpStatus,
+    notes: string
+  ) => Promise<{ ok: boolean; error?: string } | void> | void;
 }
 
 function isImageMimeOrName(mime?: string, fileName?: string, url?: string): boolean {
@@ -48,12 +52,24 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
   const [imgFailed, setImgFailed] = useState(false);
   const [verifyStatus, setVerifyStatus] = useState<SpStatus>('AKTIF');
   const [verifyNote, setVerifyNote] = useState('');
+  const [isSavingVerify, setIsSavingVerify] = useState(false);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
 
   useEffect(() => {
     if (doc) {
       setIframeLoading(true);
       setImgFailed(false);
-      setVerifyStatus(doc.status === 'AKTIF' ? 'AKTIF' : 'AKTIF');
+      setVerifyError(null);
+      setIsSavingVerify(false);
+      setVerifyStatus(
+        doc.status === 'DITOLAK'
+          ? 'DITOLAK'
+          : doc.status === 'MENUNGGU_VERIFIKASI'
+          ? 'AKTIF'
+          : doc.status === 'AKTIF'
+          ? 'AKTIF'
+          : 'AKTIF'
+      );
       setVerifyNote(doc.verificationNotes || doc.verificationNote || '');
     }
   }, [doc]);
@@ -102,11 +118,23 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
       ? rawDocUrl
       : null;
 
-  const handleVerifySubmit = (e: React.FormEvent) => {
+  const handleVerifySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!onVerify) return;
-    onVerify(doc.id, verifyStatus, verifyNote.trim());
-    onClose();
+    if (!onVerify || isSavingVerify) return;
+    setVerifyError(null);
+    setIsSavingVerify(true);
+    try {
+      const result = await onVerify(doc.id, verifyStatus, verifyNote.trim());
+      if (result && result.ok === false) {
+        setVerifyError(result.error || 'Gagal menyimpan verifikasi SP.');
+        return;
+      }
+      onClose();
+    } catch (err: any) {
+      setVerifyError(err?.message || 'Terjadi kesalahan saat menyimpan verifikasi SP.');
+    } finally {
+      setIsSavingVerify(false);
+    }
   };
 
   const statusBadgeClass =
@@ -275,20 +303,32 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
                 className="sm:col-span-2 px-3 py-2 rounded-xl border border-emerald-300 bg-white text-xs focus:ring-2 focus:ring-emerald-500"
               />
             </div>
+            {verifyError && (
+              <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-[11px] flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                <span className="break-words">{verifyError}</span>
+              </div>
+            )}
             <div className="flex justify-end gap-2">
               <button
                 type="button"
+                disabled={isSavingVerify}
                 onClick={onClose}
-                className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-60"
               >
                 Tutup
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
+                disabled={isSavingVerify}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
               >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>Simpan Verifikasi</span>
+                {isSavingVerify ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                )}
+                <span>{isSavingVerify ? 'Menyimpan...' : 'Simpan Verifikasi'}</span>
               </button>
             </div>
           </form>

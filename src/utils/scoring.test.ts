@@ -6,28 +6,40 @@ import {
   validateNia,
   evaluateUnitIndicators,
   DEFAULT_WEIGHTS,
+  sumActiveWeights,
 } from './scoring';
 
 test('calculateCompletenessScore computes sum of active indicator weights', () => {
   const fullIndicators = {
     profile: true,
     officers: true,
-    members: true,
     sp: true,
     activities: true,
     documentation: true,
+    socialMedia: true,
   };
   assert.equal(calculateCompletenessScore(fullIndicators, DEFAULT_WEIGHTS), 100);
 
   const partialIndicators = {
-    profile: true,      // 10
-    officers: true,     // 20
-    members: false,     // 0
-    sp: true,           // 20
-    activities: false,  // 0
-    documentation: false// 0
+    profile: true,       // 10
+    officers: true,      // 25
+    sp: true,            // 25
+    activities: false,   // 0
+    documentation: false,// 0
+    socialMedia: false,  // 0
   };
-  assert.equal(calculateCompletenessScore(partialIndicators, DEFAULT_WEIGHTS), 50);
+  assert.equal(calculateCompletenessScore(partialIndicators, DEFAULT_WEIGHTS), 60);
+
+  const decimalWeights = {
+    profile: 10.5,
+    officers: 24.5,
+    members: 0,
+    sp: 25.5,
+    activities: 19.5,
+    documentation: 9.5,
+    socialMedia: 10.5,
+  };
+  assert.equal(sumActiveWeights(decimalWeights), 100);
 });
 
 test('getCompletenessGrade maps scores accurately to official categories', () => {

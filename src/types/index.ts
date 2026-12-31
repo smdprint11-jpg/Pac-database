@@ -62,18 +62,18 @@ export interface UserAccount {
 
 export interface CompletenessIndicators {
   profile: boolean;      // 10%
-  officers: boolean;     // 20%
-  members: boolean;      // 20%
-  sp: boolean;           // 20%
-  activities: boolean;   // 15%
-  documentation: boolean;// 5%
+  officers: boolean;     // 25%
+  members?: boolean;     // deprecated (0%)
+  sp: boolean;           // 25%
+  activities: boolean;   // 20%
+  documentation: boolean;// 10%
   socialMedia?: boolean; // 10%
 }
 
 export interface CompletenessWeights {
   profile: number;
   officers: number;
-  members: number;
+  members?: number;
   sp: number;
   activities: number;
   documentation: number;
@@ -192,6 +192,9 @@ export interface Officer {
   description?: string;
   bio?: string;
   department?: string;
+  educationLevel?: string; // SD/MI, SMP/MTs, SMA/SMK/MA, D1-D3, D4/S1, S2, S3
+  kaderisasiLevel?: string; // Belum Mengikuti, MAKESTA, LAKMUD, LAKUT, LATIN, LATPEL
+  kaderisasiYear?: string;
   status?: 'Aktif' | 'Demisioner' | 'Nonaktif' | string;
 }
 
@@ -232,6 +235,7 @@ export interface SpDocument {
   unitId: string;
   ranting_id?: string;
   unit_id?: string;
+  scopeLevel?: 'PAC' | 'UNIT';
   unitName: string;
   unitType: UnitType;
   organization: OrganizationType;

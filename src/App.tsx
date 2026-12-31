@@ -53,9 +53,28 @@ const PengurusDedicatedPage = lazy(() =>
 import { CheckCircle2 } from 'lucide-react';
 import { normalizeSectionOrder } from './utils/rbac';
 import { ScrollProgressBar, useLenisSmoothScroll } from './components/common/MotionPrimitives';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 
 const VIEW_MODE_KEY = 'pac_nu_view_mode';
 const DASHBOARD_TAB_KEY = 'pac_nu_dashboard_tab';
+
+const readSavedDashboardTab = (): string => {
+  if (typeof window === 'undefined') return 'dashboard';
+  const hash = window.location.hash || '';
+  if (hash.startsWith('#dashboard/')) {
+    const raw = hash.slice('#dashboard/'.length).split(/[?#]/)[0].trim();
+    if (raw) return raw;
+  }
+  try {
+    const fromSession = window.sessionStorage.getItem(DASHBOARD_TAB_KEY) || '';
+    if (fromSession) return fromSession;
+    const fromLocal = window.localStorage.getItem(DASHBOARD_TAB_KEY) || '';
+    if (fromLocal) return fromLocal;
+  } catch {
+    // ignore storage errors
+  }
+  return 'dashboard';
+};
 
 const isDashboardLocation = (): boolean => {
   if (typeof window === 'undefined') return false;
@@ -131,7 +150,7 @@ const getPublicPageHash = (page: PublicPageKey): string => {
 };
 
 const MainApp: React.FC = () => {
-  const { currentUser, isAuthChecking, authCheckStatus, retryAuthCheck, settings } = useApp();
+  const { currentUser, isAuthChecking, authCheckStatus, retryAuthCheck, forceSyncFromServer, settings } = useApp();
   const isDashboardDeepLink = isDashboardLocation();
   const [viewMode, setViewMode] = useState<'landing' | 'dashboard'>(() => {
     if (typeof window === 'undefined') return 'landing';
@@ -383,7 +402,7 @@ const MainApp: React.FC = () => {
         window.sessionStorage.setItem(VIEW_MODE_KEY, 'dashboard');
         const currentHash = window.location.hash || '';
         if (currentHash !== '#dashboard' && !currentHash.startsWith('#dashboard/')) {
-          const savedTab = window.sessionStorage.getItem(DASHBOARD_TAB_KEY) || 'dashboard';
+          const savedTab = readSavedDashboardTab();
           const nextDashHash = savedTab && savedTab !== 'dashboard' ? `#dashboard/${savedTab}` : '#dashboard';
           window.history.replaceState({ viewMode: 'dashboard', tab: savedTab }, '', nextDashHash);
         }
@@ -409,12 +428,7 @@ const MainApp: React.FC = () => {
     setTimeout(() => {
       setViewMode('dashboard');
       if (typeof window !== 'undefined') {
-        let savedTab = 'dashboard';
-        try {
-          savedTab = window.sessionStorage.getItem(DASHBOARD_TAB_KEY) || 'dashboard';
-        } catch {
-          savedTab = 'dashboard';
-        }
+        const savedTab = readSavedDashboardTab();
         const nextHash = savedTab && savedTab !== 'dashboard' ? `#dashboard/${savedTab}` : '#dashboard';
         if (window.location.hash !== nextHash) {
           window.history.pushState({ viewMode: 'dashboard', tab: savedTab }, '', nextHash);
@@ -519,23 +533,32 @@ const MainApp: React.FC = () => {
           </div>
         </div>
       ) : viewMode === 'dashboard' && currentUser ? (
-        <Suspense
-          fallback={
-            <div className="min-h-screen flex items-center justify-center p-6">
-              <div className="glass-surface-strong rounded-3xl px-8 py-6 text-center space-y-2">
-                <div className="w-8 h-8 border-3 border-[#0F6B43]/30 border-t-[#0F6B43] rounded-full animate-spin mx-auto" />
-                <p className="text-xs font-semibold text-[#12211A]">Memuat dashboard...</p>
-              </div>
-            </div>
-          }
+        <ErrorBoundary
+          scopeLabel="Dashboard"
+          onRetrySync={() => void forceSyncFromServer()}
+          onBackHome={() => {
+            setViewMode('landing');
+            handleSmoothPageChange('home');
+          }}
         >
-          <DashboardLayout
-            onBackToLanding={() => {
-              setViewMode('landing');
-              handleSmoothPageChange('home');
-            }}
-          />
-        </Suspense>
+          <Suspense
+            fallback={
+              <div className="min-h-screen flex items-center justify-center p-6">
+                <div className="glass-surface-strong rounded-3xl px-8 py-6 text-center space-y-2">
+                  <div className="w-8 h-8 border-3 border-[#0F6B43]/30 border-t-[#0F6B43] rounded-full animate-spin mx-auto" />
+                  <p className="text-xs font-semibold text-[#12211A]">Memuat dashboard...</p>
+                </div>
+              </div>
+            }
+          >
+            <DashboardLayout
+              onBackToLanding={() => {
+                setViewMode('landing');
+                handleSmoothPageChange('home');
+              }}
+            />
+          </Suspense>
+        </ErrorBoundary>
       ) : (
         <div className="flex flex-col min-h-screen">
           <ScrollProgressBar className="fixed top-0 left-0 right-0 z-[60]" />
@@ -546,12 +569,7 @@ const MainApp: React.FC = () => {
             onGoToDashboard={() => {
               setViewMode('dashboard');
               if (typeof window !== 'undefined') {
-                let savedTab = 'dashboard';
-                try {
-                  savedTab = window.sessionStorage.getItem(DASHBOARD_TAB_KEY) || 'dashboard';
-                } catch {
-                  savedTab = 'dashboard';
-                }
+                const savedTab = readSavedDashboardTab();
                 const nextHash = savedTab && savedTab !== 'dashboard' ? `#dashboard/${savedTab}` : '#dashboard';
                 if (window.location.hash !== nextHash) {
                   window.history.pushState({ viewMode: 'dashboard', tab: savedTab }, '', nextHash);

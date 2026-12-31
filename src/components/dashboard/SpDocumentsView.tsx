@@ -70,6 +70,8 @@ export const SpDocumentsView: React.FC = () => {
   const [isVerifyModalOpen, setIsVerifyModalOpen] = useState(false);
   const [verifyNotes, setVerifyNotes] = useState('');
   const [verifyStatusAction, setVerifyStatusAction] = useState<SpStatus>('AKTIF');
+  const [isSavingVerify, setIsSavingVerify] = useState(false);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [pendingUploadFile, setPendingUploadFile] = useState<File | null>(null);
   const [uploadFileError, setUploadFileError] = useState<string | null>(null);
@@ -100,8 +102,12 @@ export const SpDocumentsView: React.FC = () => {
     ? units.find((u) => slugifyIdentifier(u.id) === slugifyIdentifier(targetUnitId))
     : undefined;
 
+  const isPacSpDoc = (doc: SpDocument) =>
+    doc.scopeLevel === 'PAC' || doc.unitId === 'pac-dukun';
+
   const isDocInUserScope = (doc: SpDocument) => {
     if (!isBranchUser) return true;
+    if (isPacSpDoc(doc)) return false;
     if (!targetUnitId) return false;
     if (scopedUnit) return matchesUnitScope(doc, scopedUnit);
     return slugifyIdentifier(getRecordUnitKey(doc)) === slugifyIdentifier(targetUnitId);
@@ -234,11 +240,22 @@ export const SpDocumentsView: React.FC = () => {
     setIsUploadModalOpen(false);
   };
 
-  const handleConfirmVerify = () => {
-    if (selectedSp) {
-      verifySpDocument(selectedSp.id, verifyStatusAction, verifyNotes);
+  const handleConfirmVerify = async () => {
+    if (!selectedSp || isSavingVerify) return;
+    setIsSavingVerify(true);
+    setVerifyError(null);
+    try {
+      const result = await verifySpDocument(selectedSp.id, verifyStatusAction, verifyNotes);
+      if (result && result.ok === false) {
+        setVerifyError(result.error || 'Gagal menyimpan verifikasi dokumen SP.');
+        return;
+      }
       setIsVerifyModalOpen(false);
       setSelectedSp(null);
+    } catch (err: any) {
+      setVerifyError(err?.message || 'Terjadi kesalahan saat menyimpan verifikasi.');
+    } finally {
+      setIsSavingVerify(false);
     }
   };
 
@@ -328,10 +345,17 @@ export const SpDocumentsView: React.FC = () => {
             >
               <div>
                 <div className="flex items-start justify-between gap-2 mb-3">
-                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200">
-                    {doc.organization} • {doc.unitType}
-                  </span>
-                  <span className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border ${badgeColor}`}>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {isPacSpDoc(doc) && (
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md bg-teal-600 text-white">
+                        SP KHUSUS PAC
+                      </span>
+                    )}
+                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      {doc.organization} • {isPacSpDoc(doc) ? 'PAC' : doc.unitType}
+                    </span>
+                  </div>
+                  <span className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border shrink-0 ${badgeColor}`}>
                     {statusText}
                   </span>
                 </div>
@@ -385,6 +409,7 @@ export const SpDocumentsView: React.FC = () => {
                         setSelectedSp(doc);
                         setVerifyStatusAction(doc.status === 'AKTIF' ? 'DITOLAK' : 'AKTIF');
                         setVerifyNotes(doc.verificationNotes || doc.verificationNote || '');
+                        setVerifyError(null);
                         setIsVerifyModalOpen(true);
                       }}
                       className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 shadow-xs transition cursor-pointer"
@@ -615,12 +640,23 @@ export const SpDocumentsView: React.FC = () => {
       {selectedSp && isVerifyModalOpen && (
         <Modal
           isOpen={isVerifyModalOpen}
-          onClose={() => setIsVerifyModalOpen(false)}
+          onClose={() => {
+            if (!isSavingVerify) {
+              setIsVerifyModalOpen(false);
+              setVerifyError(null);
+            }
+          }}
           title="Verifikasi Dokumen Surat Pengesahan"
           subtitle={`${selectedSp.unitName} (${selectedSp.spNumber})`}
           maxWidth="md"
         >
           <div className="space-y-4">
+            {verifyError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{verifyError}</span>
+              </div>
+            )}
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Keputusan Status Verifikasi:
@@ -628,7 +664,8 @@ export const SpDocumentsView: React.FC = () => {
               <select
                 value={verifyStatusAction}
                 onChange={(e) => setVerifyStatusAction(e.target.value as SpStatus)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500"
+                disabled={isSavingVerify}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500 disabled:opacity-60"
               >
                 <option value="AKTIF">Disetujui & Ditetapkan AKTIF</option>
                 <option value="MENUNGGU_VERIFIKASI">Tetap Menunggu Verifikasi</option>
@@ -644,25 +681,31 @@ export const SpDocumentsView: React.FC = () => {
                 rows={3}
                 value={verifyNotes}
                 onChange={(e) => setVerifyNotes(e.target.value)}
+                disabled={isSavingVerify}
                 placeholder="Contoh: Berkas sah, lampiran SK PC IPNU lengkap..."
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 disabled:opacity-60"
               />
             </div>
 
             <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setIsVerifyModalOpen(false)}
-                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                disabled={isSavingVerify}
+                onClick={() => {
+                  setIsVerifyModalOpen(false);
+                  setVerifyError(null);
+                }}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
               >
                 Batal
               </button>
               <button
                 type="button"
+                disabled={isSavingVerify}
                 onClick={handleConfirmVerify}
-                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs"
+                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs cursor-pointer"
               >
-                Simpan Verifikasi
+                {isSavingVerify ? 'Menyimpan...' : 'Simpan Verifikasi'}
               </button>
             </div>
           </div>
