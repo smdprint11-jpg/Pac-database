@@ -114,6 +114,7 @@ interface AppContextType {
   isAuthChecking: boolean;
   authCheckStatus: 'checking' | 'authenticated' | 'unauthenticated' | 'transient_error';
   retryAuthCheck: () => Promise<void>;
+  setActiveViewMode: (mode: 'landing' | 'dashboard') => void;
   toasts: ToastMessage[];
   stateVersion: string;
   syncStatus: SyncStatus;
@@ -346,16 +347,36 @@ function shouldCheckServerSession(): boolean {
   if (typeof window === 'undefined') return false;
   try {
     if (window.localStorage.getItem(SESSION_HINT_KEY) === '1') return true;
-    if (window.sessionStorage.getItem('pac_nu_view_mode') === 'dashboard') return true;
     const h = window.location.hash || '';
-    const p = window.location.pathname || '';
-    if (h === '#dashboard' || h === '#admin' || h === '#settings' || p === '/dashboard') {
+    const p = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+    if (
+      h === '#dashboard' ||
+      h.startsWith('#dashboard/') ||
+      h === '#admin' ||
+      h === '#settings' ||
+      p === '/dashboard' ||
+      p.startsWith('/dashboard/')
+    ) {
       return true;
     }
   } catch {
     return true;
   }
   return false;
+}
+
+function isCurrentLocationDashboard(): boolean {
+  if (typeof window === 'undefined') return false;
+  const h = window.location.hash || '';
+  const p = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+  return (
+    h === '#dashboard' ||
+    h.startsWith('#dashboard/') ||
+    h === '#admin' ||
+    h === '#settings' ||
+    p === '/dashboard' ||
+    p.startsWith('/dashboard/')
+  );
 }
 
 let firebaseModulePromise: Promise<typeof import('../lib/firebase')> | null = null;
@@ -746,6 +767,34 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   >(() => (shouldCheckServerSession() ? 'checking' : 'unauthenticated'));
   const [impersonatedBy, setImpersonatedBy] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [activeViewMode, setActiveViewModeState] = useState<'landing' | 'dashboard'>(() =>
+    isCurrentLocationDashboard() ? 'dashboard' : 'landing'
+  );
+  const [publicCatalog, setPublicCatalog] = useState<{
+    units?: UnitOrganization[];
+    officers?: Officer[];
+    activities?: Activity[];
+  }>(() => ({
+    units:
+      Array.isArray(cached?.units) && cached.units.length > 0
+        ? sortByDisplayOrder(filterLocallyTombstoned('units', cached.units as UnitOrganization[]))
+        : undefined,
+    officers:
+      Array.isArray(cached?.officers) && cached.officers.length > 0
+        ? sortByDisplayOrder(
+            filterLocallyTombstoned('officers', cached.officers as Officer[]).map(normalizeOfficer)
+          )
+        : undefined,
+    activities:
+      Array.isArray(cached?.activities) && cached.activities.length > 0
+        ? filterLocallyTombstoned('activities', cached.activities as Activity[]).map(normalizeActivity)
+        : undefined,
+  }));
+  const publicCatalogInFlightRef = useRef(false);
+  const publicCatalogFetchedAtRef = useRef(0);
+  const setActiveViewMode = useCallback((mode: 'landing' | 'dashboard') => {
+    setActiveViewModeState(mode);
+  }, []);
   const [stateVersion, setStateVersion] = useState<string>('0');
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('syncing');
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
@@ -794,6 +843,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const sanitizedForCache: Record<string, any> = {};
     const effectiveVersion = String(versionOverride || stateVersionRef.current || '').trim();
 
+    const isScopedBranchSession = isAuthed && isBranchRole(currentUserRef.current);
+
     if (cols.settings && typeof cols.settings === 'object') {
       const next = normalizeSettings(cols.settings);
       remote.settings = next;
@@ -813,7 +864,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const next = sortByDisplayOrder(filterLocallyTombstoned('units', cols.units as UnitOrganization[]));
       if (next.length > 0 || isAuthed || !Array.isArray(remote.units) || remote.units.length === 0) {
         remote.units = next;
-        sanitizedForCache.units = next;
+        if (!isScopedBranchSession) sanitizedForCache.units = next;
         setUnits(next);
       }
     }
@@ -823,7 +874,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       );
       if (next.length > 0 || isAuthed || !Array.isArray(remote.officers) || remote.officers.length === 0) {
         remote.officers = next;
-        sanitizedForCache.officers = next;
+        if (!isScopedBranchSession) sanitizedForCache.officers = next;
         setOfficers(next);
       }
     }
@@ -857,7 +908,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const next = filterLocallyTombstoned('activities', cols.activities as Activity[]).map(normalizeActivity);
       if (next.length > 0 || isAuthed || !Array.isArray(remote.activities) || remote.activities.length === 0) {
         remote.activities = next;
-        sanitizedForCache.activities = next;
+        if (!isScopedBranchSession) sanitizedForCache.activities = next;
         setActivities(next);
       }
     }
@@ -1401,6 +1452,73 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setIsAuthChecking(false);
     }
   }, [refreshStateFromServer]);
+
+  // Fetch global unauthenticated public PAC catalog when a branch operator views the landing page
+  // so landing page sections (Ranting/PK, Pengurus PAC, Berita) are never filtered down to 1 ranting.
+  useEffect(() => {
+    if (activeViewMode !== 'landing' || !isBranchRole(currentUser)) return;
+    if (publicCatalogInFlightRef.current) return;
+    const isFresh =
+      publicCatalogFetchedAtRef.current > 0 &&
+      Date.now() - publicCatalogFetchedAtRef.current < 30_000;
+    if (isFresh && publicCatalog.units && publicCatalog.units.length > 0) return;
+
+    let cancelled = false;
+    publicCatalogInFlightRef.current = true;
+    (async () => {
+      try {
+        const res = await fetch('/api/state', {
+          credentials: 'omit',
+          cache: 'no-cache',
+        });
+        if (!res.ok || cancelled) return;
+        const payload = await res.json().catch(() => null);
+        const cols = payload?.collections || payload?.state || {};
+        if (cancelled) return;
+        const nextPublic: {
+          units?: UnitOrganization[];
+          officers?: Officer[];
+          activities?: Activity[];
+        } = {};
+        const cachePatch: Record<string, any> = {};
+        if (Array.isArray(cols.units)) {
+          const nextUnits = sortByDisplayOrder(
+            filterLocallyTombstoned('units', cols.units as UnitOrganization[])
+          );
+          nextPublic.units = nextUnits;
+          cachePatch.units = nextUnits;
+        }
+        if (Array.isArray(cols.officers)) {
+          const nextOfficers = sortByDisplayOrder(
+            filterLocallyTombstoned('officers', cols.officers as Officer[]).map(normalizeOfficer)
+          );
+          nextPublic.officers = nextOfficers;
+          cachePatch.officers = nextOfficers;
+        }
+        if (Array.isArray(cols.activities)) {
+          const nextActivities = filterLocallyTombstoned(
+            'activities',
+            cols.activities as Activity[]
+          ).map(normalizeActivity);
+          nextPublic.activities = nextActivities;
+          cachePatch.activities = nextActivities;
+        }
+        if (Object.keys(nextPublic).length > 0) {
+          setPublicCatalog((prev) => ({ ...prev, ...nextPublic }));
+          publicCatalogFetchedAtRef.current = Date.now();
+          writePublicCache(cachePatch);
+        }
+      } catch {
+        // Keep existing cached public catalog on transient errors
+      } finally {
+        publicCatalogInFlightRef.current = false;
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeViewMode, currentUser, publicCatalog.units]);
 
   // Register persist lifecycle handlers & version-checked auto-sync (visibilitychange, focus, online, polling)
   useEffect(() => {
@@ -2108,6 +2226,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setCurrentUser(null);
     setImpersonatedBy(null);
     setAuthCheckStatus('unauthenticated');
+    publicCatalogFetchedAtRef.current = 0;
     stateEtagRef.current = '';
     refreshStateFromServer(true).catch(() => {});
     showToast('Anda telah berhasil keluar sistem', 'info');
@@ -3815,18 +3934,33 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     showToast('Database berhasil direset ke data awal!', 'success');
   };
 
+  const usePublicCatalogOnLanding =
+    activeViewMode === 'landing' && isBranchRole(currentUser);
+  const exposedUnits =
+    usePublicCatalogOnLanding && publicCatalog.units && publicCatalog.units.length > 0
+      ? publicCatalog.units
+      : units;
+  const exposedOfficers =
+    usePublicCatalogOnLanding && publicCatalog.officers && publicCatalog.officers.length > 0
+      ? publicCatalog.officers
+      : officers;
+  const exposedActivities =
+    usePublicCatalogOnLanding && publicCatalog.activities && publicCatalog.activities.length > 0
+      ? publicCatalog.activities
+      : activities;
+
   return (
     <AppContext.Provider
       value={{
         settings,
         slides,
-        units,
-        officers,
+        units: exposedUnits,
+        officers: exposedOfficers,
         members,
         supervisors,
         alumni,
         spDocuments,
-        activities,
+        activities: exposedActivities,
         users,
         logs,
         notifications,
@@ -3835,6 +3969,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         isAuthChecking,
         authCheckStatus,
         retryAuthCheck,
+        setActiveViewMode,
         toasts,
         stateVersion,
         syncStatus,

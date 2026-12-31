@@ -150,33 +150,19 @@ const getPublicPageHash = (page: PublicPageKey): string => {
 };
 
 const MainApp: React.FC = () => {
-  const { currentUser, isAuthChecking, authCheckStatus, retryAuthCheck, forceSyncFromServer, settings } = useApp();
+  const {
+    currentUser,
+    isAuthChecking,
+    authCheckStatus,
+    retryAuthCheck,
+    forceSyncFromServer,
+    setActiveViewMode,
+    settings,
+  } = useApp();
   const isDashboardDeepLink = isDashboardLocation();
   const [viewMode, setViewMode] = useState<'landing' | 'dashboard'>(() => {
     if (typeof window === 'undefined') return 'landing';
-    if (isDashboardLocation()) return 'dashboard';
-    const hash = window.location.hash || '';
-    const path = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
-    const hasExplicitPublicRoute =
-      hash === '#profil-pac' ||
-      hash === '#pelindung-pembina' ||
-      hash === '#galeri' ||
-      hash === '#pengurus' ||
-      hash.startsWith('#pengurus/') ||
-      hash === '#berita' ||
-      hash.startsWith('#berita/') ||
-      hash === '#kegiatan' ||
-      hash.startsWith('#kegiatan/') ||
-      hash.startsWith('#ranting/') ||
-      hash.startsWith('#komisariat/') ||
-      hash === '#beranda' ||
-      path !== '/';
-    if (hasExplicitPublicRoute) return 'landing';
-    try {
-      return window.sessionStorage.getItem(VIEW_MODE_KEY) === 'dashboard' ? 'dashboard' : 'landing';
-    } catch {
-      return 'landing';
-    }
+    return isDashboardLocation() ? 'dashboard' : 'landing';
   });
   const [publicPage, setPublicPage] = useState<PublicPageKey>(resolveInitialPublicPage);
   const [isPageTransitioning, setIsPageTransitioning] = useState(false);
@@ -213,6 +199,11 @@ const MainApp: React.FC = () => {
 
   // Smooth scrolling (Lenis + GSAP ScrollTrigger) active on public landing pages
   useLenisSmoothScroll(viewMode === 'landing');
+
+  // Inform AppContext which surface is active so branch operators always see global PAC data on landing
+  useEffect(() => {
+    setActiveViewMode(viewMode);
+  }, [viewMode, setActiveViewMode]);
 
   // Prefetch below-the-fold landing chunks after initial paint so scrolling feels instant
   useEffect(() => {
@@ -394,7 +385,8 @@ const MainApp: React.FC = () => {
     };
   }, [currentUser, isAuthChecking, authCheckStatus]);
 
-  // Persist non-sensitive UI viewMode preference & hash so reload stays on current dashboard/page
+  // Persist non-sensitive UI viewMode preference & hash so dashboard reload stays on active tab,
+  // while never forcing a public/landing URL into dashboard mode.
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
@@ -408,7 +400,7 @@ const MainApp: React.FC = () => {
         }
       } else if (!isAuthChecking && authCheckStatus === 'unauthenticated' && !currentUser) {
         window.sessionStorage.removeItem(VIEW_MODE_KEY);
-      } else if (currentUser && viewMode === 'landing') {
+      } else if (viewMode === 'landing') {
         window.sessionStorage.setItem(VIEW_MODE_KEY, 'landing');
       }
     } catch {
@@ -423,11 +415,32 @@ const MainApp: React.FC = () => {
     }
   }, [currentUser, isAuthChecking, authCheckStatus, viewMode]);
 
+  const goToLandingHome = () => {
+    setViewMode('landing');
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.setItem(VIEW_MODE_KEY, 'landing');
+      } catch {
+        // ignore storage errors
+      }
+      if (window.location.hash !== '#beranda') {
+        window.history.pushState({ viewMode: 'landing', publicPage: 'home' }, '', '#beranda');
+      }
+    }
+    handleSmoothPageChange('home', undefined, true);
+  };
+
+  // Post-login landing target (ONLY triggered when a new login event succeeds)
   const handleSmoothLoginSuccess = () => {
     setIsLoginTransitioning(true);
     setTimeout(() => {
       setViewMode('dashboard');
       if (typeof window !== 'undefined') {
+        try {
+          window.sessionStorage.setItem(VIEW_MODE_KEY, 'dashboard');
+        } catch {
+          // ignore storage errors
+        }
         const savedTab = readSavedDashboardTab();
         const nextHash = savedTab && savedTab !== 'dashboard' ? `#dashboard/${savedTab}` : '#dashboard';
         if (window.location.hash !== nextHash) {
@@ -521,10 +534,7 @@ const MainApp: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setViewMode('landing');
-                  handleSmoothPageChange('home');
-                }}
+                onClick={goToLandingHome}
                 className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer transition"
               >
                 Ke Beranda
@@ -536,10 +546,7 @@ const MainApp: React.FC = () => {
         <ErrorBoundary
           scopeLabel="Dashboard"
           onRetrySync={() => void forceSyncFromServer()}
-          onBackHome={() => {
-            setViewMode('landing');
-            handleSmoothPageChange('home');
-          }}
+          onBackHome={goToLandingHome}
         >
           <Suspense
             fallback={
@@ -551,12 +558,7 @@ const MainApp: React.FC = () => {
               </div>
             }
           >
-            <DashboardLayout
-              onBackToLanding={() => {
-                setViewMode('landing');
-                handleSmoothPageChange('home');
-              }}
-            />
+            <DashboardLayout onBackToLanding={goToLandingHome} />
           </Suspense>
         </ErrorBoundary>
       ) : (
