@@ -2,8 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { ConfirmModal } from '../common/ConfirmModal';
-import { DocumentPreviewModal } from '../common/DocumentPreviewModal';
-import { UnitOrganization, UnitType, ActiveStatus, SpDocument, OrganizationType } from '../../types';
+import { UnitOrganization, UnitType, ActiveStatus } from '../../types';
 import {
   getGradeBadgeColor,
   getActiveStatusBadge,
@@ -11,7 +10,7 @@ import {
   countUnitSocialLinks,
   DEFAULT_WEIGHTS,
 } from '../../utils/scoring';
-import { formatFileSize, uploadMediaFile } from '../../lib/mediaUpload';
+import { uploadMediaFile } from '../../lib/mediaUpload';
 import {
   findUnitByIdentifier,
   getOfficerFallbackAvatar,
@@ -53,7 +52,6 @@ import {
   Share2,
   Upload,
   Loader2,
-  ShieldCheck,
 } from 'lucide-react';
 
 export const BranchesDirectoryView: React.FC = () => {
@@ -67,9 +65,6 @@ export const BranchesDirectoryView: React.FC = () => {
     addUnit,
     updateUnit,
     deleteUnit,
-    addSpDocument,
-    verifySpDocument,
-    deleteSpDocument,
     currentUser,
     settings,
     weights,
@@ -108,35 +103,6 @@ export const BranchesDirectoryView: React.FC = () => {
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
 
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
-
-  // Admin-only PAC SP (IPNU & IPPNU) state — completely separate from Ranting/PK table & scoring
-  const pacSpDocs = spDocuments.filter(
-    (d) => d.scopeLevel === 'PAC' || d.unitId === 'pac-dukun'
-  );
-  const latestPacSpIpnu = pacSpDocs.find((d) => d.organization === 'IPNU') || null;
-  const latestPacSpIppnu = pacSpDocs.find((d) => d.organization === 'IPPNU') || null;
-  const [isPacSpModalOpen, setIsPacSpModalOpen] = useState(false);
-  const [isUploadingPacSp, setIsUploadingPacSp] = useState(false);
-  const [pacSpPendingFile, setPacSpPendingFile] = useState<File | null>(null);
-  const [pacSpUploadError, setPacSpUploadError] = useState<string | null>(null);
-  const [previewPacSp, setPreviewPacSp] = useState<SpDocument | null>(null);
-  const [deletePacSpId, setDeletePacSpId] = useState<string | null>(null);
-  const [pacSpForm, setPacSpForm] = useState({
-    organization: 'IPNU' as OrganizationType,
-    spNumber: '',
-    validFrom: new Date().toISOString().split('T')[0],
-    validUntil: '2028-12-31',
-    legalizationDate: new Date().toISOString().split('T')[0],
-    leaderName: '',
-    secretaryName: '',
-    fileName: '',
-    fileUrl: '',
-    fileId: '',
-    viewUrl: '',
-    downloadUrl: '',
-    mimeType: '',
-    fileSize: '',
-  });
 
   // Form state
   const [formUnit, setFormUnit] = useState({
@@ -374,129 +340,6 @@ export const BranchesDirectoryView: React.FC = () => {
           </button>
         )}
       </div>
-
-      {/* Admin-only PAC Surat Pengesahan (SP) Card — separated from Ranting/PK data & scoring */}
-      {isAdmin && (
-        <div className="bg-white rounded-2xl border border-emerald-200/80 shadow-xs p-4 sm:p-5 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Surat Pengesahan (SP) PAC Kecamatan Dukun</span>
-              </h3>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                Arsip khusus SP tingkat PAC (IPNU &amp; IPPNU). Tidak memengaruhi filter maupun skor kelengkapan Ranting/PK.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {(['IPNU', 'IPPNU'] as OrganizationType[]).map((org) => (
-                <button
-                  key={org}
-                  type="button"
-                  onClick={() => {
-                    setPacSpPendingFile(null);
-                    setPacSpUploadError(null);
-                    setPacSpForm({
-                      organization: org,
-                      spNumber: `SP/PAC/${org}/${new Date().getFullYear()}`,
-                      validFrom: new Date().toISOString().split('T')[0],
-                      validUntil: '2028-12-31',
-                      legalizationDate: new Date().toISOString().split('T')[0],
-                      leaderName: '',
-                      secretaryName: '',
-                      fileName: '',
-                      fileUrl: '',
-                      fileId: '',
-                      viewUrl: '',
-                      downloadUrl: '',
-                      mimeType: '',
-                      fileSize: '',
-                    });
-                    setIsPacSpModalOpen(true);
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Upload SP PAC {org}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {([
-              { org: 'IPNU' as OrganizationType, doc: latestPacSpIpnu },
-              { org: 'IPPNU' as OrganizationType, doc: latestPacSpIppnu },
-            ]).map(({ org, doc }) => {
-              const statusBadge = !doc
-                ? 'bg-slate-100 text-slate-600 border-slate-200'
-                : doc.status === 'AKTIF'
-                ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                : doc.status === 'MENUNGGU_VERIFIKASI'
-                ? 'bg-amber-100 text-amber-800 border-amber-200'
-                : 'bg-red-100 text-red-800 border-red-200';
-              const statusLabel = !doc
-                ? 'Belum Diunggah'
-                : doc.status === 'AKTIF'
-                ? 'Aktif / Sah'
-                : doc.status === 'MENUNGGU_VERIFIKASI'
-                ? 'Menunggu Verifikasi'
-                : 'Perlu Revisi / Ditolak';
-              return (
-                <div
-                  key={org}
-                  className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex flex-col justify-between gap-3"
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-slate-900">
-                        SP PAC {org}
-                      </span>
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${statusBadge}`}>
-                        {statusLabel}
-                      </span>
-                    </div>
-                    {doc ? (
-                      <>
-                        <div className="text-[11px] font-mono font-semibold text-emerald-700 truncate">
-                          {doc.spNumber}
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          Masa berlaku: <span className="font-mono text-slate-700">{doc.validUntil || '-'}</span>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="text-[11px] text-slate-500">
-                        Belum ada berkas SP PAC {org} yang diunggah.
-                      </div>
-                    )}
-                  </div>
-                  {doc && (
-                    <div className="flex items-center gap-2 pt-2 border-t border-slate-200/80">
-                      <button
-                        type="button"
-                        onClick={() => setPreviewPacSp(doc)}
-                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1 cursor-pointer"
-                      >
-                        <Eye className="w-3.5 h-3.5 text-slate-500" />
-                        <span>Tinjau Berkas</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeletePacSpId(doc.id)}
-                        className="p-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 transition cursor-pointer ml-auto"
-                        title={`Hapus SP PAC ${org}`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
 
       {/* Filter Toolbar */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs space-y-3">
@@ -910,7 +753,7 @@ export const BranchesDirectoryView: React.FC = () => {
                               </div>
                             </div>
                           </div>
-                          <span className="text-[11px] font-mono text-emerald-700 shrink-0">{off.nia || '-'}</span>
+                          <span className="text-[11px] nia-font font-semibold text-emerald-700 shrink-0">{off.nia || '-'}</span>
                         </div>
                       );
                     })
@@ -936,7 +779,7 @@ export const BranchesDirectoryView: React.FC = () => {
                         <tr>
                           <th className="p-2.5">Nama</th>
                           <th className="p-2.5">NIA</th>
-                          <th className="p-2.5">Sekolah / Pekerjaan</th>
+                          <th className="p-2.5">Jenjang Pendidikan</th>
                           <th className="p-2.5">Status</th>
                         </tr>
                       </thead>
@@ -944,8 +787,8 @@ export const BranchesDirectoryView: React.FC = () => {
                         {activeMembers.map((m) => (
                           <tr key={m.id}>
                             <td className="p-2.5 font-bold">{m.fullName}</td>
-                            <td className="p-2.5 font-mono text-emerald-700">{m.nia}</td>
-                            <td className="p-2.5">{m.schoolOrOccupation || m.occupation}</td>
+                            <td className="p-2.5 nia-font font-semibold text-emerald-700">{m.nia}</td>
+                            <td className="p-2.5">{m.educationLevel || m.schoolOrOccupation || m.occupation || '-'}</td>
                             <td className="p-2.5">{m.membershipStatus}</td>
                           </tr>
                         ))}
@@ -1530,230 +1373,6 @@ export const BranchesDirectoryView: React.FC = () => {
         title="Hapus Data Pangkalan"
         message="Apakah Anda yakin ingin menghapus data ranting/komisariat ini? Seluruh data yang terkait akan terpengaruh."
         confirmLabel="Ya, Hapus Pangkalan"
-        variant="danger"
-      />
-
-      {/* Modal Upload SP Khusus PAC */}
-      <Modal
-        isOpen={isPacSpModalOpen}
-        onClose={() => {
-          if (!isUploadingPacSp) setIsPacSpModalOpen(false);
-        }}
-        title={`Upload SP Khusus PAC (${pacSpForm.organization})`}
-        subtitle="Arsip resmi PAC IPNU IPPNU Kecamatan Dukun (terpisah dari skor Ranting/PK)"
-        maxWidth="lg"
-      >
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (isUploadingPacSp) return;
-            setPacSpUploadError(null);
-            let resolved = { ...pacSpForm };
-            const hasFile = Boolean(resolved.fileUrl || resolved.viewUrl || resolved.fileId);
-            if (!hasFile && !pacSpPendingFile) {
-              setPacSpUploadError('Pilih berkas PDF/JPG/PNG/WebP Surat Pengesahan PAC terlebih dahulu.');
-              return;
-            }
-            if (!hasFile && pacSpPendingFile) {
-              try {
-                setIsUploadingPacSp(true);
-                const uploaded = await uploadMediaFile({
-                  file: pacSpPendingFile,
-                  folder: 'sp-docs',
-                  entityId: resolved.organization === 'IPPNU' ? 'pac-sp-ippnu' : 'pac-sp-ipnu',
-                  fetchWithAuth,
-                });
-                resolved = {
-                  ...resolved,
-                  fileName: uploaded.name,
-                  fileUrl: uploaded.url || uploaded.viewUrl,
-                  fileId: uploaded.fileId,
-                  viewUrl: uploaded.viewUrl || uploaded.url,
-                  downloadUrl: uploaded.downloadUrl,
-                  mimeType: uploaded.mimeType,
-                  fileSize: formatFileSize(uploaded.size),
-                };
-                setPacSpForm(resolved);
-                setPacSpPendingFile(null);
-              } catch (err: any) {
-                const msg = err?.message || 'Gagal mengunggah berkas SP PAC ke Google Drive.';
-                setPacSpUploadError(msg);
-                showToast(msg, 'error');
-                setIsUploadingPacSp(false);
-                return;
-              } finally {
-                setIsUploadingPacSp(false);
-              }
-            }
-
-            addSpDocument({
-              scopeLevel: 'PAC',
-              unitId: 'pac-dukun',
-              unitName: 'PAC IPNU IPPNU Kecamatan Dukun',
-              unitType: 'RANTING',
-              organization: resolved.organization,
-              spNumber: resolved.spNumber.trim(),
-              validFrom: resolved.validFrom,
-              validUntil: resolved.validUntil,
-              legalizationDate: resolved.legalizationDate,
-              leaderName: resolved.leaderName.trim(),
-              secretaryName: resolved.secretaryName.trim(),
-              url: resolved.viewUrl || resolved.fileUrl,
-              fileUrl: resolved.fileUrl || resolved.viewUrl,
-              fileId: resolved.fileId || undefined,
-              driveFileId: resolved.fileId || undefined,
-              viewUrl: resolved.viewUrl || resolved.fileUrl,
-              downloadUrl: resolved.downloadUrl || undefined,
-              mimeType: resolved.mimeType || undefined,
-              fileName: resolved.fileName || `SP_PAC_${resolved.organization}.pdf`,
-              fileSize: resolved.fileSize || '-',
-              uploadedAt: new Date().toISOString(),
-              status: 'AKTIF',
-            });
-            setIsPacSpModalOpen(false);
-            setPacSpPendingFile(null);
-          }}
-          className="space-y-4"
-        >
-          {pacSpUploadError && (
-            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
-              {pacSpUploadError}
-            </div>
-          )}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Organisasi *</label>
-              <select
-                value={pacSpForm.organization}
-                onChange={(e) => setPacSpForm({ ...pacSpForm, organization: e.target.value as OrganizationType })}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold bg-white"
-              >
-                <option value="IPNU">IPNU</option>
-                <option value="IPPNU">IPPNU</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Nomor SP PAC *</label>
-              <input
-                type="text"
-                required
-                value={pacSpForm.spNumber}
-                onChange={(e) => setPacSpForm({ ...pacSpForm, spNumber: e.target.value })}
-                placeholder="Contoh: SP/012/PW-IPNU/2026"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Tanggal Terbit</label>
-              <input
-                type="date"
-                value={pacSpForm.validFrom}
-                onChange={(e) => setPacSpForm({ ...pacSpForm, validFrom: e.target.value, legalizationDate: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Masa Berlaku Hingga</label>
-              <input
-                type="date"
-                value={pacSpForm.validUntil}
-                onChange={(e) => setPacSpForm({ ...pacSpForm, validUntil: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Ketua PAC</label>
-              <input
-                type="text"
-                value={pacSpForm.leaderName}
-                onChange={(e) => setPacSpForm({ ...pacSpForm, leaderName: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Sekretaris PAC</label>
-              <input
-                type="text"
-                value={pacSpForm.secretaryName}
-                onChange={(e) => setPacSpForm({ ...pacSpForm, secretaryName: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
-              />
-            </div>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-50 border border-dashed border-emerald-300 space-y-2">
-            <label className="block text-xs font-bold text-slate-800">
-              Berkas Scan / PDF Surat Pengesahan (SP) *
-            </label>
-            <input
-              type="file"
-              accept=".pdf,image/jpeg,image/png,image/webp"
-              onChange={(e) => {
-                const file = e.target.files?.[0] || null;
-                setPacSpPendingFile(file);
-                setPacSpUploadError(null);
-                if (file) {
-                  setPacSpForm((prev) => ({
-                    ...prev,
-                    fileName: file.name,
-                    fileSize: formatFileSize(file.size),
-                    fileUrl: '',
-                    fileId: '',
-                    viewUrl: '',
-                  }));
-                }
-              }}
-              className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100"
-            />
-            {pacSpForm.fileName && (
-              <div className="text-[11px] text-emerald-700 font-medium">
-                Terpilih: {pacSpForm.fileName} ({pacSpForm.fileSize})
-              </div>
-            )}
-          </div>
-
-          <div className="pt-3 border-t border-slate-200 flex justify-end gap-2">
-            <button
-              type="button"
-              disabled={isUploadingPacSp}
-              onClick={() => setIsPacSpModalOpen(false)}
-              className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              disabled={isUploadingPacSp}
-              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs flex items-center gap-1.5 cursor-pointer"
-            >
-              {isUploadingPacSp && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              <span>{isUploadingPacSp ? 'Mengunggah...' : 'Simpan SP PAC'}</span>
-            </button>
-          </div>
-        </form>
-      </Modal>
-
-      <DocumentPreviewModal
-        doc={previewPacSp}
-        isOpen={!!previewPacSp}
-        onClose={() => setPreviewPacSp(null)}
-        canVerify={isAdmin}
-        onVerify={(id, status, notes) => verifySpDocument(id, status, notes)}
-      />
-
-      <ConfirmModal
-        isOpen={!!deletePacSpId}
-        onClose={() => setDeletePacSpId(null)}
-        onConfirm={() => {
-          if (deletePacSpId) {
-            deleteSpDocument(deletePacSpId);
-            if (previewPacSp?.id === deletePacSpId) setPreviewPacSp(null);
-            setDeletePacSpId(null);
-          }
-        }}
-        title="Hapus SP Khusus PAC"
-        message="Apakah Anda yakin ingin menghapus arsip Surat Pengesahan (SP) PAC ini?"
-        confirmLabel="Ya, Hapus"
         variant="danger"
       />
     </div>

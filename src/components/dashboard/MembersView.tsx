@@ -39,6 +39,16 @@ import {
 } from 'lucide-react';
 import { exportMembersToPdf } from '../../utils/pdfExport';
 
+const MEMBER_EDUCATION_OPTIONS = [
+  'MI',
+  'MTs/SMP',
+  'MA/SMK/SMA',
+  'D1–D3',
+  'D4/S1',
+  'S2',
+  'S3',
+];
+
 export const MembersView: React.FC = () => {
   const {
     members,
@@ -91,6 +101,7 @@ export const MembersView: React.FC = () => {
     address: '',
     phone: '',
     schoolOrOccupation: '',
+    educationLevel: '',
     unitId: isBranchUser && targetUnitId ? targetUnitId : units[0]?.id || '',
     membershipStatus: 'Aktif',
     position: 'Anggota',
@@ -246,7 +257,7 @@ export const MembersView: React.FC = () => {
     setDocNotes('');
     setFormData({
       fullName: '',
-      nia: `35.25.04.${Math.floor(1000 + Math.random() * 9000)}`,
+      nia: `35.25.04.2026.${Math.floor(1000 + Math.random() * 9000)}`,
       nik: '',
       gender: 'L',
       birthPlace: 'Gresik',
@@ -254,6 +265,7 @@ export const MembersView: React.FC = () => {
       address: '',
       phone: '',
       schoolOrOccupation: '',
+      educationLevel: '',
       unitId: isBranchUser && targetUnitId ? targetUnitId : units[0]?.id || '',
       membershipStatus: 'Aktif',
       position: 'Anggota',
@@ -287,6 +299,7 @@ export const MembersView: React.FC = () => {
       address: m.address,
       phone: m.phone || '',
       schoolOrOccupation: m.occupation || m.schoolOrOccupation || '',
+      educationLevel: m.educationLevel || '',
       unitId: m.unitId,
       membershipStatus: m.membershipStatus || 'Aktif',
       position: m.position || 'Anggota',
@@ -325,7 +338,8 @@ export const MembersView: React.FC = () => {
         phone: formData.phone,
         unitId: assignedUnit.id,
         unitName: assignedUnit.name,
-        occupation: formData.schoolOrOccupation,
+        occupation: formData.educationLevel || formData.schoolOrOccupation,
+        educationLevel: formData.educationLevel || undefined,
         position: cleanPosition,
         lastKaderisasi: formData.lastKaderisasi,
         kaderisasiYear: cleanYear,
@@ -347,7 +361,8 @@ export const MembersView: React.FC = () => {
         phone: formData.phone,
         unitId: assignedUnit.id,
         unitName: assignedUnit.name,
-        occupation: formData.schoolOrOccupation,
+        occupation: formData.educationLevel || formData.schoolOrOccupation,
+        educationLevel: formData.educationLevel || undefined,
         position: cleanPosition,
         lastKaderisasi: formData.lastKaderisasi,
         kaderisasiYear: cleanYear,
@@ -373,7 +388,7 @@ export const MembersView: React.FC = () => {
       'Tgl Lahir',
       'No HP/WA',
       'Alamat',
-      'Pekerjaan/Sekolah',
+      'Jenjang Pendidikan',
     ];
     const rows = filteredMembers.map((m) => [
       m.id,
@@ -385,7 +400,7 @@ export const MembersView: React.FC = () => {
       m.birthDate,
       `"${m.phone || ''}"`,
       `"${m.address.replace(/"/g, '""')}"`,
-      `"${m.occupation || ''}"`,
+      `"${m.educationLevel || m.occupation || ''}"`,
     ]);
 
     const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
@@ -533,7 +548,7 @@ export const MembersView: React.FC = () => {
                 <th className="py-3 px-4">Pas Foto & Nama</th>
                 <th className="py-3 px-4">Gender</th>
                 <th className="py-3 px-4">Pangkalan / Ranting</th>
-                <th className="py-3 px-4">Sekolah / Profesi</th>
+                <th className="py-3 px-4">Jenjang Pendidikan</th>
                 <th className="py-3 px-4">WhatsApp / HP</th>
                 <th className="py-3 px-4 text-center">Aksi</th>
               </tr>
@@ -588,7 +603,7 @@ export const MembersView: React.FC = () => {
                                 </span>
                               )}
                             </div>
-                            <div className="text-[11px] font-mono text-emerald-700 flex items-center gap-1.5 flex-wrap">
+                            <div className="text-[11px] nia-font font-semibold text-emerald-700 flex items-center gap-1.5 flex-wrap">
                               <span>{member.nia}</span>
                               {member.lastKaderisasi && (
                                 <span className="font-sans text-[10px] text-slate-500">
@@ -619,7 +634,7 @@ export const MembersView: React.FC = () => {
                         {member.unitName}
                       </td>
                       <td className="py-3 px-4 text-slate-600">
-                        <div>{member.occupation || '-'}</div>
+                        <div>{member.educationLevel || member.occupation || '-'}</div>
                         <div className="text-[11px] text-slate-400">Asal: {member.birthPlace}</div>
                       </td>
                       <td className="py-3 px-4 font-mono text-slate-600">
@@ -795,8 +810,8 @@ export const MembersView: React.FC = () => {
                 required
                 value={formData.nia}
                 onChange={(e) => setFormData({ ...formData, nia: e.target.value })}
-                placeholder="35.25.04.XX.XXXX"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono focus:ring-2 focus:ring-emerald-500"
+                placeholder="35.25.04.2026.0001"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs nia-font font-semibold focus:ring-2 focus:ring-emerald-500"
               />
             </div>
 
@@ -847,15 +862,30 @@ export const MembersView: React.FC = () => {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Asal Sekolah / Pekerjaan
+                Jenjang Pendidikan
               </label>
-              <input
-                type="text"
-                value={formData.schoolOrOccupation}
-                onChange={(e) => setFormData({ ...formData, schoolOrOccupation: e.target.value })}
-                placeholder="Contoh: MA Ma'arif Dukun"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
-              />
+              <select
+                value={formData.educationLevel}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    educationLevel: e.target.value,
+                    schoolOrOccupation: e.target.value,
+                  })
+                }
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white focus:ring-2 focus:ring-emerald-500"
+              >
+                <option value="">-- Pilih Jenjang Pendidikan --</option>
+                {MEMBER_EDUCATION_OPTIONS.map((lvl) => (
+                  <option key={lvl} value={lvl}>
+                    {lvl}
+                  </option>
+                ))}
+                {formData.educationLevel &&
+                  !MEMBER_EDUCATION_OPTIONS.includes(formData.educationLevel) && (
+                    <option value={formData.educationLevel}>{formData.educationLevel}</option>
+                  )}
+              </select>
             </div>
 
             <div>
@@ -1260,7 +1290,7 @@ export const MembersView: React.FC = () => {
 
                 <div className="space-y-1 text-xs leading-tight">
                   <div className="text-base font-black text-white">{selectedMember.fullName}</div>
-                  <div className="text-amber-300 font-mono text-[11px] font-bold">
+                  <div className="text-amber-300 nia-font text-[11px] font-bold">
                     NIA: {selectedMember.nia}
                   </div>
                   <div className="text-emerald-100 text-[11px]">{selectedMember.unitName}</div>
@@ -1305,8 +1335,8 @@ export const MembersView: React.FC = () => {
         <div className="space-y-4">
           <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-900 text-xs">
             <span className="font-bold block mb-1">Format Kolom CSV:</span>
-            <code className="text-[11px] block font-mono bg-white p-2 rounded-lg border border-emerald-200 overflow-x-auto">
-              NIA, Nama Lengkap, Gender(L/P), Tempat Lahir, Tgl Lahir(YYYY-MM-DD), Alamat, No HP, Asal Sekolah
+            <code className="text-[11px] block nia-font bg-white p-2 rounded-lg border border-emerald-200 overflow-x-auto">
+              NIA, Nama Lengkap, Gender(L/P), Tempat Lahir, Tgl Lahir(YYYY-MM-DD), Alamat, No HP, Jenjang Pendidikan
             </code>
           </div>
 
@@ -1314,8 +1344,8 @@ export const MembersView: React.FC = () => {
             rows={6}
             value={bulkCsvText}
             onChange={(e) => setBulkCsvText(e.target.value)}
-            placeholder="35.25.04.1001, Ahmad Fauzi, L, Gresik, 2006-03-12, Desa Dukun RT 01, 08123456789, MA Ma'arif Dukun"
-            className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500"
+            placeholder="35.25.04.2026.1001, Ahmad Fauzi, L, Gresik, 2006-03-12, Desa Dukun RT 01, 08123456789, MA/SMK/SMA"
+            className="w-full px-3 py-2 text-xs nia-font border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500"
           />
 
           <div className="flex justify-end gap-2">
@@ -1336,7 +1366,7 @@ export const MembersView: React.FC = () => {
                 const newItems = lines.map((line, idx) => {
                   const cols = line.split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
                   return {
-                    nia: cols[0] || `35.25.04.${Math.floor(1000 + Math.random() * 9000)}`,
+                    nia: cols[0] || `35.25.04.2026.${Math.floor(1000 + Math.random() * 9000)}`,
                     fullName: cols[1] || `Kader Baru ${idx + 1}`,
                     gender: (cols[2]?.toUpperCase() === 'P' ? 'P' : 'L') as 'L' | 'P',
                     birthPlace: cols[3] || 'Gresik',
@@ -1344,6 +1374,7 @@ export const MembersView: React.FC = () => {
                     address: cols[5] || 'Kecamatan Dukun',
                     phone: cols[6] || '',
                     occupation: cols[7] || '',
+                    educationLevel: cols[7] || '',
                     unitId: defaultUnit.id,
                     unitName: defaultUnit.name,
                     lastKaderisasi: 'MAKESTA' as const,

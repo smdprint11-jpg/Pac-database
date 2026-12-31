@@ -156,7 +156,7 @@ export const ProfileDetailModal: React.FC<ProfileDetailModalProps> = ({ profile,
                     </span>
                     <div className="min-w-0">
                       <span className="text-[10px] text-[#465950] block">NIA</span>
-                      <span className="font-mono font-semibold truncate block">{profile.nia}</span>
+                      <span className="nia-font font-semibold truncate block">{profile.nia}</span>
                     </div>
                   </div>
                 )}

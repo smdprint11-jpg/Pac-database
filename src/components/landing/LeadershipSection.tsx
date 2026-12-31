@@ -14,12 +14,15 @@ import {
   IdCard,
   Calendar,
   Building2,
+  ExternalLink,
+  ShieldCheck,
 } from 'lucide-react';
 import { Officer } from '../../types';
 import {
   findOfficerByIdentifier,
   getOfficerFallbackAvatar,
   handleImageError,
+  isSafeFileUrl,
   resolveImageUrl,
   slugifyIdentifier,
 } from '../../utils/rbac';
@@ -36,7 +39,7 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
   onClearDetailId,
   onViewAll,
 }) => {
-  const { officers, settings, fetchWithAuth } = useApp();
+  const { officers, spDocuments, settings, fetchWithAuth } = useApp();
   const [filterOrg, setFilterOrg] = useState<'ALL' | 'IPNU' | 'IPPNU'>('ALL');
   const [selectedOfficer, setSelectedOfficer] = useState<Officer | null>(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
@@ -83,6 +86,13 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
         .map((entry) => entry.o),
     [officers]
   );
+
+  const pacSpDocs = useMemo(
+    () => spDocuments.filter((d) => d.scopeLevel === 'PAC' || d.unitId === 'pac-dukun'),
+    [spDocuments]
+  );
+  const pacSpIpnu = pacSpDocs.find((d) => d.organization === 'IPNU');
+  const pacSpIppnu = pacSpDocs.find((d) => d.organization === 'IPPNU');
 
   const filteredOfficers = useMemo(
     () =>
@@ -338,6 +348,58 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
           </div>
         </FadeUp>
 
+        {/* Arsip Legalitas SP PAC IPNU & IPPNU */}
+        {(pacSpIpnu || pacSpIppnu) && (
+          <div className="glass-surface rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4">
+            <div className="flex items-center gap-2 text-xs font-bold text-[#0F6B43] shrink-0">
+              <span className="glass-icon-emerald w-7 h-7 rounded-lg shrink-0">
+                <ShieldCheck className="w-3.5 h-3.5" />
+              </span>
+              <span>Surat Pengesahan (SP) PAC</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {([
+                { label: 'SP PAC IPNU', doc: pacSpIpnu },
+                { label: 'SP PAC IPPNU', doc: pacSpIppnu },
+              ] as const).map(({ label, doc }) => {
+                if (!doc) return null;
+                const canOpen = isSafeFileUrl(doc.fileUrl);
+                return (
+                  <div
+                    key={label}
+                    className="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl bg-white/75 border border-white/90 text-[11px]"
+                  >
+                    <span className="font-bold text-[#12211A]">{label}</span>
+                    {doc.spNumber && (
+                      <span className="nia-font text-[#465950]">{doc.spNumber}</span>
+                    )}
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                        doc.status === 'AKTIF'
+                          ? 'bg-emerald-50 text-[#0F6B43] border border-emerald-200/80'
+                          : 'bg-amber-50 text-amber-800 border border-amber-200/80'
+                      }`}
+                    >
+                      {doc.status === 'AKTIF' ? 'Sah / Aktif' : doc.status}
+                    </span>
+                    {canOpen && (
+                      <a
+                        href={doc.fileUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold text-[#0F6B43] hover:underline"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>Lihat Berkas</span>
+                      </a>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Smooth Larger Portrait Slideshow (2 cards side-by-side on mobile) */}
         {pages.length > 0 ? (
           <div
@@ -399,7 +461,7 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
                         </div>
 
                         <div className="pt-2 sm:pt-3 border-t border-white/65 flex items-center justify-between gap-1 text-[10px] sm:text-xs">
-                          <span className="text-[#465950] font-mono text-[9.5px] sm:text-[11px] truncate tabular-nums">
+                          <span className="text-[#465950] nia-font text-[9.5px] sm:text-[11px] truncate">
                             {officer.nia ? `NIA ${officer.nia}` : formattedPeriod}
                           </span>
                           <span className="inline-flex items-center gap-0.5 sm:gap-1 font-semibold text-[#0F6B43] shrink-0">
@@ -538,7 +600,7 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
                   </span>
                   <div className="min-w-0">
                     <span className="text-[11px] text-[#465950] block">NIA</span>
-                    <span className="font-mono font-semibold text-[#12211A] break-all">
+                    <span className="nia-font font-semibold text-[#12211A] break-all">
                       {liveSelectedOfficer.nia || 'Belum tercatat'}
                     </span>
                   </div>

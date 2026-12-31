@@ -48,7 +48,7 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
   initialDetailId,
   onClearDetailId,
 }) => {
-  const { units, officers, spDocuments, settings, currentUser, fetchWithAuth } = useApp();
+  const { units, officers, members, spDocuments, settings, currentUser, fetchWithAuth } = useApp();
   const isBranchUser = isBranchRole(currentUser);
   const operatorScopeId = getUserScopeId(currentUser);
   const [searchQuery, setSearchQuery] = useState('');
@@ -223,6 +223,58 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
       ? remoteDetail.spDocs
       : spDocuments.filter((s) => matchesUnitScope(s, liveSelectedUnit))
     : [];
+
+  const getUnitLeaderPhoto = (
+    unit: UnitOrganization,
+    org: 'IPNU' | 'IPPNU',
+    extraOfficers?: Officer[]
+  ): string => {
+    const leaderName = (org === 'IPNU' ? unit.leaderIpnu : unit.leaderIppnu) || '';
+    const normLeader = leaderName.trim().toLowerCase();
+    const targetGender = org === 'IPNU' ? 'L' : 'P';
+    const isPrimaryKetua = (position?: string) => {
+      const pos = (position || '').toLowerCase();
+      return pos.includes('ketua') && !pos.includes('wakil');
+    };
+
+    const unitOfficersList = (
+      extraOfficers && extraOfficers.length > 0
+        ? extraOfficers
+        : officers.filter((o) => matchesUnitScope(o, unit))
+    ).filter((o) => o.organization === org);
+    const unitMembersList = members.filter((m) => matchesUnitScope(m, unit));
+
+    const offByName = normLeader
+      ? unitOfficersList.find(
+          (o) =>
+            (o.fullName || '').trim().toLowerCase() === normLeader &&
+            (o.photoUrl || o.avatar)
+        )
+      : undefined;
+    if (offByName) return offByName.photoUrl || offByName.avatar || '';
+
+    const memByName = normLeader
+      ? unitMembersList.find(
+          (m) =>
+            (m.fullName || '').trim().toLowerCase() === normLeader &&
+            Boolean(m.avatar)
+        )
+      : undefined;
+    if (memByName) return memByName.avatar || '';
+
+    const offByRole = unitOfficersList.find(
+      (o) => isPrimaryKetua(o.position) && (o.photoUrl || o.avatar)
+    );
+    if (offByRole) return offByRole.photoUrl || offByRole.avatar || '';
+
+    const memByRole = unitMembersList.find(
+      (m) =>
+        m.gender === targetGender &&
+        isPrimaryKetua(m.position) &&
+        Boolean(m.avatar)
+    );
+    return memByRole?.avatar || '';
+  };
 
   const orderedUnits = [...units]
     .map((u, idx) => ({ u, idx }))
@@ -477,15 +529,47 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
                             </p>
                           </div>
 
-                          <div className="space-y-0.5 sm:space-y-1 text-[10px] sm:text-xs glass-tint rounded-lg sm:rounded-xl p-1.5 sm:p-2.5">
-                            <div className="flex justify-between gap-1.5 sm:gap-2">
-                              <span className="text-[#465950] shrink-0">IPNU</span>
+                          <div className="space-y-1.5 text-[10px] sm:text-xs glass-tint rounded-lg sm:rounded-xl p-1.5 sm:p-2.5">
+                            <div className="flex items-center justify-between gap-1.5 sm:gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <img
+                                  src={resolveImageUrl(
+                                    getUnitLeaderPhoto(unit, 'IPNU'),
+                                    getOfficerFallbackAvatar('IPNU')
+                                  )}
+                                  alt={unit.leaderIpnu || 'Ketua IPNU'}
+                                  loading="lazy"
+                                  decoding="async"
+                                  referrerPolicy="no-referrer"
+                                  onError={(e) =>
+                                    handleImageError(e, getOfficerFallbackAvatar('IPNU'))
+                                  }
+                                  className="w-6 h-6 sm:w-7 sm:h-7 rounded-full object-cover object-top shrink-0 border border-white/85 bg-white/60"
+                                />
+                                <span className="text-[#465950] shrink-0">IPNU</span>
+                              </div>
                               <span className="font-medium text-[#12211A] truncate">
                                 {unit.leaderIpnu || '-'}
                               </span>
                             </div>
-                            <div className="flex justify-between gap-1.5 sm:gap-2">
-                              <span className="text-[#465950] shrink-0">IPPNU</span>
+                            <div className="flex items-center justify-between gap-1.5 sm:gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <img
+                                  src={resolveImageUrl(
+                                    getUnitLeaderPhoto(unit, 'IPPNU'),
+                                    getOfficerFallbackAvatar('IPPNU')
+                                  )}
+                                  alt={unit.leaderIppnu || 'Ketua IPPNU'}
+                                  loading="lazy"
+                                  decoding="async"
+                                  referrerPolicy="no-referrer"
+                                  onError={(e) =>
+                                    handleImageError(e, getOfficerFallbackAvatar('IPPNU'))
+                                  }
+                                  className="w-6 h-6 sm:w-7 sm:h-7 rounded-full object-cover object-top shrink-0 border border-white/85 bg-white/60"
+                                />
+                                <span className="text-[#465950] shrink-0">IPPNU</span>
+                              </div>
                               <span className="font-medium text-[#12211A] truncate">
                                 {unit.leaderIppnu || '-'}
                               </span>
@@ -679,24 +763,48 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
 
                     {/* Profil & Statistik */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                      <div className="p-3.5 glass-card rounded-2xl">
-                        <span className="text-[#465950] font-medium block">Pimpinan IPNU</span>
-                        <span className="font-bold text-[#12211A] text-sm block mt-0.5">
-                          {liveSelectedUnit.leaderIpnu || '-'}
-                        </span>
-                        <span className="text-[11px] text-[#465950] mt-1 block">
-                          SP IPNU: {liveSelectedUnit.spIpnuStatus} ({liveSelectedUnit.spIpnuNumber || 'Belum ada'})
-                        </span>
+                      <div className="p-3.5 glass-card rounded-2xl flex items-center gap-3">
+                        <img
+                          src={resolveImageUrl(
+                            getUnitLeaderPhoto(liveSelectedUnit, 'IPNU', liveUnitOfficers),
+                            getOfficerFallbackAvatar('IPNU')
+                          )}
+                          alt={liveSelectedUnit.leaderIpnu || 'Ketua IPNU'}
+                          referrerPolicy="no-referrer"
+                          onError={(e) => handleImageError(e, getOfficerFallbackAvatar('IPNU'))}
+                          className="w-11 h-11 rounded-xl object-cover object-top border border-white/85 bg-white/60 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <span className="text-[#465950] font-medium block">Pimpinan IPNU</span>
+                          <span className="font-bold text-[#12211A] text-sm block mt-0.5 truncate">
+                            {liveSelectedUnit.leaderIpnu || '-'}
+                          </span>
+                          <span className="text-[11px] text-[#465950] mt-1 block truncate">
+                            SP IPNU: {liveSelectedUnit.spIpnuStatus} ({liveSelectedUnit.spIpnuNumber || 'Belum ada'})
+                          </span>
+                        </div>
                       </div>
 
-                      <div className="p-3.5 glass-card rounded-2xl">
-                        <span className="text-[#465950] font-medium block">Pimpinan IPPNU</span>
-                        <span className="font-bold text-[#12211A] text-sm block mt-0.5">
-                          {liveSelectedUnit.leaderIppnu || '-'}
-                        </span>
-                        <span className="text-[11px] text-[#465950] mt-1 block">
-                          SP IPPNU: {liveSelectedUnit.spIppnuStatus} ({liveSelectedUnit.spIppnuNumber || 'Belum ada'})
-                        </span>
+                      <div className="p-3.5 glass-card rounded-2xl flex items-center gap-3">
+                        <img
+                          src={resolveImageUrl(
+                            getUnitLeaderPhoto(liveSelectedUnit, 'IPPNU', liveUnitOfficers),
+                            getOfficerFallbackAvatar('IPPNU')
+                          )}
+                          alt={liveSelectedUnit.leaderIppnu || 'Ketua IPPNU'}
+                          referrerPolicy="no-referrer"
+                          onError={(e) => handleImageError(e, getOfficerFallbackAvatar('IPPNU'))}
+                          className="w-11 h-11 rounded-xl object-cover object-top border border-white/85 bg-white/60 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <span className="text-[#465950] font-medium block">Pimpinan IPPNU</span>
+                          <span className="font-bold text-[#12211A] text-sm block mt-0.5 truncate">
+                            {liveSelectedUnit.leaderIppnu || '-'}
+                          </span>
+                          <span className="text-[11px] text-[#465950] mt-1 block truncate">
+                            SP IPPNU: {liveSelectedUnit.spIppnuStatus} ({liveSelectedUnit.spIppnuNumber || 'Belum ada'})
+                          </span>
+                        </div>
                       </div>
 
                       <div className="p-3.5 glass-card rounded-2xl">
@@ -812,10 +920,11 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
                                   getOfficerFallbackAvatar(off.organization)
                                 )}
                                 alt={off.fullName}
+                                referrerPolicy="no-referrer"
                                 onError={(e) =>
                                   handleImageError(e, getOfficerFallbackAvatar(off.organization))
                                 }
-                                className="w-9 h-9 rounded-lg object-cover border border-white/80 shrink-0"
+                                className="w-9 h-9 rounded-lg object-cover object-top border border-white/80 shrink-0"
                               />
                               <div className="min-w-0">
                                 <div className="font-bold text-[#12211A] truncate">

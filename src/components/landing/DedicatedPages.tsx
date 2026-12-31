@@ -421,7 +421,7 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
                         <div className="flex items-center gap-1.5 text-slate-700 truncate">
                           <IdCard className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-600 shrink-0" />
                           <span className="text-slate-500">NIA:</span>
-                          <span className="font-mono font-bold text-slate-900 truncate">{chair.nia}</span>
+                          <span className="nia-font font-bold text-slate-900 truncate">{chair.nia}</span>
                         </div>
                         <div className="flex items-center gap-1.5 text-slate-700 truncate">
                           <MapPin className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-600 shrink-0" />
@@ -637,7 +637,7 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
                   {selectedLeader.nia && (
                     <div className="flex justify-between gap-2">
                       <span className="text-slate-500">NIA:</span>
-                      <span className="font-mono font-bold text-emerald-700">{selectedLeader.nia}</span>
+                      <span className="nia-font font-bold text-emerald-700">{selectedLeader.nia}</span>
                     </div>
                   )}
                   {selectedLeader.originUnit && (

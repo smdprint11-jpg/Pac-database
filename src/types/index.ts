@@ -135,6 +135,7 @@ export interface Member {
   kaderisasiYear?: string;
   occupation?: string;
   schoolOrOccupation?: string;
+  educationLevel?: string; // MI, MTs/SMP, MA/SMK/SMA, D1–D3, D4/S1, S2, S3
   position?: string;
   membershipStatus?: string;
   joinYear?: number;
@@ -195,6 +196,11 @@ export interface Officer {
   educationLevel?: string; // SD/MI, SMP/MTs, SMA/SMK/MA, D1-D3, D4/S1, S2, S3
   kaderisasiLevel?: string; // Belum Mengikuti, MAKESTA, LAKMUD, LAKUT, LATIN, LATPEL
   kaderisasiYear?: string;
+  originUnitId?: string; // Asal Ranting/PK pengurus PAC
+  originUnitName?: string;
+  kaderisasiCertUrl?: string; // Lampiran sertifikat kaderisasi (opsional)
+  kaderisasiCertFileId?: string;
+  kaderisasiCertName?: string;
   status?: 'Aktif' | 'Demisioner' | 'Nonaktif' | string;
 }
 

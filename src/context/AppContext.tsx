@@ -2384,7 +2384,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           return normalizeOfficer({
             id: rawOfficerId.startsWith('pac-off-') || rawOfficerId.startsWith('off-') ? rawOfficerId : `pac-off-${Date.now()}-${idx}`,
             fullName: slide.name,
-            nia: `35.25.04.2024.0${idx + 10}`,
+            nia: `35.25.04.2026.${String(idx + 1).padStart(2, '0')}`,
             gender: slide.organization === 'IPPNU' ? 'P' : 'L',
             position: slide.position,
             department: 'Badan Pengurus Harian',
@@ -2392,7 +2392,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             phone: '0812-3456-7890',
             photoUrl: slide.photo,
             avatar: slide.photo,
-            period: '2024 - 2026',
+            period: '2026 - 2028',
             status: 'Aktif',
             orderIndex: idx + 1,
             displayOrder: idx + 1,

@@ -11,6 +11,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  ExternalLink,
   IdCard,
   Loader2,
   Mail,
@@ -19,6 +20,7 @@ import {
   Phone,
   Search,
   Share2,
+  ShieldCheck,
   Sparkles,
   Tag,
   Users,
@@ -33,6 +35,7 @@ import {
   findOfficerByIdentifier,
   getOfficerFallbackAvatar,
   handleImageError,
+  isSafeFileUrl,
   LOCAL_FALLBACK_IMAGES,
   resolveImageUrl,
   slugifyIdentifier,
@@ -921,7 +924,7 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
   initialDetailId,
   onClearDetailId,
 }) => {
-  const { officers, settings, fetchWithAuth } = useApp();
+  const { officers, spDocuments, settings, fetchWithAuth } = useApp();
   const [orgFilter, setOrgFilter] = useState<'ALL' | 'IPNU' | 'IPPNU'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedOfficer, setSelectedOfficer] = useState<Officer | null>(null);
@@ -940,6 +943,13 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
     () => sortByDisplayOrder(officers.filter((o) => !o.unitId)),
     [officers]
   );
+
+  const pacSpDocs = useMemo(
+    () => spDocuments.filter((d) => d.scopeLevel === 'PAC' || d.unitId === 'pac-dukun'),
+    [spDocuments]
+  );
+  const pacSpIpnu = pacSpDocs.find((d) => d.organization === 'IPNU');
+  const pacSpIppnu = pacSpDocs.find((d) => d.organization === 'IPPNU');
 
   const filteredOfficers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1116,6 +1126,55 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
               </button>
             ))}
           </div>
+
+          {(pacSpIpnu || pacSpIppnu) && (
+            <div className="pt-3 border-t border-white/65 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#0F6B43] shrink-0">
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span>Surat Pengesahan (SP) PAC</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {([
+                  { label: 'SP PAC IPNU', doc: pacSpIpnu },
+                  { label: 'SP PAC IPPNU', doc: pacSpIppnu },
+                ] as const).map(({ label, doc }) => {
+                  if (!doc) return null;
+                  const canOpen = isSafeFileUrl(doc.fileUrl);
+                  return (
+                    <div
+                      key={label}
+                      className="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl bg-white/75 border border-white/90 text-[11px]"
+                    >
+                      <span className="font-bold text-[#12211A]">{label}</span>
+                      {doc.spNumber && (
+                        <span className="nia-font text-[#465950]">{doc.spNumber}</span>
+                      )}
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                          doc.status === 'AKTIF'
+                            ? 'bg-emerald-50 text-[#0F6B43] border border-emerald-200/80'
+                            : 'bg-amber-50 text-amber-800 border border-amber-200/80'
+                        }`}
+                      >
+                        {doc.status === 'AKTIF' ? 'Sah / Aktif' : doc.status}
+                      </span>
+                      {canOpen && (
+                        <a
+                          href={doc.fileUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-semibold text-[#0F6B43] hover:underline"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          <span>Lihat Berkas</span>
+                        </a>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {filteredOfficers.length > 0 ? (
@@ -1148,7 +1207,7 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
                         <h3 className="text-sm font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors leading-snug line-clamp-2">
                           {officer.fullName}
                         </h3>
-                        <div className="text-[11px] font-mono text-[#465950] truncate">
+                        <div className="text-[11px] nia-font text-[#465950] truncate">
                           NIA: {officer.nia || '-'}
                         </div>
                       </div>
@@ -1254,7 +1313,7 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
                 <IdCard className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                 <div className="min-w-0">
                   <span className="text-[10px] text-slate-500 block">Nomor Induk Anggota (NIA)</span>
-                  <span className="font-mono font-bold text-slate-900 break-all">
+                  <span className="nia-font font-bold text-slate-900 break-all">
                     {liveOfficer.nia || 'Belum tercatat'}
                   </span>
                 </div>

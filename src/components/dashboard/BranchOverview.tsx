@@ -34,6 +34,7 @@ import {
   FileCheck2,
 } from 'lucide-react';
 import {
+  getOfficerFallbackAvatar,
   getUserScopeId,
   handleImageError,
   LOCAL_FALLBACK_IMAGES,
@@ -102,6 +103,56 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
   const activeMembers = unitMembers.filter((m) => (m.membershipStatus || 'Aktif') === 'Aktif');
   const unitOfficers = officers.filter((o) => matchesUnitScope(o, unit));
   const unitActs = activities.filter((a) => matchesUnitScope(a, unit));
+
+  const normalizeLeaderName = (value?: string) => (value || '').trim().toLowerCase();
+  const isPrimaryKetuaPosition = (position?: string) => {
+    const pos = (position || '').toLowerCase();
+    return pos.includes('ketua') && !pos.includes('wakil');
+  };
+
+  const resolveLeaderPhoto = (org: 'IPNU' | 'IPPNU', leaderName?: string): string => {
+    const normTarget = normalizeLeaderName(leaderName);
+    const targetGender = org === 'IPNU' ? 'L' : 'P';
+
+    const memberByName = normTarget
+      ? unitMembers.find(
+          (m) =>
+            normalizeLeaderName(m.fullName) === normTarget &&
+            Boolean(m.avatar)
+        )
+      : undefined;
+    if (memberByName) return memberByName.avatar || '';
+
+    const officerByName = normTarget
+      ? unitOfficers.find(
+          (o) =>
+            o.organization === org &&
+            normalizeLeaderName(o.fullName) === normTarget &&
+            (o.photoUrl || o.avatar)
+        )
+      : undefined;
+    if (officerByName) return officerByName.photoUrl || officerByName.avatar || '';
+
+    const memberByRole = unitMembers.find(
+      (m) =>
+        m.gender === targetGender &&
+        isPrimaryKetuaPosition(m.position) &&
+        Boolean(m.avatar)
+    );
+    if (memberByRole) return memberByRole.avatar || '';
+
+    const officerByRole = unitOfficers.find(
+      (o) =>
+        o.organization === org &&
+        isPrimaryKetuaPosition(o.position) &&
+        (o.photoUrl || o.avatar)
+    );
+    return officerByRole?.photoUrl || officerByRole?.avatar || '';
+  };
+
+  const ketuaIpnuPhoto = resolveLeaderPhoto('IPNU', unit.leaderIpnu);
+  const ketuaIppnuPhoto = resolveLeaderPhoto('IPPNU', unit.leaderIppnu);
+  const membersWithPhotos = unitMembers.filter((m) => Boolean(m.avatar));
 
   const ratios = computeProportionalRatios({
     leaderIpnu: unit.leaderIpnu,
@@ -466,17 +517,35 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
             {/* Data Profil Terinput */}
             <div className="md:col-span-9 space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
-                <div className="p-2.5 sm:p-3 rounded-xl glass-card">
-                  <span className="text-[10px] text-[#465950] block">Ketua IPNU (Sinkron Anggota)</span>
-                  <strong className="text-[#12211A] block truncate mt-0.5">
-                    {unit.leaderIpnu || 'Belum diinput di Anggota'}
-                  </strong>
+                <div className="p-2.5 sm:p-3 rounded-xl glass-card flex items-center gap-2.5">
+                  <img
+                    src={resolveImageUrl(ketuaIpnuPhoto, getOfficerFallbackAvatar('IPNU'))}
+                    alt={unit.leaderIpnu || 'Ketua IPNU'}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => handleImageError(e, getOfficerFallbackAvatar('IPNU'))}
+                    className="w-10 h-10 rounded-xl object-cover object-top border border-white/80 bg-white/60 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <span className="text-[10px] text-[#465950] block">Ketua IPNU (Sinkron Anggota)</span>
+                    <strong className="text-[#12211A] block truncate mt-0.5">
+                      {unit.leaderIpnu || 'Belum diinput di Anggota'}
+                    </strong>
+                  </div>
                 </div>
-                <div className="p-2.5 sm:p-3 rounded-xl glass-card">
-                  <span className="text-[10px] text-[#465950] block">Ketua IPPNU (Sinkron Anggota)</span>
-                  <strong className="text-[#12211A] block truncate mt-0.5">
-                    {unit.leaderIppnu || 'Belum diinput di Anggota'}
-                  </strong>
+                <div className="p-2.5 sm:p-3 rounded-xl glass-card flex items-center gap-2.5">
+                  <img
+                    src={resolveImageUrl(ketuaIppnuPhoto, getOfficerFallbackAvatar('IPPNU'))}
+                    alt={unit.leaderIppnu || 'Ketua IPPNU'}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => handleImageError(e, getOfficerFallbackAvatar('IPPNU'))}
+                    className="w-10 h-10 rounded-xl object-cover object-top border border-white/80 bg-white/60 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <span className="text-[10px] text-[#465950] block">Ketua IPPNU (Sinkron Anggota)</span>
+                    <strong className="text-[#12211A] block truncate mt-0.5">
+                      {unit.leaderIppnu || 'Belum diinput di Anggota'}
+                    </strong>
+                  </div>
                 </div>
                 <div className="p-2.5 sm:p-3 rounded-xl glass-card">
                   <span className="text-[10px] text-[#465950] block flex items-center gap-1">
@@ -578,6 +647,66 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
                     </span>
                   )}
                 </div>
+              </div>
+
+              {/* Foto Anggota & Kader Terunggah */}
+              <div className="p-3 rounded-2xl glass-card space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[#12211A]">
+                    <Users className="w-3.5 h-3.5 text-[#0F6B43]" />
+                    <span>Foto Anggota &amp; Kader ({membersWithPhotos.length}/{unitMembers.length})</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('members')}
+                    className="text-[10.5px] font-semibold text-[#0F6B43] hover:underline cursor-pointer"
+                  >
+                    Kelola Anggota
+                  </button>
+                </div>
+                {unitMembers.length > 0 ? (
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                    {(membersWithPhotos.length > 0 ? membersWithPhotos : unitMembers)
+                      .slice(0, 12)
+                      .map((member) => {
+                        const memberOrg = member.gender === 'P' ? 'IPPNU' : 'IPNU';
+                        const fallback = getOfficerFallbackAvatar(memberOrg);
+                        return (
+                          <button
+                            key={member.id}
+                            type="button"
+                            onClick={() => onNavigateTab('members')}
+                            title={`${member.fullName}${member.position ? ` — ${member.position}` : ''}`}
+                            className="flex flex-col items-center gap-1 shrink-0 w-12 group cursor-pointer"
+                          >
+                            <img
+                              src={resolveImageUrl(member.avatar, fallback)}
+                              alt={member.fullName}
+                              referrerPolicy="no-referrer"
+                              onError={(e) => handleImageError(e, fallback)}
+                              className="w-10 h-10 rounded-xl object-cover object-top border border-white/90 bg-white/70 shadow-2xs group-hover:scale-105 transition-transform"
+                            />
+                            <span className="text-[9.5px] text-[#465950] truncate w-full text-center">
+                              {member.fullName.split(' ')[0]}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    {(membersWithPhotos.length > 0 ? membersWithPhotos : unitMembers).length > 12 && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateTab('members')}
+                        className="w-10 h-10 mb-3.5 rounded-xl glass-tint border border-emerald-200/80 text-[11px] font-bold text-[#0F6B43] flex items-center justify-center shrink-0 cursor-pointer"
+                      >
+                        +{(membersWithPhotos.length > 0 ? membersWithPhotos : unitMembers).length - 12}
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-[#465950]">
+                    Belum ada anggota terdaftar. Input anggota beserta fotonya agar tampil di profil pangkalan.
+                  </p>
+                )}
               </div>
             </div>
           </div>

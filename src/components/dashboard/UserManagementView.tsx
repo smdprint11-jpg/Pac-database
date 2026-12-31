@@ -225,7 +225,7 @@ export const UserManagementView: React.FC = () => {
         canEdit: true,
         canDelete: false,
       });
-      setAccessNotes('Fokus pengajuan SP, database anggota, dan profil ranting');
+      setAccessNotes('');
       return;
     }
 

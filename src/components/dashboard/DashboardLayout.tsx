@@ -1056,51 +1056,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onBackToLandin
           className="flex-1 pt-[68px] sm:pt-[76px] px-2.5 pb-8 sm:px-5 sm:pb-8 lg:pt-6 lg:px-6 lg:pb-6 lg:overflow-y-auto lg:overscroll-contain"
         >
           <div ref={mainContentRef} className="max-w-7xl mx-auto">
-            {hasCustomAccessRestrictions(currentUser) && (
-              <div className="mb-4 p-3.5 rounded-2xl glass-tint border border-amber-300/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#12211A]">
-                <div className="flex items-start sm:items-center gap-2.5">
-                  <span className="glass-icon w-8 h-8 rounded-xl text-amber-700 shrink-0">
-                    <ShieldAlert className="w-4 h-4" />
-                  </span>
-                  <div>
-                    <div className="font-bold text-[#12211A]">
-                      {isUserReadOnly(currentUser)
-                        ? 'Mode Baca Saja Aktif (Dibatasi oleh Super Admin)'
-                        : 'Pembatasan Akses Akun Aktif'}
-                    </div>
-                    <p className="text-[11px] text-[#465950] mt-0.5">
-                      {currentUser?.accessNotes
-                        ? currentUser.accessNotes
-                        : isUserReadOnly(currentUser)
-                        ? 'Anda dapat memantau dan melihat data sesuai izin, namun penambahan, edit, dan hapus data dinonaktifkan.'
-                        : 'Sebagian menu atau aksi CRUD dibatasi sesuai kebijakan Super Admin.'}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex flex-wrap gap-1.5 shrink-0">
-                  {currentUser?.permissions?.readOnly && (
-                    <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200 font-bold text-[10px]">
-                      READ-ONLY
-                    </span>
-                  )}
-                  {!currentUser?.permissions?.readOnly && currentUser?.permissions?.canCreate === false && (
-                    <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200 font-semibold text-[10px]">
-                      Tanpa Tambah
-                    </span>
-                  )}
-                  {!currentUser?.permissions?.readOnly && currentUser?.permissions?.canEdit === false && (
-                    <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200 font-semibold text-[10px]">
-                      Tanpa Edit
-                    </span>
-                  )}
-                  {!currentUser?.permissions?.readOnly && currentUser?.permissions?.canDelete === false && (
-                    <span className="px-2 py-0.5 rounded-md bg-red-100 text-red-700 border border-red-200 font-semibold text-[10px]">
-                      Tanpa Hapus
-                    </span>
-                  )}
-                </div>
-              </div>
-            )}
             <ErrorBoundary
               key={currentTab}
               scopeLabel={activeMenuLabel}
