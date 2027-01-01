@@ -11,7 +11,8 @@ import {
   ChevronRight,
   Copy,
   Download,
-  ExternalLink,
+  Eye,
+  FileText,
   IdCard,
   Loader2,
   Mail,
@@ -27,8 +28,9 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { Activity, Officer } from '../../types';
+import { Activity, Officer, SpDocument } from '../../types';
 import { Modal } from '../common/Modal';
+import { DocumentPreviewModal } from '../common/DocumentPreviewModal';
 import { BreadcrumbBar } from './DedicatedPages';
 import {
   findActivityByIdentifier,
@@ -932,6 +934,8 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [isDetailLoading, setIsDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [previewSpDoc, setPreviewSpDoc] = useState<SpDocument | null>(null);
+  const [showCvPreview, setShowCvPreview] = useState(false);
 
   const formattedPeriod = settings.period
     ? settings.period.toLowerCase().includes('masa khidmat')
@@ -1021,6 +1025,7 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
     setSelectedOfficer(null);
     setFetchedOfficer(null);
     setDetailError(null);
+    setShowCvPreview(false);
     if (onClearDetailId) onClearDetailId();
   };
 
@@ -1159,15 +1164,14 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
                         {doc.status === 'AKTIF' ? 'Sah / Aktif' : doc.status}
                       </span>
                       {canOpen && (
-                        <a
-                          href={doc.fileUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 font-semibold text-[#0F6B43] hover:underline"
+                        <button
+                          type="button"
+                          onClick={() => setPreviewSpDoc(doc)}
+                          className="inline-flex items-center gap-1 font-semibold text-[#0F6B43] hover:underline cursor-pointer"
                         >
-                          <ExternalLink className="w-3 h-3" />
+                          <Eye className="w-3 h-3" />
                           <span>Lihat Berkas</span>
-                        </a>
+                        </button>
                       )}
                     </div>
                   );
@@ -1337,6 +1341,28 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
                   </span>
                 </div>
               </div>
+              {(liveOfficer.birthPlace || liveOfficer.birthDate) && (
+                <div className="sm:col-span-2 p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex items-start gap-2">
+                  <Calendar className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="text-[10px] text-slate-500 block">Tempat, Tanggal Lahir</span>
+                    <span className="font-semibold text-slate-900">
+                      {[
+                        liveOfficer.birthPlace,
+                        liveOfficer.birthDate
+                          ? new Date(liveOfficer.birthDate).toLocaleDateString('id-ID', {
+                              day: 'numeric',
+                              month: 'long',
+                              year: 'numeric',
+                            })
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(', ')}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="space-y-1">
@@ -1347,6 +1373,56 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
                   'Belum ada catatan bio atau uraian tugas khusus untuk pengurus ini.'}
               </p>
             </div>
+
+            {liveOfficer.cvUrl && isSafeFileUrl(liveOfficer.cvUrl) && (() => {
+              const cvUrl = liveOfficer.cvUrl;
+              const driveMatch = cvUrl.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || cvUrl.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+              const cvFileId = liveOfficer.cvFileId || (driveMatch ? driveMatch[1] : '');
+              const isImg =
+                (liveOfficer.cvMimeType || '').startsWith('image/') ||
+                /\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(cvUrl);
+              const embedUrl = cvFileId
+                ? `https://drive.google.com/file/d/${encodeURIComponent(cvFileId)}/preview`
+                : cvUrl;
+              return (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+                    <div className="inline-flex items-center gap-2 min-w-0 text-xs font-semibold text-slate-900">
+                      <FileText className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="truncate">{liveOfficer.cvName || 'Berkas CV Pengurus'}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowCvPreview((prev) => !prev)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>{showCvPreview ? 'Tutup CV' : 'Preview CV'}</span>
+                    </button>
+                  </div>
+                  {showCvPreview && (
+                    <div className="rounded-xl border border-emerald-200 bg-white overflow-hidden">
+                      {isImg && !cvFileId ? (
+                        <img
+                          src={resolveImageUrl(cvUrl, getOfficerFallbackAvatar(liveOfficer.organization))}
+                          alt={`CV ${liveOfficer.fullName}`}
+                          referrerPolicy="no-referrer"
+                          className="w-full max-h-[380px] object-contain bg-slate-50"
+                        />
+                      ) : (
+                        <iframe
+                          src={embedUrl}
+                          title={`Preview CV ${liveOfficer.fullName}`}
+                          className="w-full h-[360px] bg-slate-50 border-0"
+                          sandbox="allow-scripts allow-same-origin allow-popups"
+                          loading="lazy"
+                        />
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             <div className="space-y-2 pt-2 border-t border-slate-100 text-xs text-slate-600">
               {liveOfficer.phone && (
@@ -1396,6 +1472,13 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
           </div>
         )}
       </Modal>
+
+      <DocumentPreviewModal
+        doc={previewSpDoc}
+        isOpen={!!previewSpDoc}
+        onClose={() => setPreviewSpDoc(null)}
+        canVerify={false}
+      />
     </div>
   );
 };

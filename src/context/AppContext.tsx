@@ -2682,9 +2682,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           const actualMembersCount = members.filter(
             (m) => m.unitId === id || (m.unitName && m.unitName.toLowerCase() === targetName)
           ).length;
+          const safeUpdated = isSelfBranchEdit
+            ? {
+                ...updated,
+                activeStatus: u.activeStatus,
+                statusNotes: u.statusNotes,
+              }
+            : updated;
           const merged = {
             ...u,
-            ...updated,
+            ...safeUpdated,
             membersCount: actualMembersCount,
             lastUpdated: new Date().toISOString().split('T')[0],
           };

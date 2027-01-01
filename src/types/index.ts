@@ -114,6 +114,7 @@ export interface UnitOrganization {
   activitiesCount: number;
   historySummary?: string;
   socialLinks?: UnitSocialLinks;
+  loginUsername?: string;
   orderIndex?: number;
   displayOrder?: number;
 }
@@ -201,6 +202,12 @@ export interface Officer {
   kaderisasiCertUrl?: string; // Lampiran sertifikat kaderisasi (opsional)
   kaderisasiCertFileId?: string;
   kaderisasiCertName?: string;
+  birthPlace?: string;
+  birthDate?: string;
+  cvUrl?: string; // Lampiran berkas CV (opsional)
+  cvFileId?: string;
+  cvName?: string;
+  cvMimeType?: string;
   status?: 'Aktif' | 'Demisioner' | 'Nonaktif' | string;
 }
 

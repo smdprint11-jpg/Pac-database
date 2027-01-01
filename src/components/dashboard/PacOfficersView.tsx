@@ -86,6 +86,8 @@ export const PacOfficersView: React.FC = () => {
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const [isUploadingKaderisasiCert, setIsUploadingKaderisasiCert] = useState(false);
+  const [isUploadingCv, setIsUploadingCv] = useState(false);
+  const [previewCvDoc, setPreviewCvDoc] = useState<SpDocument | null>(null);
 
   const isAdmin = isAdminRole(currentUser);
   const isBranchUser = isBranchRole(currentUser);
@@ -103,6 +105,7 @@ export const PacOfficersView: React.FC = () => {
   const [isGalleryPickerOpen, setIsGalleryPickerOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const kaderisasiCertInputRef = useRef<HTMLInputElement>(null);
+  const cvInputRef = useRef<HTMLInputElement>(null);
 
   // SP khusus PAC (dipindahkan dari Database Ranting & PK ke dalam Edit Pengurus PAC)
   const pacSpDocs = spDocuments.filter(
@@ -159,6 +162,12 @@ export const PacOfficersView: React.FC = () => {
     kaderisasiCertUrl: '',
     kaderisasiCertFileId: '',
     kaderisasiCertName: '',
+    birthPlace: '',
+    birthDate: '',
+    cvUrl: '',
+    cvFileId: '',
+    cvName: '',
+    cvMimeType: '',
     orderIndex: 1,
   });
 
@@ -248,6 +257,12 @@ export const PacOfficersView: React.FC = () => {
       kaderisasiCertUrl: '',
       kaderisasiCertFileId: '',
       kaderisasiCertName: '',
+      birthPlace: '',
+      birthDate: '',
+      cvUrl: '',
+      cvFileId: '',
+      cvName: '',
+      cvMimeType: '',
       orderIndex: scopedOfficers.length + 1,
     });
     setIsModalOpen(true);
@@ -284,6 +299,12 @@ export const PacOfficersView: React.FC = () => {
       kaderisasiCertUrl: officer.kaderisasiCertUrl || '',
       kaderisasiCertFileId: officer.kaderisasiCertFileId || '',
       kaderisasiCertName: officer.kaderisasiCertName || '',
+      birthPlace: officer.birthPlace || '',
+      birthDate: officer.birthDate || '',
+      cvUrl: officer.cvUrl || '',
+      cvFileId: officer.cvFileId || '',
+      cvName: officer.cvName || '',
+      cvMimeType: officer.cvMimeType || '',
       orderIndex: officer.orderIndex ?? officer.displayOrder ?? 1,
     });
     setIsModalOpen(true);
@@ -313,6 +334,34 @@ export const PacOfficersView: React.FC = () => {
       showToast(err?.message || 'Gagal mengunggah sertifikat kaderisasi', 'error');
     } finally {
       setIsUploadingKaderisasiCert(false);
+    }
+  };
+
+  const handleCvUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setIsUploadingCv(true);
+      showToast('Mengunggah berkas CV pengurus ke Google Drive...', 'info');
+      const uploaded = await uploadMediaFile({
+        file,
+        folder: 'sp-docs',
+        entityId: `cv-${selectedOfficer?.id || formData.nia || Date.now()}`,
+        fetchWithAuth,
+      });
+      setFormData((prev) => ({
+        ...prev,
+        cvUrl: uploaded.viewUrl || uploaded.url,
+        cvFileId: uploaded.fileId,
+        cvName: uploaded.name || file.name,
+        cvMimeType: uploaded.mimeType || file.type || '',
+      }));
+      showToast('Berkas CV berhasil diunggah', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Gagal mengunggah berkas CV', 'error');
+    } finally {
+      setIsUploadingCv(false);
     }
   };
 
@@ -392,6 +441,12 @@ export const PacOfficersView: React.FC = () => {
       kaderisasiCertUrl: formData.kaderisasiCertUrl.trim() || undefined,
       kaderisasiCertFileId: formData.kaderisasiCertFileId || undefined,
       kaderisasiCertName: formData.kaderisasiCertName || undefined,
+      birthPlace: formData.birthPlace.trim() || undefined,
+      birthDate: formData.birthDate.trim() || undefined,
+      cvUrl: formData.cvUrl.trim() || undefined,
+      cvFileId: formData.cvFileId || undefined,
+      cvName: formData.cvName || undefined,
+      cvMimeType: formData.cvMimeType || undefined,
       avatar: formData.photoUrl,
       photoFileId: formData.photoFileId || undefined,
       photoViewUrl: formData.photoViewUrl || undefined,
@@ -416,6 +471,8 @@ export const PacOfficersView: React.FC = () => {
       'Departemen',
       'Organisasi',
       'Asal Ranting',
+      'Tempat Lahir',
+      'Tanggal Lahir',
       'Jenjang Pendidikan',
       'Jenjang Kaderisasi',
       'Tahun Kaderisasi',
@@ -432,6 +489,8 @@ export const PacOfficersView: React.FC = () => {
       `"${o.department}"`,
       o.organization,
       `"${o.originUnitName || ''}"`,
+      `"${o.birthPlace || ''}"`,
+      `"${o.birthDate || ''}"`,
       `"${o.educationLevel || ''}"`,
       `"${o.kaderisasiLevel || ''}"`,
       `"${o.kaderisasiYear || ''}"`,
@@ -804,6 +863,29 @@ export const PacOfficersView: React.FC = () => {
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
               />
             </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Tempat Lahir
+              </label>
+              <input
+                type="text"
+                value={formData.birthPlace}
+                onChange={(e) => setFormData({ ...formData, birthPlace: e.target.value })}
+                placeholder="Contoh: Gresik"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Tanggal Lahir
+              </label>
+              <input
+                type="date"
+                value={formData.birthDate}
+                onChange={(e) => setFormData({ ...formData, birthDate: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
             {!isBranchUser && !formData.unitId && (
               <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1049,6 +1131,109 @@ export const PacOfficersView: React.FC = () => {
                 />
               </div>
             </div>
+          </div>
+
+          {/* Upload Berkas CV Pengurus (Opsional) */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <label className="block text-xs font-bold text-slate-800">
+                  Berkas CV / Daftar Riwayat Hidup (Opsional)
+                </label>
+                <p className="text-[10.5px] text-slate-500">
+                  Format PDF, JPG, PNG, atau WebP. Akan tampil sebagai pratinjau langsung di modal Detail Pengurus.
+                </p>
+              </div>
+              <input
+                type="file"
+                ref={cvInputRef}
+                accept=".pdf,image/jpeg,image/png,image/webp"
+                onChange={handleCvUpload}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={isUploadingCv}
+                onClick={() => cvInputRef.current?.click()}
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+              >
+                {isUploadingCv ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Upload className="w-3.5 h-3.5" />
+                )}
+                <span>{isUploadingCv ? 'Mengunggah...' : 'Unggah Berkas CV'}</span>
+              </button>
+            </div>
+            <input
+              type="url"
+              value={formData.cvUrl}
+              onChange={(e) =>
+                setFormData((prev) => ({
+                  ...prev,
+                  cvUrl: e.target.value,
+                  cvFileId: e.target.value === prev.cvUrl ? prev.cvFileId : '',
+                  cvName: e.target.value ? prev.cvName || 'Berkas CV Pengurus' : '',
+                }))
+              }
+              placeholder="Atau tempel tautan URL berkas CV / Google Drive (https://...)"
+              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 bg-white"
+            />
+            {formData.cvUrl && (
+              <div className="flex items-center justify-between gap-2 text-[11px] bg-white px-3 py-2 rounded-xl border border-emerald-200">
+                <div className="inline-flex items-center gap-1.5 min-w-0 text-emerald-800 font-semibold">
+                  <FileText className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                  <span className="truncate">{formData.cvName || 'Berkas CV Terlampir'}</span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {isSafeFileUrl(formData.cvUrl) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewCvDoc({
+                          id: `cv-preview-${selectedOfficer?.id || 'draft'}`,
+                          unitId: formData.unitId || 'pac-dukun',
+                          unitName: formData.fullName || 'Pengurus PAC',
+                          unitType: 'RANTING',
+                          organization: formData.organization,
+                          spNumber: 'CV Pengurus',
+                          fileUrl: formData.cvUrl,
+                          viewUrl: formData.cvUrl,
+                          fileId: formData.cvFileId || undefined,
+                          driveFileId: formData.cvFileId || undefined,
+                          fileName: formData.cvName || 'CV_Pengurus.pdf',
+                          mimeType: formData.cvMimeType || undefined,
+                          status: 'AKTIF',
+                          validFrom: '',
+                          validUntil: '',
+                          submittedAt: new Date().toISOString(),
+                          uploadedAt: new Date().toISOString(),
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-semibold cursor-pointer"
+                    >
+                      <Eye className="w-3 h-3" />
+                      <span>Preview</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        cvUrl: '',
+                        cvFileId: '',
+                        cvName: '',
+                        cvMimeType: '',
+                      }))
+                    }
+                    className="text-red-600 hover:text-red-700 font-semibold cursor-pointer"
+                  >
+                    Hapus
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Upload & Arsip SP Khusus PAC (Dipindahkan dari Database Ranting & PK) */}
@@ -1470,6 +1655,13 @@ export const PacOfficersView: React.FC = () => {
         onClose={() => setPreviewPacSp(null)}
         canVerify={isAdmin}
         onVerify={(id, status, notes) => verifySpDocument(id, status, notes)}
+      />
+
+      <DocumentPreviewModal
+        doc={previewCvDoc}
+        isOpen={!!previewCvDoc}
+        onClose={() => setPreviewCvDoc(null)}
+        canVerify={false}
       />
 
       <ConfirmModal

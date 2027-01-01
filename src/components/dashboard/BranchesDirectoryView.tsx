@@ -171,7 +171,7 @@ export const BranchesDirectoryView: React.FC = () => {
       address: '',
       foundedYear: '2024',
       activeStatus: 'AKTIF',
-      statusNotes: 'Ranting baru dibentuk, dalam proses pelengkapan administrasi.',
+      statusNotes: '',
       spIpnuStatus: 'BELUM_TERSEDIA',
       spIppnuStatus: 'BELUM_TERSEDIA',
       membersCount: 15,
@@ -482,12 +482,29 @@ export const BranchesDirectoryView: React.FC = () => {
                       </span>
                     </td>
                     <td className="py-3 px-4">
-                      <span
-                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold ${statusStyle.bg} ${statusStyle.text}`}
-                      >
-                        <span className={`w-1.5 h-1.5 rounded-full ${statusStyle.dotColor}`} />
-                        <span>{statusStyle.label}</span>
-                      </span>
+                      {isAdmin && !isBranchUser ? (
+                        <select
+                          aria-label={`Ubah status keaktifan ${unit.name}`}
+                          value={unit.activeStatus}
+                          onChange={(e) =>
+                            updateUnit(unit.id, {
+                              activeStatus: e.target.value as UnitOrganization['activeStatus'],
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-bold border cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-emerald-500 ${statusStyle.bg} ${statusStyle.text} border-current/15`}
+                        >
+                          <option value="AKTIF">Aktif Beroperasi</option>
+                          <option value="PERLU_PERHATIAN">Perlu Perhatian</option>
+                          <option value="TIDAK_AKTIF">Tidak Aktif</option>
+                        </select>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold ${statusStyle.bg} ${statusStyle.text}`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${statusStyle.dotColor}`} />
+                          <span>{statusStyle.label}</span>
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-2">

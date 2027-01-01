@@ -29,6 +29,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
   const [selectedUnitId, setSelectedUnitId] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [unitUsernameHints, setUnitUsernameHints] = useState<Record<string, string>>({});
 
   const appLogo = resolveBrandingLogo(settings);
 
@@ -53,6 +54,38 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
     };
   }, [isOpen, handleClose]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/auth/unit-usernames', {
+          cache: 'no-store',
+          credentials: 'omit',
+        });
+        if (!res.ok || cancelled) return;
+        const data = await res.json().catch(() => null);
+        if (!data?.ok || !Array.isArray(data.hints) || cancelled) return;
+        const map: Record<string, string> = {};
+        for (const h of data.hints) {
+          const uid = String(h?.unitId || '').trim();
+          const uname = String(h?.username || '').trim();
+          if (uid && uname) map[uid] = uname;
+        }
+        setUnitUsernameHints(map);
+        if (selectedUnitId && map[selectedUnitId] && loginType === 'BRANCH') {
+          setUsername(map[selectedUnitId]);
+        }
+      } catch {
+        // Fallback to local match if endpoint unavailable
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, loginType]);
+
   if (!isOpen) return null;
 
   const handleSelectUnit = (unitId: string) => {
@@ -62,17 +95,26 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
       setUsername('');
       return;
     }
+    const hintUsername = unitUsernameHints[unitId];
+    if (hintUsername) {
+      setUsername(hintUsername);
+      return;
+    }
     const matchedUser = users.find(
       (u) => (u.targetUnitId === unitId || u.scopeId === unitId) && u.isActive !== false
     );
     if (matchedUser) {
       setUsername(matchedUser.username);
-    } else {
-      const unit = units.find((u) => u.id === unitId);
-      if (unit) {
-        const fallbackName = unit.name.toLowerCase().replace(/[^a-z0-9]/g, '_');
-        setUsername(fallbackName);
-      }
+      return;
+    }
+    const unit = units.find((u) => u.id === unitId);
+    if (unit?.loginUsername) {
+      setUsername(unit.loginUsername);
+      return;
+    }
+    if (unit) {
+      const fallbackName = unit.name.toLowerCase().replace(/[^a-z0-9]/g, '_');
+      setUsername(fallbackName);
     }
   };
 

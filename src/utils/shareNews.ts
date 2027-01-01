@@ -3,8 +3,9 @@ import { slugifyIdentifier } from './rbac';
 
 export function buildNewsShareUrl(article: Pick<Activity, 'id' | 'title'>, hashPrefix = '#kegiatan'): string {
   const key = slugifyIdentifier(article.id || article.title) || encodeURIComponent(article.id || '');
-  if (typeof window === 'undefined') return `${hashPrefix}/${key}`;
-  return `${window.location.origin}${window.location.pathname}${hashPrefix}/${key}`;
+  const segment = hashPrefix.replace(/^[#/]+/, '') || 'kegiatan';
+  if (typeof window === 'undefined') return `/${segment}/${key}`;
+  return `${window.location.origin}/${segment}/${key}`;
 }
 
 export function buildWhatsAppShareUrl(article: Pick<Activity, 'id' | 'title' | 'summary' | 'description'>, hashPrefix = '#kegiatan'): string {

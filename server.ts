@@ -1,4 +1,5 @@
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import zlib from 'zlib';
@@ -1277,6 +1278,8 @@ function mergeBranchScopedCollection(
         ...item,
         id: scopeId,
         name: prevUnit?.name || item?.name,
+        activeStatus: prevUnit?.activeStatus ?? item?.activeStatus,
+        statusNotes: prevUnit?.statusNotes ?? '',
       };
     }
     return {
@@ -1641,6 +1644,29 @@ async function startServer() {
           ? `Password admin berhasil direset, ${removedDuplicateIds.length} record duplikat digabung/dihapus, dan sesi lama telah dicabut.`
           : 'Password admin berhasil direset dan sesi lama telah dicabut.',
     });
+  });
+
+  // Public non-PII lookup returning ONLY { unitId, username } for active branch operators
+  app.get('/api/auth/unit-usernames', async (_req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const users = await readUsersFromSql();
+      const hints: { unitId: string; username: string }[] = [];
+      const seen = new Set<string>();
+      for (const u of Array.isArray(users) ? users : []) {
+        if (!u || u.isActive === false) continue;
+        const role = String(u.role || '').toLowerCase();
+        if (role !== 'operator_ranting' && role !== 'user_ranting' && role !== 'user_pk') continue;
+        const unitId = String(u.scopeId || u.targetUnitId || '').trim();
+        const username = String(u.username || '').trim();
+        if (!unitId || !username || seen.has(unitId)) continue;
+        seen.add(unitId);
+        hints.push({ unitId, username });
+      }
+      return res.json({ ok: true, hints });
+    } catch {
+      return res.json({ ok: true, hints: [] });
+    }
   });
 
   // Update single user account (PUT / PATCH /api/users/:id)
@@ -3682,17 +3708,151 @@ async function startServer() {
   app.delete('/api/d1/officers/:id', handleDeleteOfficer);
   app.delete('/api/officers/:id', handleDeleteOfficer);
 
+  const escapeHtmlAttr = (val: unknown): string =>
+    String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+  const resolveSafeOgImage = (rawUrl: unknown, origin: string): string => {
+    const s = String(rawUrl || '').trim();
+    if (!s) return `${origin}/icon%20web.png`;
+    if (/^https?:\/\//i.test(s)) return s;
+    if (s.startsWith('/') && !s.startsWith('//')) {
+      return `${origin}${s.replace(/ /g, '%20')}`;
+    }
+    return `${origin}/icon%20web.png`;
+  };
+
+  const renderHtmlWithOgMeta = async (baseHtml: string, req: express.Request): Promise<string> => {
+    try {
+      const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'pelajarnudukun.my.id')
+        .split(',')[0]
+        .trim();
+      const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+        .split(',')[0]
+        .trim();
+      const origin = `${proto}://${host}`;
+      const cleanPath = (req.path || '/').replace(/\/+$/, '') || '/';
+
+      let siteTitle = 'PELAJAR NU DUKUN - Sistem Informasi dan Database Organisasi';
+      let siteDesc = 'Sistem Informasi dan Database Organisasi PAC IPNU IPPNU Kecamatan Dukun, Gresik.';
+      let ogImage = `${origin}/icon%20web.png`;
+      let ogTitle = siteTitle;
+      let ogDesc = siteDesc;
+      let ogUrl = `${origin}${cleanPath === '/' ? '/' : cleanPath}`;
+      let ogType = 'website';
+
+      const settingsRow = await getCollectionByKey('settings');
+      if (settingsRow?.dataJson) {
+        const parsedSettings = JSON.parse(settingsRow.dataJson);
+        if (parsedSettings?.siteTitle) {
+          siteTitle = `${String(parsedSettings.siteTitle).trim()} - Sistem Informasi dan Database Organisasi`;
+          ogTitle = siteTitle;
+        }
+        if (parsedSettings?.metaDescription) {
+          siteDesc = String(parsedSettings.metaDescription).trim().slice(0, 160);
+          ogDesc = siteDesc;
+        }
+        const brandLogo = parsedSettings?.logoUrl || parsedSettings?.logo;
+        if (brandLogo) ogImage = resolveSafeOgImage(brandLogo, origin);
+      }
+
+      const newsMatch = cleanPath.match(/^\/(?:kegiatan|berita)\/([^/]+)$/i);
+      if (newsMatch) {
+        const rawKey = decodeURIComponent(newsMatch[1] || '').trim().toLowerCase();
+        const keySlug = slugifyId(rawKey);
+        const actsRow = await getCollectionByKey('activities');
+        if (actsRow?.dataJson) {
+          const acts = JSON.parse(actsRow.dataJson);
+          if (Array.isArray(acts)) {
+            const matched = acts.find((a: any) => {
+              if (!a) return false;
+              const pub = !a.publicationStatus || a.publicationStatus === 'PUBLISHED';
+              if (!pub) return false;
+              const aId = String(a.id || '').trim().toLowerCase();
+              const aTitle = String(a.title || '').trim();
+              return (
+                aId === rawKey ||
+                (keySlug && slugifyId(aId) === keySlug) ||
+                (keySlug && aTitle && slugifyId(aTitle) === keySlug)
+              );
+            });
+            if (matched) {
+              ogTitle = `${String(matched.title || 'Berita Kegiatan').trim()} | PELAJAR NU DUKUN`;
+              const rawSummary = String(matched.summary || matched.description || '')
+                .replace(/\s+/g, ' ')
+                .trim();
+              ogDesc = rawSummary
+                ? rawSummary.length > 150
+                  ? `${rawSummary.slice(0, 150)}...`
+                  : rawSummary
+                : siteDesc;
+              const thumb =
+                matched.coverImage ||
+                matched.imageUrl ||
+                (Array.isArray(matched.photos) && matched.photos[0]) ||
+                '';
+              if (thumb) ogImage = resolveSafeOgImage(thumb, origin);
+              ogType = 'article';
+            }
+          }
+        }
+      }
+
+      const eTitle = escapeHtmlAttr(ogTitle);
+      const eDesc = escapeHtmlAttr(ogDesc);
+      const eImg = escapeHtmlAttr(ogImage);
+      const eUrl = escapeHtmlAttr(ogUrl);
+      const eType = escapeHtmlAttr(ogType);
+
+      let html = baseHtml;
+      html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${eTitle}</title>`);
+      const replaceOrInject = (regex: RegExp, tag: string) => {
+        if (regex.test(html)) {
+          html = html.replace(regex, tag);
+        } else {
+          html = html.replace('</head>', `    ${tag}\n  </head>`);
+        }
+      };
+      replaceOrInject(/<meta\s+name="description"[^>]*>/i, `<meta name="description" content="${eDesc}" />`);
+      replaceOrInject(/<meta\s+property="og:title"[^>]*>/i, `<meta property="og:title" content="${eTitle}" />`);
+      replaceOrInject(/<meta\s+property="og:description"[^>]*>/i, `<meta property="og:description" content="${eDesc}" />`);
+      replaceOrInject(/<meta\s+property="og:type"[^>]*>/i, `<meta property="og:type" content="${eType}" />`);
+      replaceOrInject(/<meta\s+property="og:url"[^>]*>/i, `<meta property="og:url" content="${eUrl}" />`);
+      replaceOrInject(/<meta\s+property="og:image"[^>]*>/i, `<meta property="og:image" content="${eImg}" />`);
+      replaceOrInject(/<meta\s+name="twitter:title"[^>]*>/i, `<meta name="twitter:title" content="${eTitle}" />`);
+      replaceOrInject(/<meta\s+name="twitter:description"[^>]*>/i, `<meta name="twitter:description" content="${eDesc}" />`);
+      replaceOrInject(/<meta\s+name="twitter:image"[^>]*>/i, `<meta name="twitter:image" content="${eImg}" />`);
+      return html;
+    } catch {
+      return baseHtml;
+    }
+  };
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
+    app.get(/^\/(kegiatan|berita)\/[^/]+$/i, async (req, res, next) => {
+      try {
+        const rawHtml = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf-8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        const injected = await renderHtmlWithOgMeta(transformed, req);
+        res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(injected);
+      } catch (e) {
+        next(e);
+      }
+    });
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(__dirname, 'dist');
     app.use(
       express.static(distPath, {
+        index: false,
         setHeaders: (res, filePath) => {
           if (filePath.includes(`${path.sep}assets${path.sep}`)) {
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
@@ -3704,9 +3864,16 @@ async function startServer() {
         },
       })
     );
-    app.get('*', (_req, res) => {
-      res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(path.join(distPath, 'index.html'));
+    app.get('*', async (req, res) => {
+      try {
+        res.setHeader('Cache-Control', 'no-cache');
+        const indexPath = path.join(distPath, 'index.html');
+        const rawHtml = fs.readFileSync(indexPath, 'utf-8');
+        const injected = await renderHtmlWithOgMeta(rawHtml, req);
+        res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(injected);
+      } catch {
+        res.sendFile(path.join(distPath, 'index.html'));
+      }
     });
   }
 

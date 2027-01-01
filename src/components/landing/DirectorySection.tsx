@@ -544,7 +544,7 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
                                   onError={(e) =>
                                     handleImageError(e, getOfficerFallbackAvatar('IPNU'))
                                   }
-                                  className="w-6 h-6 sm:w-7 sm:h-7 rounded-full object-cover object-top shrink-0 border border-white/85 bg-white/60"
+                                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover object-top shrink-0 border-2 border-white/90 bg-white/70 shadow-2xs"
                                 />
                                 <span className="text-[#465950] shrink-0">IPNU</span>
                               </div>
@@ -566,7 +566,7 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
                                   onError={(e) =>
                                     handleImageError(e, getOfficerFallbackAvatar('IPPNU'))
                                   }
-                                  className="w-6 h-6 sm:w-7 sm:h-7 rounded-full object-cover object-top shrink-0 border border-white/85 bg-white/60"
+                                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full object-cover object-top shrink-0 border-2 border-white/90 bg-white/70 shadow-2xs"
                                 />
                                 <span className="text-[#465950] shrink-0">IPPNU</span>
                               </div>

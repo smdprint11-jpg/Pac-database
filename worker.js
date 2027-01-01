@@ -1920,6 +1920,12 @@ function mergeBranchScopedCollection(key, existing, incoming, session, method, o
         ...(prev || {}),
         ...item,
         ...(key === "units" && prev?.name ? { name: prev.name } : {}),
+        ...(key === "units"
+          ? {
+              activeStatus: prev?.activeStatus ?? item.activeStatus,
+              statusNotes: prev?.statusNotes ?? "",
+            }
+          : {}),
         scopeId,
         unitId: item.unitId || scopeId,
         targetUnitId: item.targetUnitId || scopeId,
@@ -2267,6 +2273,24 @@ export default {
     }
 
     try {
+      // 0. Public non-PII lookup: ONLY { unitId, username } for active branch operators
+      if (pathname === "/api/auth/unit-usernames" && request.method === "GET") {
+        const usersList = await readCol(env, "users");
+        const hints = [];
+        const seen = new Set();
+        for (const u of Array.isArray(usersList) ? usersList : []) {
+          if (!u || u.isActive === false) continue;
+          const r = String(u.role || "").toLowerCase();
+          if (r !== "operator_ranting" && r !== "user_ranting" && r !== "user_pk") continue;
+          const unitId = String(u.scopeId || u.targetUnitId || "").trim();
+          const username = String(u.username || "").trim();
+          if (!unitId || !username || seen.has(unitId)) continue;
+          seen.add(unitId);
+          hints.push({ unitId, username });
+        }
+        return json(request, env, { ok: true, hints }, 200, { "Cache-Control": "no-store" });
+      }
+
       // 1. Auth: Login
       if (pathname === "/api/auth/login" && request.method === "POST") {
         let body;

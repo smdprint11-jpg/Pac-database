@@ -252,12 +252,23 @@ export const MembersView: React.FC = () => {
   };
 
   // Open add modal
+  const generateUniqueNia2026 = (): string => {
+    const existing = new Set(members.map((m) => String(m.nia || '').trim()).filter(Boolean));
+    let candidate = '';
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const rand = Math.floor(1000 + Math.random() * 9000);
+      candidate = `35.25.04.2026.${rand}`;
+      if (!existing.has(candidate)) return candidate;
+    }
+    return `35.25.04.2026.${String(Date.now()).slice(-4)}`;
+  };
+
   const handleOpenAdd = () => {
     setSelectedMember(null);
     setDocNotes('');
     setFormData({
       fullName: '',
-      nia: `35.25.04.2026.${Math.floor(1000 + Math.random() * 9000)}`,
+      nia: generateUniqueNia2026(),
       nik: '',
       gender: 'L',
       birthPlace: 'Gresik',
@@ -804,15 +815,30 @@ export const MembersView: React.FC = () => {
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Nomor Induk Anggota (NIA) *
+                {!selectedMember && (
+                  <span className="ml-1.5 text-[10px] font-medium text-emerald-700">
+                    (Otomatis &amp; Terkunci)
+                  </span>
+                )}
               </label>
               <input
                 type="text"
                 required
+                readOnly={!selectedMember || isBranchUser}
+                disabled={!selectedMember || isBranchUser}
                 value={formData.nia}
-                onChange={(e) => setFormData({ ...formData, nia: e.target.value })}
+                onChange={(e) => {
+                  if (!selectedMember || isBranchUser) return;
+                  setFormData({ ...formData, nia: e.target.value });
+                }}
                 placeholder="35.25.04.2026.0001"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs nia-font font-semibold focus:ring-2 focus:ring-emerald-500"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs nia-font font-semibold focus:ring-2 focus:ring-emerald-500 read-only:bg-slate-100 read-only:text-slate-600 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed"
               />
+              {!selectedMember && (
+                <p className="text-[10px] text-slate-500 mt-1">
+                  NIA digenerate otomatis oleh sistem dan akan tersimpan saat data disubmit.
+                </p>
+              )}
             </div>
 
             <div>
