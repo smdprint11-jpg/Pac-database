@@ -357,9 +357,9 @@ export const MembersView: React.FC = () => {
         lastKaderisasi: formData.lastKaderisasi,
         kaderisasiYear: cleanYear,
         membershipStatus: formData.membershipStatus,
-        avatar: normalizeDriveImageUrl(formData.avatar) || formData.avatar,
-        avatarFileId: formData.avatarFileId || undefined,
-        avatarViewUrl: formData.avatarViewUrl || undefined,
+        avatar: normalizeDriveImageUrl(formData.avatar) || formData.avatar.trim(),
+        avatarFileId: formData.avatarFileId || '',
+        avatarViewUrl: formData.avatarViewUrl || '',
         documents: formData.documents,
       });
     } else {
@@ -380,9 +380,9 @@ export const MembersView: React.FC = () => {
         lastKaderisasi: formData.lastKaderisasi,
         kaderisasiYear: cleanYear,
         membershipStatus: formData.membershipStatus,
-        avatar: normalizeDriveImageUrl(formData.avatar) || formData.avatar,
-        avatarFileId: formData.avatarFileId || undefined,
-        avatarViewUrl: formData.avatarViewUrl || undefined,
+        avatar: normalizeDriveImageUrl(formData.avatar) || formData.avatar.trim(),
+        avatarFileId: formData.avatarFileId || '',
+        avatarViewUrl: formData.avatarViewUrl || '',
         documents: formData.documents,
       });
       if (!res.success) return;
@@ -776,7 +776,14 @@ export const MembersView: React.FC = () => {
                   {formData.avatar && (
                     <button
                       type="button"
-                      onClick={() => setFormData({ ...formData, avatar: '' })}
+                      onClick={() =>
+                        setFormData({
+                          ...formData,
+                          avatar: '',
+                          avatarFileId: '',
+                          avatarViewUrl: '',
+                        })
+                      }
                       className="px-3 py-1.5 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold"
                     >
                       Hapus Foto
@@ -788,7 +795,14 @@ export const MembersView: React.FC = () => {
                   <input
                     type="url"
                     value={formData.avatar}
-                    onChange={(e) => setFormData({ ...formData, avatar: e.target.value })}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        avatar: e.target.value,
+                        avatarFileId: '',
+                        avatarViewUrl: '',
+                      })
+                    }
                     placeholder="https://contoh.com/foto.jpg"
                     className="flex-1 px-2.5 py-1 text-xs border border-slate-300 rounded-lg focus:ring-1 focus:ring-emerald-500"
                   />

@@ -2481,6 +2481,17 @@ async function buildStatePayload(env, session, preloadedTombstones = null) {
           filtered.map((m) => normalizeRecordPhotos("members", m)),
         ];
       }
+      if (key === "slides" && Array.isArray(filtered)) {
+        return [
+          key,
+          filtered.map((s) => {
+            if (!s || typeof s !== "object") return s;
+            const rawImg = String(s.imageUrl || s.coverImage || s.image || "").trim();
+            const normImg = rawImg ? normalizeDriveImageUrl(rawImg) || rawImg : "";
+            return normImg ? { ...s, imageUrl: normImg } : s;
+          }),
+        ];
+      }
       return [key, filtered === undefined ? [] : filtered];
     })
   );
@@ -3853,9 +3864,13 @@ export default {
             .map((e) => e.item);
 
         const pacOfficers = sortByOrder(
-          (Array.isArray(offRaw) ? offRaw : []).filter((o) => !getRecordScopeId(o))
+          (Array.isArray(offRaw) ? offRaw : [])
+            .filter((o) => !getRecordScopeId(o))
+            .map((o) => normalizeRecordPhotos("officers", o))
         );
-        const unitsSorted = sortByOrder(Array.isArray(unitsRaw) ? unitsRaw : []);
+        const unitsSorted = sortByOrder(
+          (Array.isArray(unitsRaw) ? unitsRaw : []).map((u) => normalizeRecordPhotos("units", u))
+        );
 
         return json(
           request,

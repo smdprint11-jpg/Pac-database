@@ -478,10 +478,16 @@ export const PacOfficersView: React.FC = () => {
         youtube: normalizeSocialUrl('youtube', formData.socialLinks.youtube),
         tiktok: normalizeSocialUrl('tiktok', formData.socialLinks.tiktok),
       },
-      photoUrl: normalizeDriveImageUrl(formData.photoUrl) || formData.photoUrl,
-      avatar: normalizeDriveImageUrl(formData.photoUrl) || formData.photoUrl,
-      photoFileId: formData.photoFileId || undefined,
-      photoViewUrl: formData.photoViewUrl || undefined,
+      photoUrl: normalizeDriveImageUrl(formData.photoUrl) || formData.photoUrl.trim(),
+      avatar: normalizeDriveImageUrl(formData.photoUrl) || formData.photoUrl.trim(),
+      photoFileId: formData.photoFileId || '',
+      photoViewUrl: formData.photoViewUrl || '',
+      clearPhoto:
+        !formData.photoUrl.trim() &&
+        !formData.photoFileId &&
+        Boolean(selectedOfficer?.photoUrl || selectedOfficer?.avatar || selectedOfficer?.photoFileId)
+          ? true
+          : undefined,
       description: formData.bio,
       displayOrder: formData.orderIndex,
     };
@@ -1105,7 +1111,14 @@ export const PacOfficersView: React.FC = () => {
                     />
                     <button
                       type="button"
-                      onClick={() => setFormData({ ...formData, photoUrl: '' })}
+                      onClick={() =>
+                        setFormData({
+                          ...formData,
+                          photoUrl: '',
+                          photoFileId: '',
+                          photoViewUrl: '',
+                        })
+                      }
                       className="absolute top-1 right-1 p-1 bg-red-600/90 hover:bg-red-700 text-white rounded-full shadow-xs transition"
                       title="Hapus foto"
                     >
@@ -1157,7 +1170,14 @@ export const PacOfficersView: React.FC = () => {
                 <input
                   type="url"
                   value={formData.photoUrl}
-                  onChange={(e) => setFormData({ ...formData, photoUrl: e.target.value })}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      photoUrl: e.target.value,
+                      photoFileId: '',
+                      photoViewUrl: '',
+                    })
+                  }
                   placeholder="https://..."
                   className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-emerald-500 bg-white"
                 />

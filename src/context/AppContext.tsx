@@ -936,7 +936,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       renderBranding(next, effectiveVersion);
     }
     if (Array.isArray(cols.slides)) {
-      const next = filterLocallyTombstoned('slides', cols.slides);
+      const next = filterLocallyTombstoned('slides', cols.slides).map((s: HeroSlide) => {
+        const rawImg = String(s?.imageUrl || '').trim();
+        const normalizedImg = rawImg ? normalizeDriveImageUrl(rawImg) || rawImg : '';
+        return normalizedImg !== rawImg ? { ...s, imageUrl: normalizedImg } : s;
+      });
       if (next.length > 0 || isAuthed || !Array.isArray(remote.slides) || remote.slides.length === 0) {
         remote.slides = next;
         sanitizedForCache.slides = next;
@@ -2979,7 +2983,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const syncPacOfficerToSettings = (officer: Officer, isDeleted = false) => {
     if (officer.unitId) return; // Only PAC officers
     const fallback = getOfficerFallbackAvatar(officer.organization);
-    const photo = resolveImageUrl(officer.photoUrl || officer.avatar, fallback);
+    const photo = resolveOfficerPhotoUrl(officer, fallback);
     const quote = officer.bio || officer.description || `Pengurus Harian PAC ${officer.organization} Kecamatan Dukun`;
     const org: 'IPNU' | 'IPPNU' = officer.organization === 'IPPNU' ? 'IPPNU' : 'IPNU';
 
@@ -3063,32 +3067,61 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const updateOfficer = (id: string, updated: Partial<Officer>) => {
     if (!ensureMutationAllowed('edit', 'pac-officers')) return;
-    let updatedFullOfficer: Officer | null = null;
-    setOfficers((prev) =>
-      prev.map((o) => {
-        if (o.id === id) {
-          const merged = normalizeOfficer({
-            ...o,
-            ...updated,
-            photoUrl: updated.photoUrl !== undefined ? updated.photoUrl : updated.avatar !== undefined ? updated.avatar : o.photoUrl || o.avatar,
-            avatar: updated.avatar !== undefined ? updated.avatar : updated.photoUrl !== undefined ? updated.photoUrl : o.avatar || o.photoUrl,
-            photoFileId: updated.photoFileId !== undefined ? updated.photoFileId : o.photoFileId,
-            photoViewUrl: updated.photoViewUrl !== undefined ? updated.photoViewUrl : o.photoViewUrl,
-            socialLinks: updated.socialLinks !== undefined ? updated.socialLinks : o.socialLinks,
-            bio: updated.bio !== undefined ? updated.bio : updated.description !== undefined ? updated.description : o.bio || o.description,
-            description: updated.description !== undefined ? updated.description : updated.bio !== undefined ? updated.bio : o.description || o.bio,
-            orderIndex: updated.orderIndex ?? updated.displayOrder ?? o.orderIndex ?? o.displayOrder,
-            displayOrder: updated.displayOrder ?? updated.orderIndex ?? o.displayOrder ?? o.orderIndex,
-          });
-          updatedFullOfficer = merged;
-          return merged;
-        }
-        return o;
-      })
-    );
+    const existingOfficer = officers.find((o) => o.id === id);
+    const clearPhotoFlag = Boolean((updated as any).clearPhoto);
+    const buildMergedOfficer = (o: Officer): Officer => {
+      const hasPhotoUpdate = updated.photoUrl !== undefined || updated.avatar !== undefined;
+      const nextPhotoRaw =
+        updated.photoUrl !== undefined
+          ? updated.photoUrl
+          : updated.avatar !== undefined
+          ? updated.avatar
+          : o.photoUrl || o.avatar;
+      const clearedPhoto = hasPhotoUpdate && !String(nextPhotoRaw || '').trim();
+      const merged = normalizeOfficer({
+        ...o,
+        ...updated,
+        photoUrl: nextPhotoRaw,
+        avatar: nextPhotoRaw,
+        photoFileId:
+          updated.photoFileId !== undefined
+            ? updated.photoFileId
+            : clearedPhoto
+            ? ''
+            : o.photoFileId,
+        photoViewUrl:
+          updated.photoViewUrl !== undefined
+            ? updated.photoViewUrl
+            : clearedPhoto
+            ? ''
+            : o.photoViewUrl,
+        socialLinks: updated.socialLinks !== undefined ? updated.socialLinks : o.socialLinks,
+        bio:
+          updated.bio !== undefined
+            ? updated.bio
+            : updated.description !== undefined
+            ? updated.description
+            : o.bio || o.description,
+        description:
+          updated.description !== undefined
+            ? updated.description
+            : updated.bio !== undefined
+            ? updated.bio
+            : o.description || o.bio,
+        orderIndex: updated.orderIndex ?? updated.displayOrder ?? o.orderIndex ?? o.displayOrder,
+        displayOrder: updated.displayOrder ?? updated.orderIndex ?? o.displayOrder ?? o.orderIndex,
+      });
+      if (clearPhotoFlag) {
+        return { ...merged, clearPhoto: true } as Officer;
+      }
+      return merged;
+    };
+
+    const updatedFullOfficer = existingOfficer ? buildMergedOfficer(existingOfficer) : null;
+    setOfficers((prev) => prev.map((o) => (o.id === id ? buildMergedOfficer(o) : o)));
 
     if (updatedFullOfficer) {
-      const off = updatedFullOfficer as Officer;
+      const off = updatedFullOfficer;
       if (!off.unitId) {
         syncPacOfficerToSettings(off, false);
       } else {
