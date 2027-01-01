@@ -492,6 +492,7 @@ export function extractGoogleDriveFileId(urlOrId?: string | null): string | null
 
   const isGoogleDriveHost =
     /(?:^|\/\/)(?:drive|docs)\.google\.com\//i.test(trimmed) ||
+    /(?:^|\/\/)drive\.usercontent\.google\.com\//i.test(trimmed) ||
     /(?:^|\/\/)lh\d+\.googleusercontent\.com\//i.test(trimmed);
   if (!isGoogleDriveHost) return null;
 
@@ -615,6 +616,55 @@ export function resolveOfficerPhotoUrl(
   );
 }
 
+export function resolveOfficerPhotoWithLeaderFallback(
+  officer?: (Partial<Officer> & Record<string, any>) | null,
+  historicalLeaders?: Array<{
+    name?: string;
+    organization?: string;
+    status?: string;
+    photo?: string;
+  }> | null,
+  fallback?: string
+): string {
+  const safeFallback =
+    fallback !== undefined ? fallback : getOfficerFallbackAvatar(officer?.organization);
+  const directPhoto = resolveOfficerPhotoUrl(officer, '');
+  if (directPhoto && !isPlaceholderAvatarUrl(directPhoto)) {
+    return directPhoto;
+  }
+
+  if (officer && !officer.unitId && Array.isArray(historicalLeaders) && historicalLeaders.length > 0) {
+    const officerOrg = inferOfficerOrganization(officer);
+    const officerNameNorm = String(officer.fullName || '').trim().toLowerCase();
+    const posLow = String(officer.position || '').trim().toLowerCase();
+    const isMainKetua = posLow.includes('ketua') && !posLow.includes('wakil');
+
+    if (isMainKetua) {
+      const matchedLeader =
+        historicalLeaders.find(
+          (l) =>
+            l.status === 'Aktif' &&
+            String(l.name || '').trim().toLowerCase() === officerNameNorm &&
+            !isPlaceholderAvatarUrl(l.photo)
+        ) ||
+        historicalLeaders.find(
+          (l) =>
+            l.status === 'Aktif' &&
+            String(l.organization || '').toUpperCase() === officerOrg &&
+            !isPlaceholderAvatarUrl(l.photo)
+        );
+      if (matchedLeader?.photo) {
+        const normalizedLeaderPhoto = normalizeDriveImageUrl(matchedLeader.photo);
+        if (normalizedLeaderPhoto && !isPlaceholderAvatarUrl(normalizedLeaderPhoto)) {
+          return normalizedLeaderPhoto;
+        }
+      }
+    }
+  }
+
+  return safeFallback;
+}
+
 export function resolveMemberPhotoUrl(
   member?: Partial<{ avatar: string; avatarViewUrl?: string; avatarFileId?: string; gender?: string }> & Record<string, any> | null,
   fallback?: string
@@ -672,29 +722,94 @@ export function mergeOfficerPreferRealPhoto(
   return merged;
 }
 
+export interface ImageErrorDebugContext {
+  id?: string;
+  label?: string;
+  rawUrl?: string | null;
+}
+
+function shouldLogImageDebug(): boolean {
+  try {
+    if (typeof import.meta !== 'undefined' && (import.meta as any).env?.DEV) return true;
+    if (typeof window !== 'undefined' && window.localStorage?.getItem('pac_debug_photos') === '1') {
+      return true;
+    }
+  } catch {
+    // ignore storage/env access errors
+  }
+  return false;
+}
+
 export function handleImageError(
   event: { currentTarget: HTMLImageElement },
-  fallback: string = LOCAL_FALLBACK_IMAGES.activity
+  fallback: string = LOCAL_FALLBACK_IMAGES.activity,
+  debugContext?: ImageErrorDebugContext
 ): void {
   const img = event.currentTarget;
   const currentSrc = img.getAttribute('src') || img.currentSrc || img.src || '';
   if (!currentSrc || currentSrc === fallback) return;
 
+  const debugOn = shouldLogImageDebug();
   const driveFileId = extractGoogleDriveFileId(currentSrc);
   if (driveFileId) {
     const triedStep = img.dataset.driveFallbackStep || '';
-    if (triedStep !== 'uc' && triedStep !== 'thumb' && !/drive\.google\.com\/uc\?/i.test(currentSrc)) {
-      img.dataset.driveFallbackStep = 'uc';
-      img.src = `https://drive.google.com/uc?export=view&id=${encodeURIComponent(driveFileId)}`;
-      return;
+    if (triedStep === '') {
+      const nextUrl = `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveFileId)}&sz=w1000`;
+      if (nextUrl !== currentSrc) {
+        if (debugOn) {
+          console.warn('[Foto Pengurus] Gagal muat URL utama, fallback ke thumbnail Drive:', {
+            ...debugContext,
+            failedSrc: currentSrc,
+            nextUrl,
+            driveFileId,
+          });
+        }
+        img.dataset.driveFallbackStep = 'thumb';
+        img.src = nextUrl;
+        return;
+      }
     }
-    if (triedStep !== 'thumb' && !/drive\.google\.com\/thumbnail\?/i.test(currentSrc)) {
-      img.dataset.driveFallbackStep = 'thumb';
-      img.src = `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveFileId)}&sz=w1000`;
-      return;
+    if (triedStep === '' || triedStep === 'thumb') {
+      const nextUrl = `https://drive.google.com/uc?export=view&id=${encodeURIComponent(driveFileId)}`;
+      if (nextUrl !== currentSrc) {
+        if (debugOn) {
+          console.warn('[Foto Pengurus] Thumbnail Drive gagal, fallback ke uc?export=view:', {
+            ...debugContext,
+            failedSrc: currentSrc,
+            nextUrl,
+            driveFileId,
+          });
+        }
+        img.dataset.driveFallbackStep = 'uc';
+        img.src = nextUrl;
+        return;
+      }
+    }
+    if (triedStep !== 'usercontent') {
+      const nextUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(driveFileId)}&export=view`;
+      if (nextUrl !== currentSrc) {
+        if (debugOn) {
+          console.warn('[Foto Pengurus] uc?export=view gagal, fallback ke usercontent:', {
+            ...debugContext,
+            failedSrc: currentSrc,
+            nextUrl,
+            driveFileId,
+          });
+        }
+        img.dataset.driveFallbackStep = 'usercontent';
+        img.src = nextUrl;
+        return;
+      }
     }
   }
 
+  if (debugOn) {
+    console.warn('[Foto Pengurus] Semua percobaan muat foto gagal, gunakan avatar default:', {
+      ...debugContext,
+      failedSrc: currentSrc,
+      fallback,
+    });
+  }
   if (img.dataset.fallbackApplied === currentSrc) return;
   img.dataset.fallbackApplied = currentSrc;
   img.src = fallback;

@@ -2501,7 +2501,84 @@ async function startServer() {
         if (key === 'settings' && cleanVal && typeof cleanVal === 'object' && !Array.isArray(cleanVal)) {
           const existingRow = await getCollectionByKey('settings');
           const existingSettings = existingRow?.dataJson ? JSON.parse(existingRow.dataJson) : {};
+          if (bodyObj.isSeed && existingSettings && Object.keys(existingSettings).length > 0) {
+            return { ok: true };
+          }
           await upsertCollection('settings', mergeSettingsServer(existingSettings, cleanVal));
+          return { ok: true };
+        }
+        if ((key === 'officers' || key === 'members' || key === 'units') && Array.isArray(cleanVal)) {
+          const existingRow = await getCollectionByKey(key);
+          const existingArr: any[] = existingRow?.dataJson ? JSON.parse(existingRow.dataJson) : [];
+          if (bodyObj.isSeed && Array.isArray(existingArr) && existingArr.length > 0) {
+            return { ok: true };
+          }
+          const isPlaceholderLocal = (u: unknown) => {
+            const low = String(u || '').trim().toLowerCase();
+            return (
+              !low ||
+              low.includes('/images/avatar-ipnu.svg') ||
+              low.includes('/images/avatar-ippnu.svg') ||
+              low.includes('/images/avatar-default.svg') ||
+              low.includes('images.unsplash.com')
+            );
+          };
+          const prevById = new Map<string, any>();
+          for (const p of Array.isArray(existingArr) ? existingArr : []) {
+            if (p && p.id) prevById.set(String(p.id), p);
+          }
+          const mergedArr = cleanVal.map((item: any) => {
+            if (!item || typeof item !== 'object') return item;
+            const prev = item.id ? prevById.get(String(item.id)) : null;
+            if (!prev) return item;
+            if (key === 'officers') {
+              const incomingPhoto = [item.photoUrl, item.foto_url, item.foto, item.avatar, item.drivePhotoUrl, item.image]
+                .map((v) => String(v || '').trim())
+                .find((v) => v && !isPlaceholderLocal(v));
+              const prevPhoto = [prev.photoUrl, prev.foto_url, prev.foto, prev.avatar, prev.drivePhotoUrl, prev.image]
+                .map((v) => String(v || '').trim())
+                .find((v) => v && !isPlaceholderLocal(v));
+              const copy = { ...prev, ...item };
+              const explicitlyCleared = item.clearPhoto === true;
+              delete copy.clearPhoto;
+              if (!incomingPhoto && !explicitlyCleared && prevPhoto) {
+                copy.photoUrl = prevPhoto;
+                copy.avatar = prevPhoto;
+                if (!copy.photoFileId && prev.photoFileId) copy.photoFileId = prev.photoFileId;
+                if (!copy.photoViewUrl && prev.photoViewUrl) copy.photoViewUrl = prev.photoViewUrl;
+              }
+              return copy;
+            }
+            if (key === 'members') {
+              const incomingAvatar = [item.avatar, item.photoUrl, item.foto_url, item.foto]
+                .map((v) => String(v || '').trim())
+                .find((v) => v && !isPlaceholderLocal(v));
+              const prevAvatar = [prev.avatar, prev.photoUrl, prev.foto_url, prev.foto]
+                .map((v) => String(v || '').trim())
+                .find((v) => v && !isPlaceholderLocal(v));
+              const copy = { ...prev, ...item };
+              const explicitlyCleared = item.clearPhoto === true;
+              delete copy.clearPhoto;
+              if (!incomingAvatar && !explicitlyCleared && prevAvatar) {
+                copy.avatar = prevAvatar;
+                if (!copy.avatarFileId && prev.avatarFileId) copy.avatarFileId = prev.avatarFileId;
+                if (!copy.avatarViewUrl && prev.avatarViewUrl) copy.avatarViewUrl = prev.avatarViewUrl;
+              }
+              return copy;
+            }
+            if (key === 'units') {
+              const copy = { ...prev, ...item };
+              const explicitlyCleared = item.clearLogo === true;
+              delete copy.clearLogo;
+              if (isPlaceholderLocal(item.logo) && !explicitlyCleared && !isPlaceholderLocal(prev.logo)) {
+                copy.logo = prev.logo;
+              }
+              return copy;
+            }
+            return item;
+          });
+          await upsertCollection(key, mergedArr);
+          if (key === 'officers') await syncOfficersArrayToRelational(mergedArr);
           return { ok: true };
         }
         await upsertCollection(key, cleanVal);

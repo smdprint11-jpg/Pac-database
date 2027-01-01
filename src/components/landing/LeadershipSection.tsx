@@ -33,6 +33,7 @@ import {
   mergeOfficerPreferRealPhoto,
   resolveImageUrl,
   resolveOfficerPhotoUrl,
+  resolveOfficerPhotoWithLeaderFallback,
   slugifyIdentifier,
 } from '../../utils/rbac';
 import { normalizeSocialUrl } from '../../utils/scoring';
@@ -450,7 +451,11 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
                   {pageItems.map((officer) => {
                     const orgLabel = inferOfficerOrganization(officer);
                     const fallback = getOfficerFallbackAvatar(orgLabel);
-                    const photoSrc = resolveOfficerPhotoUrl(officer, fallback);
+                    const photoSrc = resolveOfficerPhotoWithLeaderFallback(
+                      officer,
+                      settings.historicalLeaders,
+                      fallback
+                    );
                     const socialItems = [
                       {
                         key: 'instagram',
@@ -501,7 +506,13 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
                               loading="lazy"
                               decoding="async"
                               referrerPolicy="no-referrer"
-                              onError={(e) => handleImageError(e, fallback)}
+                              onError={(e) =>
+                                handleImageError(e, fallback, {
+                                  id: officer.id,
+                                  label: officer.fullName,
+                                  rawUrl: officer.photoUrl || officer.avatar || officer.photoFileId || '',
+                                })
+                              }
                               className="w-full h-full object-cover object-top group-hover:scale-[1.04] transition-transform duration-500"
                             />
                           </div>
@@ -649,14 +660,28 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
                 {(() => {
                   const modalOrg = inferOfficerOrganization(liveSelectedOfficer);
                   const modalFallback = getOfficerFallbackAvatar(modalOrg);
-                  const modalPhotoSrc = resolveOfficerPhotoUrl(liveSelectedOfficer, modalFallback);
+                  const modalPhotoSrc = resolveOfficerPhotoWithLeaderFallback(
+                    liveSelectedOfficer,
+                    settings.historicalLeaders,
+                    modalFallback
+                  );
                   return (
                     <img
                       key={modalPhotoSrc}
                       src={modalPhotoSrc}
                       alt={liveSelectedOfficer.fullName}
                       referrerPolicy="no-referrer"
-                      onError={(e) => handleImageError(e, modalFallback)}
+                      onError={(e) =>
+                        handleImageError(e, modalFallback, {
+                          id: liveSelectedOfficer.id,
+                          label: liveSelectedOfficer.fullName,
+                          rawUrl:
+                            liveSelectedOfficer.photoUrl ||
+                            liveSelectedOfficer.avatar ||
+                            liveSelectedOfficer.photoFileId ||
+                            '',
+                        })
+                      }
                       className="w-16 h-20 rounded-xl object-cover object-top border border-white/80 shrink-0 bg-white/50 shadow-sm"
                     />
                   );

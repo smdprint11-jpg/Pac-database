@@ -1872,6 +1872,7 @@ function extractGoogleDriveFileId(urlOrId) {
   }
   const isDriveHost =
     /(?:^|\/\/)(?:drive|docs)\.google\.com\//i.test(trimmed) ||
+    /(?:^|\/\/)drive\.usercontent\.google\.com\//i.test(trimmed) ||
     /(?:^|\/\/)lh\d+\.googleusercontent\.com\//i.test(trimmed);
   if (!isDriveHost) return null;
   const patterns = [

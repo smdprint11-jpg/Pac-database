@@ -47,6 +47,7 @@ import {
   mergeOfficerPreferRealPhoto,
   resolveImageUrl,
   resolveOfficerPhotoUrl,
+  resolveOfficerPhotoWithLeaderFallback,
   slugifyIdentifier,
   sortByDisplayOrder,
 } from '../../utils/rbac';
@@ -1211,7 +1212,11 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
             {filteredOfficers.map((officer) => {
               const orgLabel = inferOfficerOrganization(officer);
               const fallback = getOfficerFallbackAvatar(orgLabel);
-              const photoSrc = resolveOfficerPhotoUrl(officer, fallback);
+              const photoSrc = resolveOfficerPhotoWithLeaderFallback(
+                officer,
+                settings.historicalLeaders,
+                fallback
+              );
               const socialItems = [
                 {
                   key: 'instagram',
@@ -1251,7 +1256,13 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
                         src={photoSrc}
                         alt={officer.fullName}
                         referrerPolicy="no-referrer"
-                        onError={(e) => handleImageError(e, fallback)}
+                        onError={(e) =>
+                          handleImageError(e, fallback, {
+                            id: officer.id,
+                            label: officer.fullName,
+                            rawUrl: officer.photoUrl || officer.avatar || officer.photoFileId || '',
+                          })
+                        }
                         className="w-20 h-24 sm:w-24 sm:h-28 rounded-xl object-cover object-top border border-white/80 bg-white/40 shrink-0"
                       />
                       <div className="min-w-0 flex-1 space-y-0.5">
@@ -1356,14 +1367,24 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
               {(() => {
                 const modalOrg = inferOfficerOrganization(liveOfficer);
                 const modalFallback = getOfficerFallbackAvatar(modalOrg);
-                const modalPhotoSrc = resolveOfficerPhotoUrl(liveOfficer, modalFallback);
+                const modalPhotoSrc = resolveOfficerPhotoWithLeaderFallback(
+                  liveOfficer,
+                  settings.historicalLeaders,
+                  modalFallback
+                );
                 return (
                   <img
                     key={modalPhotoSrc}
                     src={modalPhotoSrc}
                     alt={liveOfficer.fullName}
                     referrerPolicy="no-referrer"
-                    onError={(e) => handleImageError(e, modalFallback)}
+                    onError={(e) =>
+                      handleImageError(e, modalFallback, {
+                        id: liveOfficer.id,
+                        label: liveOfficer.fullName,
+                        rawUrl: liveOfficer.photoUrl || liveOfficer.avatar || liveOfficer.photoFileId || '',
+                      })
+                    }
                     className="w-16 h-20 rounded-2xl object-cover border-2 border-emerald-600 shadow-md shrink-0 bg-white"
                   />
                 );

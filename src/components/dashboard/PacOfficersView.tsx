@@ -16,6 +16,7 @@ import {
   normalizeDriveImageUrl,
   resolveImageUrl,
   resolveOfficerPhotoUrl,
+  resolveOfficerPhotoWithLeaderFallback,
   slugifyIdentifier,
 } from '../../utils/rbac';
 import {
@@ -678,7 +679,11 @@ export const PacOfficersView: React.FC = () => {
               {filteredOfficers.map((officer, idx) => {
                 const isIpnu = officer.organization === 'IPNU';
                 const officerFallback = getOfficerFallbackAvatar(officer.organization);
-                const photoSrc = resolveOfficerPhotoUrl(officer, officerFallback);
+                const photoSrc = resolveOfficerPhotoWithLeaderFallback(
+                  officer,
+                  settings.historicalLeaders,
+                  officerFallback
+                );
                 return (
                   <tr key={officer.id} className="hover:bg-slate-50/80 transition">
                     <td className="py-3 px-4 text-center text-slate-400 font-mono">{idx + 1}</td>
@@ -691,7 +696,13 @@ export const PacOfficersView: React.FC = () => {
                           loading="lazy"
                           decoding="async"
                           referrerPolicy="no-referrer"
-                          onError={(e) => handleImageError(e, officerFallback)}
+                          onError={(e) =>
+                            handleImageError(e, officerFallback, {
+                              id: officer.id,
+                              label: officer.fullName,
+                              rawUrl: officer.photoUrl || officer.avatar || officer.photoFileId || '',
+                            })
+                          }
                           className="w-8 h-8 rounded-full object-cover border border-emerald-200 shrink-0"
                         />
                         <div>
