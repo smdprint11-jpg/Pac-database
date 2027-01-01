@@ -25,6 +25,7 @@ import {
   handleImageError,
   LOCAL_FALLBACK_IMAGES,
   resolveImageUrl,
+  resolveOfficerPhotoUrl,
 } from '../../utils/rbac';
 import {
   findActivePacKetua,
@@ -140,9 +141,9 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
       roleTitle: ketuaIpnuOfficer?.position || 'Ketua PAC IPNU Dukun',
       fullName:
         ketuaIpnuOfficer?.fullName || activeLeaderIpnu?.name || 'M. Ainun Najib, S.Pd',
-      photo: resolveImageUrl(
-        ketuaIpnuOfficer?.avatar || ketuaIpnuOfficer?.photoUrl || activeLeaderIpnu?.photo,
-        LOCAL_FALLBACK_IMAGES.avatarIpnu
+      photo: resolveOfficerPhotoUrl(
+        ketuaIpnuOfficer,
+        resolveImageUrl(activeLeaderIpnu?.photo, LOCAL_FALLBACK_IMAGES.avatarIpnu)
       ),
       nia: ketuaIpnuOfficer?.nia || '13.07.05.2021.0001',
       period: compactActivePeriod || ketuaIpnuOfficer?.period || activeLeaderIpnu?.period || cleanPeriod,
@@ -164,9 +165,9 @@ export const ProfilPacDedicatedPage: React.FC<DedicatedPageProps> = ({
       roleTitle: ketuaIppnuOfficer?.position || 'Ketua PAC IPPNU Dukun',
       fullName:
         ketuaIppnuOfficer?.fullName || activeLeaderIppnu?.name || 'Fatimatus Zahro, S.Ag',
-      photo: resolveImageUrl(
-        ketuaIppnuOfficer?.avatar || ketuaIppnuOfficer?.photoUrl || activeLeaderIppnu?.photo,
-        LOCAL_FALLBACK_IMAGES.avatarIppnu
+      photo: resolveOfficerPhotoUrl(
+        ketuaIppnuOfficer,
+        resolveImageUrl(activeLeaderIppnu?.photo, LOCAL_FALLBACK_IMAGES.avatarIppnu)
       ),
       nia: ketuaIppnuOfficer?.nia || '23.07.05.2021.0002',
       period: compactActivePeriod || ketuaIppnuOfficer?.period || activeLeaderIppnu?.period || cleanPeriod,
@@ -913,8 +914,10 @@ export const PelindungPembinaDedicatedPage: React.FC<DedicatedPageProps> = ({
                   {/* Enlarged Portrait Photo on Top */}
                   {item.photo ? (
                     <img
+                      key={resolveImageUrl(item.photo, LOCAL_FALLBACK_IMAGES.avatarDefault)}
                       src={resolveImageUrl(item.photo, LOCAL_FALLBACK_IMAGES.avatarDefault)}
                       alt={item.fullName}
+                      referrerPolicy="no-referrer"
                       onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.avatarDefault)}
                       className="w-24 h-28 sm:w-32 sm:h-36 rounded-2xl object-cover object-top border-2 border-white shadow-sm shrink-0 mb-2.5 sm:mb-3"
                     />

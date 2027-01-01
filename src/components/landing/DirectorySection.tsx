@@ -12,6 +12,8 @@ import {
   isSafeFileUrl,
   matchesUnitScope,
   resolveImageUrl,
+  resolveMemberPhotoUrl,
+  resolveOfficerPhotoUrl,
   slugifyIdentifier,
 } from '../../utils/rbac';
 import { Officer, SpDocument, UnitOrganization } from '../../types';
@@ -248,32 +250,32 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
       ? unitOfficersList.find(
           (o) =>
             (o.fullName || '').trim().toLowerCase() === normLeader &&
-            (o.photoUrl || o.avatar)
+            Boolean(resolveOfficerPhotoUrl(o, ''))
         )
       : undefined;
-    if (offByName) return offByName.photoUrl || offByName.avatar || '';
+    if (offByName) return resolveOfficerPhotoUrl(offByName, '');
 
     const memByName = normLeader
       ? unitMembersList.find(
           (m) =>
             (m.fullName || '').trim().toLowerCase() === normLeader &&
-            Boolean(m.avatar)
+            Boolean(resolveMemberPhotoUrl(m, ''))
         )
       : undefined;
-    if (memByName) return memByName.avatar || '';
+    if (memByName) return resolveMemberPhotoUrl(memByName, '');
 
     const offByRole = unitOfficersList.find(
-      (o) => isPrimaryKetua(o.position) && (o.photoUrl || o.avatar)
+      (o) => isPrimaryKetua(o.position) && Boolean(resolveOfficerPhotoUrl(o, ''))
     );
-    if (offByRole) return offByRole.photoUrl || offByRole.avatar || '';
+    if (offByRole) return resolveOfficerPhotoUrl(offByRole, '');
 
     const memByRole = unitMembersList.find(
       (m) =>
         m.gender === targetGender &&
         isPrimaryKetua(m.position) &&
-        Boolean(m.avatar)
+        Boolean(resolveMemberPhotoUrl(m, ''))
     );
-    return memByRole?.avatar || '';
+    return memByRole ? resolveMemberPhotoUrl(memByRole, '') : '';
   };
 
   const orderedUnits = [...units]
@@ -909,23 +911,22 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
                       </h4>
                       {liveUnitOfficers.length > 0 ? (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          {liveUnitOfficers.map((off) => (
-                            <div
-                              key={off.id}
-                              className="p-2.5 rounded-xl glass-card flex items-center gap-2.5 text-xs"
-                            >
-                              <img
-                                src={resolveImageUrl(
-                                  off.photoUrl || off.avatar,
-                                  getOfficerFallbackAvatar(off.organization)
-                                )}
-                                alt={off.fullName}
-                                referrerPolicy="no-referrer"
-                                onError={(e) =>
-                                  handleImageError(e, getOfficerFallbackAvatar(off.organization))
-                                }
-                                className="w-9 h-9 rounded-lg object-cover object-top border border-white/80 shrink-0"
-                              />
+                          {liveUnitOfficers.map((off) => {
+                            const offFallback = getOfficerFallbackAvatar(off.organization);
+                            const offPhotoSrc = resolveOfficerPhotoUrl(off, offFallback);
+                            return (
+                              <div
+                                key={off.id}
+                                className="p-2.5 rounded-xl glass-card flex items-center gap-2.5 text-xs"
+                              >
+                                <img
+                                  key={offPhotoSrc}
+                                  src={offPhotoSrc}
+                                  alt={off.fullName}
+                                  referrerPolicy="no-referrer"
+                                  onError={(e) => handleImageError(e, offFallback)}
+                                  className="w-9 h-9 rounded-lg object-cover object-top border border-white/80 shrink-0"
+                                />
                               <div className="min-w-0">
                                 <div className="font-bold text-[#12211A] truncate">
                                   {off.fullName}
@@ -934,8 +935,9 @@ export const DirectorySection: React.FC<DirectorySectionProps> = ({
                                   {off.position} · {off.organization}
                                 </div>
                               </div>
-                            </div>
-                          ))}
+                              </div>
+                            );
+                          })}
                         </div>
                       ) : (
                         <div className="p-3.5 rounded-xl glass-tint border border-dashed border-[#0F6B43]/25 text-xs text-[#465950]">

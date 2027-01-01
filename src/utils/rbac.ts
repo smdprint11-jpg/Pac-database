@@ -477,9 +477,19 @@ export function isPlaceholderAvatarUrl(url?: string | null): boolean {
   );
 }
 
-export function extractGoogleDriveFileId(url?: string | null): string | null {
-  const trimmed = String(url || '').trim();
+const RAW_DRIVE_ID_REGEX = /^[a-zA-Z0-9_-]{18,}$/;
+
+export function extractGoogleDriveFileId(urlOrId?: string | null): string | null {
+  const trimmed = String(urlOrId || '').trim();
   if (!trimmed) return null;
+
+  if (
+    !/[/:.?\s]/.test(trimmed) &&
+    RAW_DRIVE_ID_REGEX.test(trimmed)
+  ) {
+    return trimmed;
+  }
+
   const isGoogleDriveHost =
     /(?:^|\/\/)(?:drive|docs)\.google\.com\//i.test(trimmed) ||
     /(?:^|\/\/)lh\d+\.googleusercontent\.com\//i.test(trimmed);
@@ -497,14 +507,25 @@ export function extractGoogleDriveFileId(url?: string | null): string | null {
   return null;
 }
 
-export function normalizeGoogleDriveImageUrl(url?: string | null): string {
-  const trimmed = String(url || '').trim();
+export function normalizeDriveImageUrl(urlOrId?: string | null): string {
+  const trimmed = String(urlOrId || '').trim();
   if (!trimmed) return '';
+  if (/^(?:javascript|vbscript):/i.test(trimmed)) return '';
+  if (trimmed.startsWith('data:image/') || (trimmed.startsWith('/') && !trimmed.startsWith('//'))) {
+    return trimmed;
+  }
   const fileId = extractGoogleDriveFileId(trimmed);
   if (fileId) {
     return `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}`;
   }
-  return trimmed;
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return '';
+}
+
+export function normalizeGoogleDriveImageUrl(url?: string | null): string {
+  return normalizeDriveImageUrl(url);
 }
 
 export function resolveImageUrl(
@@ -514,12 +535,69 @@ export function resolveImageUrl(
   const trimmed = String(url || '').trim();
   if (!trimmed) return fallback;
   if (trimmed.includes('images.unsplash.com')) return fallback;
-  if (trimmed.startsWith('data:image/') || (trimmed.startsWith('/') && !trimmed.startsWith('//'))) {
-    return trimmed;
+  const normalized = normalizeDriveImageUrl(trimmed);
+  return normalized || fallback;
+}
+
+const PHOTO_URL_ALIAS_KEYS = [
+  'photoUrl',
+  'foto_url',
+  'foto',
+  'avatar',
+  'drivePhotoUrl',
+  'image',
+  'photoViewUrl',
+  'photo_url',
+  'photo_view_url',
+  'avatarViewUrl',
+] as const;
+
+const MEMBER_PHOTO_URL_ALIAS_KEYS = [
+  'avatar',
+  'avatarViewUrl',
+  'photoUrl',
+  'foto_url',
+  'foto',
+  'drivePhotoUrl',
+  'image',
+  'photo_url',
+  'photoViewUrl',
+  'photo_view_url',
+] as const;
+
+const PHOTO_FILE_ID_ALIAS_KEYS = [
+  'photoFileId',
+  'photo_file_id',
+  'avatarFileId',
+  'avatar_file_id',
+  'driveFileId',
+  'drive_file_id',
+] as const;
+
+function resolvePhotoFromRecord(
+  record: Record<string, any> | null | undefined,
+  urlKeys: readonly string[],
+  idKeys: readonly string[],
+  fallback: string
+): string {
+  if (!record) return fallback;
+
+  for (const key of urlKeys) {
+    const raw = String(record[key] || '').trim();
+    if (!raw || isPlaceholderAvatarUrl(raw)) continue;
+    const resolved = normalizeDriveImageUrl(raw);
+    if (resolved && !isPlaceholderAvatarUrl(resolved)) {
+      return resolved;
+    }
   }
-  if (/^https?:\/\//i.test(trimmed)) {
-    return normalizeGoogleDriveImageUrl(trimmed);
+
+  for (const key of idKeys) {
+    const rawId = String(record[key] || '').trim();
+    if (!rawId) continue;
+    const resolved = normalizeDriveImageUrl(rawId);
+    if (resolved) return resolved;
   }
+
   return fallback;
 }
 
@@ -529,31 +607,33 @@ export function resolveOfficerPhotoUrl(
 ): string {
   const safeFallback =
     fallback !== undefined ? fallback : getOfficerFallbackAvatar(officer?.organization);
-  if (!officer) return safeFallback;
+  return resolvePhotoFromRecord(
+    officer,
+    PHOTO_URL_ALIAS_KEYS,
+    PHOTO_FILE_ID_ALIAS_KEYS,
+    safeFallback
+  );
+}
 
-  const candidates = [
-    officer.photoUrl,
-    officer.avatar,
-    officer.photoViewUrl,
-    officer.photo_url,
-    officer.photo_view_url,
-  ]
-    .map((v) => String(v || '').trim())
-    .filter(Boolean);
-
-  for (const raw of candidates) {
-    if (!isPlaceholderAvatarUrl(raw)) {
-      const resolved = resolveImageUrl(raw, '');
-      if (resolved) return resolved;
-    }
-  }
-
-  const rawFileId = String(officer.photoFileId || officer.photo_file_id || '').trim();
-  if (rawFileId) {
-    return `https://lh3.googleusercontent.com/d/${encodeURIComponent(rawFileId)}`;
-  }
-
-  return safeFallback;
+export function resolveMemberPhotoUrl(
+  member?: Partial<{ avatar: string; avatarViewUrl?: string; avatarFileId?: string; gender?: string }> & Record<string, any> | null,
+  fallback?: string
+): string {
+  const defaultFallback = getOfficerFallbackAvatar(member?.gender === 'P' ? 'IPPNU' : 'IPNU');
+  const safeFallback = fallback !== undefined ? fallback : defaultFallback;
+  return resolvePhotoFromRecord(
+    member,
+    MEMBER_PHOTO_URL_ALIAS_KEYS,
+    [
+      'avatarFileId',
+      'avatar_file_id',
+      'photoFileId',
+      'photo_file_id',
+      'driveFileId',
+      'drive_file_id',
+    ],
+    safeFallback
+  );
 }
 
 export function mergeOfficerPreferRealPhoto(
@@ -610,7 +690,7 @@ export function handleImageError(
     }
     if (triedStep !== 'thumb' && !/drive\.google\.com\/thumbnail\?/i.test(currentSrc)) {
       img.dataset.driveFallbackStep = 'thumb';
-      img.src = `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveFileId)}&sz=w800`;
+      img.src = `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveFileId)}&sz=w1000`;
       return;
     }
   }

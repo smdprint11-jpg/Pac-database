@@ -13,7 +13,9 @@ import {
   isBranchRole,
   isSafeFileUrl,
   LOCAL_FALLBACK_IMAGES,
+  normalizeDriveImageUrl,
   resolveImageUrl,
+  resolveOfficerPhotoUrl,
   slugifyIdentifier,
 } from '../../utils/rbac';
 import {
@@ -302,7 +304,7 @@ export const PacOfficersView: React.FC = () => {
       unitName: officer.unitName || '',
       phone: officer.phone || '',
       email: officer.email || '',
-      photoUrl: officer.photoUrl || officer.avatar || '',
+      photoUrl: resolveOfficerPhotoUrl(officer, ''),
       photoFileId: officer.photoFileId || '',
       photoViewUrl: officer.photoViewUrl || '',
       period: officer.period || settings.period || '2026 - 2028',
@@ -476,7 +478,8 @@ export const PacOfficersView: React.FC = () => {
         youtube: normalizeSocialUrl('youtube', formData.socialLinks.youtube),
         tiktok: normalizeSocialUrl('tiktok', formData.socialLinks.tiktok),
       },
-      avatar: formData.photoUrl,
+      photoUrl: normalizeDriveImageUrl(formData.photoUrl) || formData.photoUrl,
+      avatar: normalizeDriveImageUrl(formData.photoUrl) || formData.photoUrl,
       photoFileId: formData.photoFileId || undefined,
       photoViewUrl: formData.photoViewUrl || undefined,
       description: formData.bio,
@@ -668,22 +671,21 @@ export const PacOfficersView: React.FC = () => {
             <tbody className="divide-y divide-slate-100">
               {filteredOfficers.map((officer, idx) => {
                 const isIpnu = officer.organization === 'IPNU';
-                const photoSrc = officer.photoUrl || officer.avatar;
+                const officerFallback = getOfficerFallbackAvatar(officer.organization);
+                const photoSrc = resolveOfficerPhotoUrl(officer, officerFallback);
                 return (
                   <tr key={officer.id} className="hover:bg-slate-50/80 transition">
                     <td className="py-3 px-4 text-center text-slate-400 font-mono">{idx + 1}</td>
                     <td className="py-3 px-4">
                       <div className="font-bold text-slate-900 flex items-center gap-2.5">
                         <img
-                          src={resolveImageUrl(
-                            photoSrc,
-                            getOfficerFallbackAvatar(officer.organization)
-                          )}
+                          key={photoSrc}
+                          src={photoSrc}
                           alt={officer.fullName}
                           loading="lazy"
                           decoding="async"
                           referrerPolicy="no-referrer"
-                          onError={(e) => handleImageError(e, getOfficerFallbackAvatar(officer.organization))}
+                          onError={(e) => handleImageError(e, officerFallback)}
                           className="w-8 h-8 rounded-full object-cover border border-emerald-200 shrink-0"
                         />
                         <div>
@@ -1094,6 +1096,7 @@ export const PacOfficersView: React.FC = () => {
                 {formData.photoUrl ? (
                   <>
                     <img
+                      key={normalizeDriveImageUrl(formData.photoUrl) || formData.photoUrl}
                       src={resolveImageUrl(formData.photoUrl, getOfficerFallbackAvatar(formData.organization))}
                       alt="Pratinjau"
                       referrerPolicy="no-referrer"

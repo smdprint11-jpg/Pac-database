@@ -39,7 +39,10 @@ import {
   handleImageError,
   LOCAL_FALLBACK_IMAGES,
   matchesUnitScope,
+  normalizeDriveImageUrl,
   resolveImageUrl,
+  resolveMemberPhotoUrl,
+  resolveOfficerPhotoUrl,
 } from '../../utils/rbac';
 import { uploadMediaFile } from '../../lib/mediaUpload';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
@@ -118,41 +121,41 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
       ? unitMembers.find(
           (m) =>
             normalizeLeaderName(m.fullName) === normTarget &&
-            Boolean(m.avatar)
+            Boolean(resolveMemberPhotoUrl(m, ''))
         )
       : undefined;
-    if (memberByName) return memberByName.avatar || '';
+    if (memberByName) return resolveMemberPhotoUrl(memberByName, '');
 
     const officerByName = normTarget
       ? unitOfficers.find(
           (o) =>
             o.organization === org &&
             normalizeLeaderName(o.fullName) === normTarget &&
-            (o.photoUrl || o.avatar)
+            Boolean(resolveOfficerPhotoUrl(o, ''))
         )
       : undefined;
-    if (officerByName) return officerByName.photoUrl || officerByName.avatar || '';
+    if (officerByName) return resolveOfficerPhotoUrl(officerByName, '');
 
     const memberByRole = unitMembers.find(
       (m) =>
         m.gender === targetGender &&
         isPrimaryKetuaPosition(m.position) &&
-        Boolean(m.avatar)
+        Boolean(resolveMemberPhotoUrl(m, ''))
     );
-    if (memberByRole) return memberByRole.avatar || '';
+    if (memberByRole) return resolveMemberPhotoUrl(memberByRole, '');
 
     const officerByRole = unitOfficers.find(
       (o) =>
         o.organization === org &&
         isPrimaryKetuaPosition(o.position) &&
-        (o.photoUrl || o.avatar)
+        Boolean(resolveOfficerPhotoUrl(o, ''))
     );
-    return officerByRole?.photoUrl || officerByRole?.avatar || '';
+    return officerByRole ? resolveOfficerPhotoUrl(officerByRole, '') : '';
   };
 
   const ketuaIpnuPhoto = resolveLeaderPhoto('IPNU', unit.leaderIpnu);
   const ketuaIppnuPhoto = resolveLeaderPhoto('IPPNU', unit.leaderIppnu);
-  const membersWithPhotos = unitMembers.filter((m) => Boolean(m.avatar));
+  const membersWithPhotos = unitMembers.filter((m) => Boolean(resolveMemberPhotoUrl(m, '')));
 
   const ratios = computeProportionalRatios({
     leaderIpnu: unit.leaderIpnu,
@@ -226,7 +229,7 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
       tiktok: normalizeSocialUrl('tiktok', profileForm.socialLinks.tiktok),
     };
     updateUnit(unit.id, {
-      logo: profileForm.logo.trim(),
+      logo: normalizeDriveImageUrl(profileForm.logo.trim()) || profileForm.logo.trim(),
       villageOrSchool: profileForm.villageOrSchool.trim() || unit.villageOrSchool,
       address: profileForm.address.trim(),
       phoneLeader: profileForm.phoneLeader.trim(),
@@ -519,6 +522,7 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
                 <div className="p-2.5 sm:p-3 rounded-xl glass-card flex items-center gap-2.5">
                   <img
+                    key={ketuaIpnuPhoto || 'fallback-ipnu'}
                     src={resolveImageUrl(ketuaIpnuPhoto, getOfficerFallbackAvatar('IPNU'))}
                     alt={unit.leaderIpnu || 'Ketua IPNU'}
                     referrerPolicy="no-referrer"
@@ -534,6 +538,7 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
                 </div>
                 <div className="p-2.5 sm:p-3 rounded-xl glass-card flex items-center gap-2.5">
                   <img
+                    key={ketuaIppnuPhoto || 'fallback-ippnu'}
                     src={resolveImageUrl(ketuaIppnuPhoto, getOfficerFallbackAvatar('IPPNU'))}
                     alt={unit.leaderIppnu || 'Ketua IPPNU'}
                     referrerPolicy="no-referrer"
@@ -671,6 +676,7 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
                       .map((member) => {
                         const memberOrg = member.gender === 'P' ? 'IPPNU' : 'IPNU';
                         const fallback = getOfficerFallbackAvatar(memberOrg);
+                        const memberPhotoSrc = resolveMemberPhotoUrl(member, fallback);
                         return (
                           <button
                             key={member.id}
@@ -680,7 +686,8 @@ export const BranchOverview: React.FC<BranchOverviewProps> = ({ onNavigateTab })
                             className="flex flex-col items-center gap-1 shrink-0 w-12 group cursor-pointer"
                           >
                             <img
-                              src={resolveImageUrl(member.avatar, fallback)}
+                              key={memberPhotoSrc}
+                              src={memberPhotoSrc}
                               alt={member.fullName}
                               referrerPolicy="no-referrer"
                               onError={(e) => handleImageError(e, fallback)}

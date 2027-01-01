@@ -52,8 +52,10 @@ import {
   isSuperAdmin,
   isUserReadOnly,
   matchesUnitScope,
+  normalizeDriveImageUrl,
   normalizeUnitType,
   resolveImageUrl,
+  resolveMemberPhotoUrl,
   resolveOfficerPhotoUrl,
   sortByDisplayOrder,
 } from '../utils/rbac';
@@ -596,9 +598,21 @@ function normalizeUnit(u: UnitOrganization): UnitOrganization {
     name: u.name || initialMatch?.name,
     villageOrSchool: u.villageOrSchool || initialMatch?.villageOrSchool,
   });
+  const rawLogo =
+    u.logo ||
+    (u as any).logoUrl ||
+    (u as any).foto_url ||
+    (u as any).foto ||
+    (u as any).photoUrl ||
+    (u as any).drivePhotoUrl ||
+    (u as any).image ||
+    (u as any).avatar ||
+    '';
+  const normalizedLogo = normalizeDriveImageUrl(rawLogo);
   return {
     ...u,
     type,
+    logo: normalizedLogo || undefined,
     name: u.name || initialMatch?.name || '',
     villageOrSchool: u.villageOrSchool || initialMatch?.villageOrSchool || '',
     leaderIpnu: u.leaderIpnu ?? '',
@@ -622,17 +636,9 @@ function normalizeOfficer(o: Officer): Officer {
     position: o.position || initialMatch?.position,
     gender: o.gender || initialMatch?.gender,
   });
-  const fallback = getOfficerFallbackAvatar(normalizedOrg);
   const resolvedCandidate = resolveOfficerPhotoUrl(o, '');
-  const initialCandidate = initialMatch ? resolveOfficerPhotoUrl(initialMatch, '') : '';
-  const photo = !isPlaceholderAvatarUrl(resolvedCandidate)
-    ? resolvedCandidate
-    : !isPlaceholderAvatarUrl(initialCandidate)
-    ? initialCandidate
-    : !o.unitId
-    ? fallback
-    : '';
-  const bioText = o.bio || o.description || initialMatch?.bio || '';
+  const photo = !isPlaceholderAvatarUrl(resolvedCandidate) ? resolvedCandidate : '';
+  const bioText = o.bio || o.description || '';
   const order = o.orderIndex ?? o.displayOrder ?? initialMatch?.orderIndex ?? 1;
   return {
     ...o,
@@ -659,8 +665,10 @@ function isMainKetuaPosition(pos?: string | null): boolean {
 
 function normalizeMember(m: Member): Member {
   const occ = m.occupation || m.schoolOrOccupation || '';
+  const normalizedAvatar = resolveMemberPhotoUrl(m, '');
   return {
     ...m,
+    avatar: normalizedAvatar && !isPlaceholderAvatarUrl(normalizedAvatar) ? normalizedAvatar : '',
     occupation: occ,
     schoolOrOccupation: occ,
     position: m.position || 'Anggota',
@@ -1427,39 +1435,49 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             updatedAt: nextUpdatedAt,
           });
         } else {
-          // Seed initial collections to KV/D1 backend on first run
-          const seedRes = await fetch('/api/state', {
-            method: 'POST',
-            credentials: 'include',
-            headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-            body: JSON.stringify({
-              collections: {
-                settings: INITIAL_SETTINGS,
-                slides: INITIAL_SLIDES,
-                units: INITIAL_UNITS,
-                officers: INITIAL_OFFICERS.map(normalizeOfficer),
-                members: INITIAL_MEMBERS.map(normalizeMember),
-                supervisors: INITIAL_SUPERVISORS.map(normalizeSupervisor),
-                alumni: INITIAL_ALUMNI.map(normalizeAlumni),
-                spDocs: INITIAL_SP_DOCUMENTS,
-                activities: INITIAL_ACTIVITIES.map(normalizeActivity),
-                users: INITIAL_USERS,
-                logs: INITIAL_LOGS,
-                notifications: INITIAL_NOTIFICATIONS,
-                weights: DEFAULT_WEIGHTS,
-              },
-            }),
-          });
-          if (seedRes.ok) {
-            const seedBody = await seedRes.json().catch(() => ({}));
-            const seedVer = String(
-              seedBody?.version || seedRes.headers.get('X-State-Version') || ''
-            ).trim();
-            if (seedVer) commitVersion(seedVer);
-            hasRemoteLoadedRef.current = true;
-            setSyncStatus('synced');
-            setLastSyncedAt(new Date().toISOString());
+          // Guard anti-overwrite: hanya izinkan seed jika admin login & server benar-benar kosong (bukan respon parsial/redeploy)
+          const serverExplicitlyEmpty =
+            payload?.empty === true ||
+            (Object.keys(cols).length === 0 && (!remoteVer || remoteVer === '0'));
+          if (hasRestoredUser && isAdminRole(currentUserRef.current) && serverExplicitlyEmpty) {
+            const seedRes = await fetch('/api/state', {
+              method: 'POST',
+              credentials: 'include',
+              headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+              body: JSON.stringify({
+                isSeed: true,
+                collections: {
+                  settings: INITIAL_SETTINGS,
+                  slides: INITIAL_SLIDES,
+                  units: INITIAL_UNITS,
+                  officers: INITIAL_OFFICERS.map(normalizeOfficer),
+                  members: INITIAL_MEMBERS.map(normalizeMember),
+                  supervisors: INITIAL_SUPERVISORS.map(normalizeSupervisor),
+                  alumni: INITIAL_ALUMNI.map(normalizeAlumni),
+                  spDocs: INITIAL_SP_DOCUMENTS,
+                  activities: INITIAL_ACTIVITIES.map(normalizeActivity),
+                  users: INITIAL_USERS,
+                  logs: INITIAL_LOGS,
+                  notifications: INITIAL_NOTIFICATIONS,
+                  weights: DEFAULT_WEIGHTS,
+                },
+              }),
+            });
+            if (seedRes.ok) {
+              const seedBody = await seedRes.json().catch(() => ({}));
+              const seedVer = String(
+                seedBody?.version || seedRes.headers.get('X-State-Version') || ''
+              ).trim();
+              if (seedVer) commitVersion(seedVer);
+              hasRemoteLoadedRef.current = true;
+              setSyncStatus('synced');
+              setLastSyncedAt(new Date().toISOString());
+            } else {
+              hasRemoteLoadedRef.current = false;
+              setSyncStatus('error');
+            }
           } else {
+            // Jangan timpa database server dengan data seed/default
             hasRemoteLoadedRef.current = false;
             setSyncStatus('error');
           }

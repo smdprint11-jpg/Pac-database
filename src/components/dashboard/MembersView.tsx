@@ -9,7 +9,9 @@ import {
   handleImageError,
   isBranchRole,
   LOCAL_FALLBACK_IMAGES,
+  normalizeDriveImageUrl,
   resolveImageUrl,
+  resolveMemberPhotoUrl,
 } from '../../utils/rbac';
 import {
   formatFileSize,
@@ -317,7 +319,7 @@ export const MembersView: React.FC = () => {
       lastKaderisasi: m.lastKaderisasi || 'MAKESTA',
       kaderisasiYear: m.kaderisasiYear || String(m.joinYear || new Date().getFullYear()),
       joinYear: Number(m.kaderisasiYear) || m.joinYear || new Date().getFullYear(),
-      avatar: m.avatar || '',
+      avatar: resolveMemberPhotoUrl(m, ''),
       avatarFileId: m.avatarFileId || '',
       avatarViewUrl: m.avatarViewUrl || '',
       documents: Array.isArray(m.documents) ? m.documents : [],
@@ -355,7 +357,7 @@ export const MembersView: React.FC = () => {
         lastKaderisasi: formData.lastKaderisasi,
         kaderisasiYear: cleanYear,
         membershipStatus: formData.membershipStatus,
-        avatar: formData.avatar,
+        avatar: normalizeDriveImageUrl(formData.avatar) || formData.avatar,
         avatarFileId: formData.avatarFileId || undefined,
         avatarViewUrl: formData.avatarViewUrl || undefined,
         documents: formData.documents,
@@ -378,7 +380,7 @@ export const MembersView: React.FC = () => {
         lastKaderisasi: formData.lastKaderisasi,
         kaderisasiYear: cleanYear,
         membershipStatus: formData.membershipStatus,
-        avatar: formData.avatar,
+        avatar: normalizeDriveImageUrl(formData.avatar) || formData.avatar,
         avatarFileId: formData.avatarFileId || undefined,
         avatarViewUrl: formData.avatarViewUrl || undefined,
         documents: formData.documents,
@@ -582,29 +584,26 @@ export const MembersView: React.FC = () => {
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-3">
-                          {member.avatar ? (
-                            <img
-                              src={resolveImageUrl(
-                                member.avatar,
-                                getOfficerFallbackAvatar(isIpnu ? 'IPNU' : 'IPPNU')
-                              )}
-                              alt={member.fullName}
-                              loading="lazy"
-                              decoding="async"
-                              referrerPolicy="no-referrer"
-                              onError={(e) =>
-                                handleImageError(
-                                  e,
-                                  getOfficerFallbackAvatar(isIpnu ? 'IPNU' : 'IPPNU')
-                                )
-                              }
-                              className="w-9 h-9 rounded-full object-cover object-top border border-slate-200 shadow-2xs shrink-0"
-                            />
-                          ) : (
-                            <div className="w-9 h-9 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-500 font-bold text-xs shrink-0">
-                              {member.fullName.charAt(0)}
-                            </div>
-                          )}
+                          {(() => {
+                            const memberFallback = getOfficerFallbackAvatar(isIpnu ? 'IPNU' : 'IPPNU');
+                            const memberPhotoSrc = resolveMemberPhotoUrl(member, '');
+                            return memberPhotoSrc ? (
+                              <img
+                                key={memberPhotoSrc}
+                                src={memberPhotoSrc}
+                                alt={member.fullName}
+                                loading="lazy"
+                                decoding="async"
+                                referrerPolicy="no-referrer"
+                                onError={(e) => handleImageError(e, memberFallback)}
+                                className="w-9 h-9 rounded-full object-cover object-top border border-slate-200 shadow-2xs shrink-0"
+                              />
+                            ) : (
+                              <div className="w-9 h-9 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-500 font-bold text-xs shrink-0">
+                                {member.fullName.charAt(0)}
+                              </div>
+                            );
+                          })()}
                           <div>
                             <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
                               <span>{member.fullName}</span>
@@ -723,6 +722,7 @@ export const MembersView: React.FC = () => {
               {formData.avatar ? (
                 <div className="relative group w-20 h-24 rounded-xl overflow-hidden border-2 border-emerald-500 shadow-sm shrink-0 bg-slate-100">
                   <img
+                    key={normalizeDriveImageUrl(formData.avatar) || formData.avatar}
                     src={resolveImageUrl(
                       formData.avatar,
                       getOfficerFallbackAvatar(formData.gender === 'L' ? 'IPNU' : 'IPPNU')
@@ -1291,27 +1291,24 @@ export const MembersView: React.FC = () => {
               {/* Card Body */}
               <div className="flex items-center gap-4 py-2">
                 <div className="w-20 h-24 rounded-xl overflow-hidden bg-white/10 border border-white/30 shrink-0 shadow-inner flex items-center justify-center">
-                  {selectedMember.avatar ? (
-                    <img
-                      src={resolveImageUrl(
-                        selectedMember.avatar,
-                        getOfficerFallbackAvatar(selectedMember.gender === 'L' ? 'IPNU' : 'IPPNU')
-                      )}
-                      alt={selectedMember.fullName}
-                      referrerPolicy="no-referrer"
-                      onError={(e) =>
-                        handleImageError(
-                          e,
-                          getOfficerFallbackAvatar(selectedMember.gender === 'L' ? 'IPNU' : 'IPPNU')
-                        )
-                      }
-                      className="w-full h-full object-cover object-top"
-                    />
-                  ) : (
-                    <div className="text-white/60 font-bold text-2xl">
-                      {selectedMember.fullName.charAt(0)}
-                    </div>
-                  )}
+                  {(() => {
+                    const ktaFallback = getOfficerFallbackAvatar(selectedMember.gender === 'L' ? 'IPNU' : 'IPPNU');
+                    const ktaPhotoSrc = resolveMemberPhotoUrl(selectedMember, '');
+                    return ktaPhotoSrc ? (
+                      <img
+                        key={ktaPhotoSrc}
+                        src={ktaPhotoSrc}
+                        alt={selectedMember.fullName}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => handleImageError(e, ktaFallback)}
+                        className="w-full h-full object-cover object-top"
+                      />
+                    ) : (
+                      <div className="text-white/60 font-bold text-2xl">
+                        {selectedMember.fullName.charAt(0)}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="space-y-1 text-xs leading-tight">

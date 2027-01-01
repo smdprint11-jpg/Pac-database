@@ -1853,11 +1853,196 @@ function mergeArrayById(existingList, incomingList, normalizer) {
   return [...order.map((id) => byId.get(id)).filter(Boolean), ...extras];
 }
 
+function isPlaceholderPhotoUrl(url) {
+  const low = String(url || "").trim().toLowerCase();
+  if (!low) return true;
+  return (
+    low.includes("/images/avatar-ipnu.svg") ||
+    low.includes("/images/avatar-ippnu.svg") ||
+    low.includes("/images/avatar-default.svg") ||
+    low.includes("images.unsplash.com")
+  );
+}
+
+function extractGoogleDriveFileId(urlOrId) {
+  const trimmed = String(urlOrId || "").trim();
+  if (!trimmed) return null;
+  if (!/[/:.?\s]/.test(trimmed) && /^[a-zA-Z0-9_-]{18,}$/.test(trimmed)) {
+    return trimmed;
+  }
+  const isDriveHost =
+    /(?:^|\/\/)(?:drive|docs)\.google\.com\//i.test(trimmed) ||
+    /(?:^|\/\/)lh\d+\.googleusercontent\.com\//i.test(trimmed);
+  if (!isDriveHost) return null;
+  const patterns = [
+    /\/file\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]{10,})/,
+    /\/d\/([a-zA-Z0-9_-]{10,})(?:[/?#=]|$)/,
+    /[?&]id=([a-zA-Z0-9_-]{10,})/,
+  ];
+  for (const pat of patterns) {
+    const m = trimmed.match(pat);
+    if (m && m[1]) return m[1];
+  }
+  return null;
+}
+
+function normalizeDriveImageUrl(urlOrId) {
+  const trimmed = String(urlOrId || "").trim();
+  if (!trimmed) return "";
+  if (/^(?:javascript|vbscript):/i.test(trimmed)) return "";
+  if (trimmed.startsWith("data:image/") || (trimmed.startsWith("/") && !trimmed.startsWith("//"))) {
+    return trimmed;
+  }
+  const fileId = extractGoogleDriveFileId(trimmed);
+  if (fileId) {
+    return `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}`;
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return "";
+}
+
+function resolvePhotoAlias(record, isMember = false) {
+  if (!record || typeof record !== "object") return "";
+  const urlKeys = isMember
+    ? [
+        "avatar",
+        "avatarViewUrl",
+        "photoUrl",
+        "foto_url",
+        "foto",
+        "drivePhotoUrl",
+        "image",
+        "photo_url",
+        "photoViewUrl",
+        "photo_view_url",
+      ]
+    : [
+        "photoUrl",
+        "foto_url",
+        "foto",
+        "avatar",
+        "drivePhotoUrl",
+        "image",
+        "photoViewUrl",
+        "photo_url",
+        "photo_view_url",
+        "avatarViewUrl",
+      ];
+  for (const k of urlKeys) {
+    const raw = String(record[k] || "").trim();
+    if (!raw || isPlaceholderPhotoUrl(raw)) continue;
+    const normalized = normalizeDriveImageUrl(raw);
+    if (normalized && !isPlaceholderPhotoUrl(normalized)) return normalized;
+  }
+  const idKeys = isMember
+    ? ["avatarFileId", "avatar_file_id", "photoFileId", "photo_file_id", "driveFileId", "drive_file_id"]
+    : ["photoFileId", "photo_file_id", "avatarFileId", "avatar_file_id", "driveFileId", "drive_file_id"];
+  for (const k of idKeys) {
+    const rawId = String(record[k] || "").trim();
+    if (!rawId) continue;
+    const normalized = normalizeDriveImageUrl(rawId);
+    if (normalized) return normalized;
+  }
+  return "";
+}
+
+function resolveUnitLogoAlias(record) {
+  if (!record || typeof record !== "object") return "";
+  const keys = ["logo", "logoUrl", "foto_url", "foto", "photoUrl", "drivePhotoUrl", "image", "avatar"];
+  for (const k of keys) {
+    const raw = String(record[k] || "").trim();
+    if (!raw || isPlaceholderPhotoUrl(raw)) continue;
+    const normalized = normalizeDriveImageUrl(raw);
+    if (normalized && !isPlaceholderPhotoUrl(normalized)) return normalized;
+  }
+  return "";
+}
+
+function normalizeRecordPhotos(key, record) {
+  if (!record || typeof record !== "object") return record;
+  if (key === "officers") {
+    const resolved = resolvePhotoAlias(record, false);
+    if (!resolved) {
+      return {
+        ...record,
+        photoUrl: isPlaceholderPhotoUrl(record.photoUrl) ? "" : record.photoUrl,
+        avatar: isPlaceholderPhotoUrl(record.avatar) ? "" : record.avatar,
+      };
+    }
+    return {
+      ...record,
+      photoUrl: resolved,
+      avatar: resolved,
+    };
+  }
+  if (key === "members") {
+    const resolved = resolvePhotoAlias(record, true);
+    if (!resolved) return record;
+    return {
+      ...record,
+      avatar: resolved,
+    };
+  }
+  if (key === "units") {
+    const resolvedLogo = resolveUnitLogoAlias(record);
+    if (!resolvedLogo) return record;
+    return {
+      ...record,
+      logo: resolvedLogo,
+    };
+  }
+  return record;
+}
+
+function mergeRecordPreserveRealPhoto(key, item, prev) {
+  const merged = { ...(prev || {}), ...item };
+  if (key === "officers" || key === "members") {
+    const isMember = key === "members";
+    const incomingPhoto = resolvePhotoAlias(item, isMember);
+    const prevPhoto = resolvePhotoAlias(prev, isMember);
+    const explicitlyCleared = item?.clearPhoto === true;
+    delete merged.clearPhoto;
+    if (incomingPhoto) {
+      if (key === "officers") {
+        merged.photoUrl = incomingPhoto;
+        merged.avatar = incomingPhoto;
+      } else {
+        merged.avatar = incomingPhoto;
+      }
+    } else if (!explicitlyCleared && prevPhoto) {
+      if (key === "officers") {
+        merged.photoUrl = prevPhoto;
+        merged.avatar = prevPhoto;
+        if (!merged.photoFileId && prev?.photoFileId) merged.photoFileId = prev.photoFileId;
+        if (!merged.photoViewUrl && prev?.photoViewUrl) merged.photoViewUrl = prev.photoViewUrl;
+      } else {
+        merged.avatar = prevPhoto;
+        if (!merged.avatarFileId && prev?.avatarFileId) merged.avatarFileId = prev.avatarFileId;
+        if (!merged.avatarViewUrl && prev?.avatarViewUrl) merged.avatarViewUrl = prev.avatarViewUrl;
+      }
+    }
+  } else if (key === "units") {
+    const incomingLogo = resolveUnitLogoAlias(item);
+    const prevLogo = resolveUnitLogoAlias(prev);
+    const explicitlyCleared = item?.clearLogo === true;
+    delete merged.clearLogo;
+    if (incomingLogo) {
+      merged.logo = incomingLogo;
+    } else if (!explicitlyCleared && prevLogo) {
+      merged.logo = prevLogo;
+    }
+  }
+  return normalizeRecordPhotos(key, merged);
+}
+
 function mergeBranchScopedCollection(key, existing, incoming, session, method, options = {}) {
   const prevArr = Array.isArray(existing) ? existing : [];
   const nextArr = Array.isArray(incoming) ? incoming : [];
   const admin = isAdmin(session);
   const isPatch = method === "PATCH";
+  const isPhotoCollection = key === "officers" || key === "members" || key === "units";
 
   if (admin) {
     if (key === "spDocs") {
@@ -1882,10 +2067,26 @@ function mergeBranchScopedCollection(key, existing, incoming, session, method, o
     }
 
     if (isPatch) {
-      return mergeArrayById(prevArr, nextArr);
+      return mergeArrayById(
+        prevArr,
+        nextArr,
+        isPhotoCollection ? (item, prev) => mergeRecordPreserveRealPhoto(key, item, prev) : undefined
+      );
     }
     if (nextArr.length === 0 && prevArr.length > 0 && !options.allowEmpty) {
       return prevArr;
+    }
+    if (isPhotoCollection) {
+      const prevById = new Map();
+      for (const p of prevArr) {
+        if (p && p.id) prevById.set(String(p.id), p);
+      }
+      return nextArr
+        .filter((item) => item && typeof item === "object")
+        .map((item) => {
+          const prev = item.id ? prevById.get(String(item.id)) || null : null;
+          return mergeRecordPreserveRealPhoto(key, item, prev);
+        });
     }
     return nextArr;
   }
@@ -1914,7 +2115,7 @@ function mergeBranchScopedCollection(key, existing, incoming, session, method, o
       if (key === "spDocs") {
         return normalizeSpDocRecord(item, prev, { isAdmin: false, forceScopeId: scopeId });
       }
-      return {
+      const baseMerged = {
         ...(prev || {}),
         ...item,
         ...(key === "units" && prev?.name ? { name: prev.name } : {}),
@@ -1928,6 +2129,9 @@ function mergeBranchScopedCollection(key, existing, incoming, session, method, o
         unitId: item.unitId || scopeId,
         targetUnitId: item.targetUnitId || scopeId,
       };
+      return isPhotoCollection
+        ? mergeRecordPreserveRealPhoto(key, baseMerged, prev)
+        : baseMerged;
     });
 
   if (isPatch) {
@@ -2234,19 +2438,20 @@ async function buildStatePayload(env, session, preloadedTombstones = null) {
           key,
           filtered.map((u) => {
             if (!u || typeof u !== "object") return u;
-            const t = String(u.type || "").trim().toUpperCase();
-            if (t === "RANTING" || t === "KOMISARIAT") return u;
-            const idLow = String(u.id || "").trim().toLowerCase();
-            const nameLow = `${u.name || ""} ${u.villageOrSchool || ""}`.toLowerCase();
+            const normalizedUnit = normalizeRecordPhotos("units", u);
+            const t = String(normalizedUnit.type || "").trim().toUpperCase();
+            if (t === "RANTING" || t === "KOMISARIAT") return normalizedUnit;
+            const idLow = String(normalizedUnit.id || "").trim().toLowerCase();
+            const nameLow = `${normalizedUnit.name || ""} ${normalizedUnit.villageOrSchool || ""}`.toLowerCase();
             const inferred =
               t === "PK" ||
               t.includes("KOMISARIAT") ||
               idLow.startsWith("pk-") ||
-              /^pk[\s.-]/i.test(String(u.name || "").trim()) ||
+              /^pk[\s.-]/i.test(String(normalizedUnit.name || "").trim()) ||
               /\b(komisariat|smk|sma|ma\s|mts|smp|sekolah|madrasah|pesantren|ponpes)\b/i.test(nameLow)
                 ? "KOMISARIAT"
                 : "RANTING";
-            return { ...u, type: inferred };
+            return { ...normalizedUnit, type: inferred };
           }),
         ];
       }
@@ -2255,18 +2460,25 @@ async function buildStatePayload(env, session, preloadedTombstones = null) {
           key,
           filtered.map((o) => {
             if (!o || typeof o !== "object") return o;
-            const orgRaw = String(o.organization || "").trim().toUpperCase();
-            if (orgRaw === "IPNU" || orgRaw === "IPPNU") return o;
-            const pos = String(o.position || "");
+            const normalizedOff = normalizeRecordPhotos("officers", o);
+            const orgRaw = String(normalizedOff.organization || "").trim().toUpperCase();
+            if (orgRaw === "IPNU" || orgRaw === "IPPNU") return normalizedOff;
+            const pos = String(normalizedOff.position || "");
             const inferredOrg = /\bippnu\b/i.test(pos)
               ? "IPPNU"
               : /\bipnu\b/i.test(pos)
               ? "IPNU"
-              : String(o.gender || "").toUpperCase() === "P"
+              : String(normalizedOff.gender || "").toUpperCase() === "P"
               ? "IPPNU"
               : "IPNU";
-            return { ...o, organization: inferredOrg };
+            return { ...normalizedOff, organization: inferredOrg };
           }),
+        ];
+      }
+      if (key === "members" && Array.isArray(filtered)) {
+        return [
+          key,
+          filtered.map((m) => normalizeRecordPhotos("members", m)),
         ];
       }
       return [key, filtered === undefined ? [] : filtered];
@@ -3083,6 +3295,7 @@ export default {
 
         const incomingState = body.state && typeof body.state === "object" ? body.state : body;
         const allowEmpty = Boolean(body.allowEmpty || body.deleteEmpty);
+        const isSeedRequest = Boolean(body.isSeed);
         const clearFields = Array.isArray(body.clearFields) ? body.clearFields : [];
         const serverTombstones = await readTombstones(env);
 
@@ -3099,6 +3312,14 @@ export default {
           }
 
           const existing = await readCol(env, key);
+          // Cegah payload seed menimpa koleksi yang sudah berisi data di database
+          if (
+            isSeedRequest &&
+            ((Array.isArray(existing) && existing.length > 0) ||
+              (existing && typeof existing === "object" && !Array.isArray(existing) && Object.keys(existing).length > 0))
+          ) {
+            continue;
+          }
           let nextVal = incomingState[key];
 
           if (key === "users") {
@@ -3794,12 +4015,13 @@ export default {
             const org = inferOrg(o);
             const fallbackAvatar =
               org === "IPPNU" ? "/images/avatar-ippnu.svg" : "/images/avatar-ipnu.svg";
+            const resolvedPhoto = resolvePhotoAlias(o, false);
             return {
               id: `slide-${o.id}`,
               name: o.fullName,
               position: o.position,
               organization: org,
-              photo: o.photoUrl || o.avatar || fallbackAvatar,
+              photo: resolvedPhoto || fallbackAvatar,
               quote: o.bio || o.description || `Pengurus Harian PAC ${org} Kecamatan Dukun`,
             };
           });
@@ -3944,13 +4166,14 @@ export default {
             );
           });
           if (matchedSlide) {
+            const slidePhoto = normalizeDriveImageUrl(matchedSlide.photo || "");
             matched = {
               id: String(matchedSlide.id || "").replace(/^slide-/i, ""),
               fullName: matchedSlide.name || "",
               position: matchedSlide.position || "",
               organization: matchedSlide.organization || "",
-              photoUrl: matchedSlide.photo || "",
-              avatar: matchedSlide.photo || "",
+              photoUrl: slidePhoto,
+              avatar: slidePhoto,
               bio: matchedSlide.quote || "",
               description: matchedSlide.quote || "",
               status: "Aktif",
@@ -3967,7 +4190,7 @@ export default {
           return json(request, env, { ok: false, error: "Akses ditolak (403)" }, 403);
         }
 
-        return json(request, env, { ok: true, officer: matched }, 200, {
+        return json(request, env, { ok: true, officer: normalizeRecordPhotos("officers", matched) }, 200, {
           "Cache-Control": "no-store",
         });
       }
