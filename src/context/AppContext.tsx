@@ -45,12 +45,14 @@ import {
   getOfficerFallbackAvatar,
   getRecordUnitKey,
   getUserScopeId,
+  inferOfficerOrganization,
   isAdminRole,
   isBranchRole,
   isPlaceholderAvatarUrl,
   isSuperAdmin,
   isUserReadOnly,
   matchesUnitScope,
+  normalizeUnitType,
   resolveImageUrl,
   resolveOfficerPhotoUrl,
   sortByDisplayOrder,
@@ -439,16 +441,6 @@ async function sendCollectionPatchPayload(
       const fb = await loadFirebaseClient();
       token = await fb.getValidAuthToken();
     }
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'X-Requested-With': 'XMLHttpRequest',
-    };
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-    if (activeServerStateVersion) {
-      headers['If-Match'] = `W/"ver-${activeServerStateVersion}"`;
-    }
     const sanitizedPayload: Record<string, unknown> = {};
     const publicUpdates: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(payloadMap)) {
@@ -458,18 +450,59 @@ async function sendCollectionPatchPayload(
         publicUpdates[key] = scan.cleanedState;
       }
     }
-    const body = JSON.stringify({
-      ...sanitizedPayload,
-      ...(activeServerStateVersion ? { expectedVersion: activeServerStateVersion } : {}),
-    });
-    const useKeepalive = keepalive && body.length < 60_000;
-    const res = await fetch('/api/state', {
-      method: 'PATCH',
-      credentials: 'include',
-      headers,
-      body,
-      keepalive: useKeepalive,
-    });
+    const runPatch = async (expectedVer: string) => {
+      const patchHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      };
+      if (token) {
+        patchHeaders['Authorization'] = `Bearer ${token}`;
+      }
+      if (expectedVer) {
+        patchHeaders['If-Match'] = `W/"ver-${expectedVer}"`;
+      }
+      const body = JSON.stringify({
+        ...sanitizedPayload,
+        ...(expectedVer ? { expectedVersion: expectedVer } : {}),
+      });
+      const useKeepalive = keepalive && body.length < 60_000;
+      return fetch('/api/state', {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: patchHeaders,
+        body,
+        keepalive: useKeepalive,
+      });
+    };
+
+    let res = await runPatch(activeServerStateVersion);
+    // Jika terjadi 409 karena perangkat lain baru saja memperbarui versi server,
+    // ambil versi terbaru lalu coba PATCH ulang sekali (server menggabungkan per-ID).
+    if (res.status === 409) {
+      const conflictBody = await res.clone().json().catch(() => ({}));
+      const serverVer = String(
+        conflictBody?.serverVersion || ''
+      ).trim();
+      if (serverVer && serverVer !== activeServerStateVersion) {
+        activeServerStateVersion = serverVer;
+        res = await runPatch(serverVer);
+      } else {
+        const verRes = await fetch('/api/version', {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        }).catch(() => null);
+        if (verRes?.ok) {
+          const verJson = await verRes.json().catch(() => ({}));
+          const latestVer = String(verJson?.version || '').trim();
+          if (latestVer) {
+            activeServerStateVersion = latestVer;
+            res = await runPatch(latestVer);
+          }
+        }
+      }
+    }
+
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({}));
       const msg =
@@ -555,19 +588,40 @@ function persistToApiBackend<T>(key: string, data: T, shouldSyncRemote = true): 
   persistTimers.set(key, timerId);
 }
 
+function normalizeUnit(u: UnitOrganization): UnitOrganization {
+  const initialMatch = INITIAL_UNITS.find((init) => init.id === u.id);
+  const type = normalizeUnitType({
+    type: u.type || initialMatch?.type,
+    id: u.id,
+    name: u.name || initialMatch?.name,
+    villageOrSchool: u.villageOrSchool || initialMatch?.villageOrSchool,
+  });
+  return {
+    ...u,
+    type,
+    name: u.name || initialMatch?.name || '',
+    villageOrSchool: u.villageOrSchool || initialMatch?.villageOrSchool || '',
+    leaderIpnu: u.leaderIpnu ?? '',
+    leaderIppnu: u.leaderIppnu ?? '',
+    activeStatus: u.activeStatus || initialMatch?.activeStatus || 'AKTIF',
+    completenessScore: typeof u.completenessScore === 'number' ? u.completenessScore : 0,
+    completenessGrade: u.completenessGrade || 'Belum Terdata',
+    spIpnuStatus: u.spIpnuStatus || 'BELUM_TERSEDIA',
+    spIppnuStatus: u.spIppnuStatus || 'BELUM_TERSEDIA',
+    membersCount: typeof u.membersCount === 'number' ? u.membersCount : 0,
+    officersCount: typeof u.officersCount === 'number' ? u.officersCount : 0,
+    activitiesCount: typeof u.activitiesCount === 'number' ? u.activitiesCount : 0,
+    lastUpdated: u.lastUpdated || new Date().toISOString().split('T')[0],
+  };
+}
+
 function normalizeOfficer(o: Officer): Officer {
   const initialMatch = INITIAL_OFFICERS.find((init) => init.id === o.id);
-  const rawOrg = String(o.organization || initialMatch?.organization || '').trim().toUpperCase();
-  const normalizedOrg: Officer['organization'] =
-    rawOrg === 'IPPNU'
-      ? 'IPPNU'
-      : rawOrg === 'IPNU'
-      ? 'IPNU'
-      : /\bippnu\b/i.test(String(o.position || ''))
-      ? 'IPPNU'
-      : /\bipnu\b/i.test(String(o.position || ''))
-      ? 'IPNU'
-      : o.organization;
+  const normalizedOrg: Officer['organization'] = inferOfficerOrganization({
+    organization: o.organization || initialMatch?.organization,
+    position: o.position || initialMatch?.position,
+    gender: o.gender || initialMatch?.gender,
+  });
   const fallback = getOfficerFallbackAvatar(normalizedOrg);
   const resolvedCandidate = resolveOfficerPhotoUrl(o, '');
   const initialCandidate = initialMatch ? resolveOfficerPhotoUrl(initialMatch, '') : '';
@@ -748,8 +802,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   );
   const [units, setUnits] = useState<UnitOrganization[]>(() =>
     Array.isArray(cached?.units) && cached.units.length > 0
-      ? sortByDisplayOrder(filterLocallyTombstoned('units', cached.units))
-      : filterLocallyTombstoned('units', INITIAL_UNITS)
+      ? sortByDisplayOrder(filterLocallyTombstoned('units', cached.units).map(normalizeUnit))
+      : filterLocallyTombstoned('units', INITIAL_UNITS).map(normalizeUnit)
   );
   const [officers, setOfficers] = useState<Officer[]>(() =>
     Array.isArray(cached?.officers) && cached.officers.length > 0
@@ -882,7 +936,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     }
     if (Array.isArray(cols.units)) {
-      const next = sortByDisplayOrder(filterLocallyTombstoned('units', cols.units as UnitOrganization[]));
+      const next = sortByDisplayOrder(
+        filterLocallyTombstoned('units', cols.units as UnitOrganization[]).map(normalizeUnit)
+      );
       if (next.length > 0 || isAuthed || !Array.isArray(remote.units) || remote.units.length === 0) {
         remote.units = next;
         if (!isScopedBranchSession) sanitizedForCache.units = next;
@@ -1504,7 +1560,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const cachePatch: Record<string, any> = {};
         if (Array.isArray(cols.units)) {
           const nextUnits = sortByDisplayOrder(
-            filterLocallyTombstoned('units', cols.units as UnitOrganization[])
+            filterLocallyTombstoned('units', cols.units as UnitOrganization[]).map(normalizeUnit)
           );
           nextPublic.units = nextUnits;
           cachePatch.units = nextUnits;
@@ -1778,7 +1834,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           break;
         }
         case 'units': {
-          const next = filterLocallyTombstoned('units', data);
+          const next = filterLocallyTombstoned('units', (data as UnitOrganization[])).map(normalizeUnit);
           remote.units = next;
           setUnits(next);
           break;
@@ -2571,9 +2627,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return { ok: false, error: errMsg };
       }
 
+      if (data.version) {
+        commitVersion(String(data.version), {
+          stateEtag: '',
+          updatedAt: data.updatedAt,
+        });
+      }
       if (data.settings) {
-        lastRemoteRef.current.settings = data.settings;
-        setSettings(data.settings);
+        const nextSettings = normalizeSettings(data.settings);
+        lastRemoteRef.current.settings = nextSettings;
+        setSettings(nextSettings);
       }
       if (Array.isArray(data.officers)) {
         const nextOfficers = sortByDisplayOrder((data.officers as Officer[]).map(normalizeOfficer));
@@ -2581,14 +2644,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setOfficers(nextOfficers);
       }
       if (Array.isArray(data.units)) {
-        const nextUnits = sortByDisplayOrder(data.units as UnitOrganization[]);
+        const nextUnits = sortByDisplayOrder((data.units as UnitOrganization[]).map(normalizeUnit));
         lastRemoteRef.current.units = nextUnits;
         setUnits(nextUnits);
       }
       writePublicCache({
         settings: data.settings,
-        officers: data.officers,
-        units: data.units,
+        officers: Array.isArray(data.officers)
+          ? sortByDisplayOrder((data.officers as Officer[]).map(normalizeOfficer))
+          : undefined,
+        units: Array.isArray(data.units)
+          ? sortByDisplayOrder((data.units as UnitOrganization[]).map(normalizeUnit))
+          : undefined,
       });
 
       // Broadcast updated collections to other tabs immediately
@@ -2841,25 +2908,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     showToast('Ranting/Komisariat berhasil dihapus', 'info');
   };
 
-  // Keep settings.pacOfficersSlider 100% synchronized with all main PAC officers (!o.unitId)
+  // Keep settings.pacOfficersSlider 100% synchronized with local PAC officer edits (never overwrite remote on read)
   useEffect(() => {
+    if (!hasInitializedFromApi.current || !hasRemoteLoadedRef.current) return;
+    if (!isAdminRole(currentUserRef.current)) return;
+    if (lastRemoteRef.current.officers === officers) return;
+
     const pacOnly = officers
       .filter((o) => !o.unitId)
       .sort((a, b) => (a.displayOrder ?? a.orderIndex ?? 99) - (b.displayOrder ?? b.orderIndex ?? 99));
 
     if (pacOnly.length === 0) return;
 
-    const syncedSlides = pacOnly.map((o) => ({
-      id: `slide-${o.id}`,
-      name: o.fullName,
-      position: o.position,
-      organization: (o.organization === 'IPPNU' ? 'IPPNU' : 'IPNU') as 'IPNU' | 'IPPNU',
-      photo: resolveOfficerPhotoUrl(o, getOfficerFallbackAvatar(o.organization)),
-      quote:
-        o.bio ||
-        o.description ||
-        `Pengurus Harian PAC ${o.organization} Kecamatan Dukun`,
-    }));
+    const syncedSlides = pacOnly.map((o) => {
+      const org = inferOfficerOrganization(o);
+      return {
+        id: `slide-${o.id}`,
+        name: o.fullName,
+        position: o.position,
+        organization: org,
+        photo: resolveOfficerPhotoUrl(o, getOfficerFallbackAvatar(org)),
+        quote:
+          o.bio ||
+          o.description ||
+          `Pengurus Harian PAC ${org} Kecamatan Dukun`,
+      };
+    });
 
     setSettings((prev) => {
       const current = prev.pacOfficersSlider || [];
@@ -2982,6 +3056,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             avatar: updated.avatar !== undefined ? updated.avatar : updated.photoUrl !== undefined ? updated.photoUrl : o.avatar || o.photoUrl,
             photoFileId: updated.photoFileId !== undefined ? updated.photoFileId : o.photoFileId,
             photoViewUrl: updated.photoViewUrl !== undefined ? updated.photoViewUrl : o.photoViewUrl,
+            socialLinks: updated.socialLinks !== undefined ? updated.socialLinks : o.socialLinks,
             bio: updated.bio !== undefined ? updated.bio : updated.description !== undefined ? updated.description : o.bio || o.description,
             description: updated.description !== undefined ? updated.description : updated.bio !== undefined ? updated.bio : o.description || o.bio,
             orderIndex: updated.orderIndex ?? updated.displayOrder ?? o.orderIndex ?? o.displayOrder,

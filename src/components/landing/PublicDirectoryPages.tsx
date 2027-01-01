@@ -12,12 +12,15 @@ import {
   Copy,
   Download,
   Eye,
+  Facebook,
   FileText,
   IdCard,
+  Instagram,
   Loader2,
   Mail,
   MapPin,
   MessageCircle,
+  Music2,
   Phone,
   Search,
   Share2,
@@ -25,6 +28,7 @@ import {
   Sparkles,
   Tag,
   Users,
+  Youtube,
   ZoomIn,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -37,6 +41,7 @@ import {
   findOfficerByIdentifier,
   getOfficerFallbackAvatar,
   handleImageError,
+  inferOfficerOrganization,
   isSafeFileUrl,
   LOCAL_FALLBACK_IMAGES,
   mergeOfficerPreferRealPhoto,
@@ -45,6 +50,7 @@ import {
   slugifyIdentifier,
   sortByDisplayOrder,
 } from '../../utils/rbac';
+import { normalizeSocialUrl } from '../../utils/scoring';
 import { renderTextWithLinks } from '../../utils/linkify';
 import {
   buildWhatsAppShareUrl,
@@ -1203,8 +1209,35 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
         {filteredOfficers.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {filteredOfficers.map((officer) => {
-              const fallback = getOfficerFallbackAvatar(officer.organization);
+              const orgLabel = inferOfficerOrganization(officer);
+              const fallback = getOfficerFallbackAvatar(orgLabel);
               const photoSrc = resolveOfficerPhotoUrl(officer, fallback);
+              const socialItems = [
+                {
+                  key: 'instagram',
+                  label: 'Instagram',
+                  url: normalizeSocialUrl('instagram', officer.socialLinks?.instagram),
+                  icon: <Instagram className="w-3 h-3 text-pink-600" />,
+                },
+                {
+                  key: 'facebook',
+                  label: 'Facebook',
+                  url: normalizeSocialUrl('facebook', officer.socialLinks?.facebook),
+                  icon: <Facebook className="w-3 h-3 text-blue-600" />,
+                },
+                {
+                  key: 'youtube',
+                  label: 'YouTube',
+                  url: normalizeSocialUrl('youtube', officer.socialLinks?.youtube),
+                  icon: <Youtube className="w-3 h-3 text-red-600" />,
+                },
+                {
+                  key: 'tiktok',
+                  label: 'TikTok',
+                  url: normalizeSocialUrl('tiktok', officer.socialLinks?.tiktok),
+                  icon: <Music2 className="w-3 h-3 text-slate-800" />,
+                },
+              ].filter((item) => item.url && isSafeFileUrl(item.url));
               return (
                 <div
                   key={officer.id}
@@ -1223,7 +1256,7 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
                       />
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <div className="text-[11px] font-semibold text-[#0F6B43] truncate">
-                          {officer.organization} · {officer.position}
+                          {orgLabel} · {officer.position}
                         </div>
                         <h3 className="text-sm font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors leading-snug line-clamp-2">
                           {officer.fullName}
@@ -1238,6 +1271,25 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
                       <p className="text-xs text-[#465950] line-clamp-2 leading-relaxed">
                         {officer.bio || officer.description}
                       </p>
+                    )}
+
+                    {socialItems.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {socialItems.map((item) => (
+                          <a
+                            key={item.key}
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            aria-label={`${item.label} ${officer.fullName}`}
+                            title={`${item.label} ${officer.fullName}`}
+                            className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-white/85 hover:bg-white border border-white/90 shadow-2xs transition hover:scale-105"
+                          >
+                            {item.icon}
+                          </a>
+                        ))}
+                      </div>
                     )}
                   </div>
 
@@ -1302,7 +1354,8 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
           <div className="space-y-4">
             <div className="flex items-center gap-4 p-4 rounded-2xl bg-emerald-50/70 border border-emerald-100">
               {(() => {
-                const modalFallback = getOfficerFallbackAvatar(liveOfficer.organization);
+                const modalOrg = inferOfficerOrganization(liveOfficer);
+                const modalFallback = getOfficerFallbackAvatar(modalOrg);
                 const modalPhotoSrc = resolveOfficerPhotoUrl(liveOfficer, modalFallback);
                 return (
                   <img
@@ -1318,7 +1371,7 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5 mb-1">
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-200 text-emerald-900 uppercase">
-                    {liveOfficer.organization}
+                    {inferOfficerOrganization(liveOfficer)}
                   </span>
                   <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-white text-slate-700 border border-slate-200">
                     {liveOfficer.status || 'Aktif'}
@@ -1475,6 +1528,51 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
               {!liveOfficer.phone && !liveOfficer.email && (
                 <p className="text-[11px] text-slate-400 italic">Kontak pengurus belum ditambahkan.</p>
               )}
+              {(() => {
+                const socialItems = [
+                  {
+                    key: 'instagram',
+                    label: 'Instagram',
+                    url: normalizeSocialUrl('instagram', liveOfficer.socialLinks?.instagram),
+                    icon: <Instagram className="w-3.5 h-3.5 text-pink-600" />,
+                  },
+                  {
+                    key: 'facebook',
+                    label: 'Facebook',
+                    url: normalizeSocialUrl('facebook', liveOfficer.socialLinks?.facebook),
+                    icon: <Facebook className="w-3.5 h-3.5 text-blue-600" />,
+                  },
+                  {
+                    key: 'youtube',
+                    label: 'YouTube',
+                    url: normalizeSocialUrl('youtube', liveOfficer.socialLinks?.youtube),
+                    icon: <Youtube className="w-3.5 h-3.5 text-red-600" />,
+                  },
+                  {
+                    key: 'tiktok',
+                    label: 'TikTok',
+                    url: normalizeSocialUrl('tiktok', liveOfficer.socialLinks?.tiktok),
+                    icon: <Music2 className="w-3.5 h-3.5 text-slate-800" />,
+                  },
+                ].filter((item) => item.url && isSafeFileUrl(item.url));
+                if (socialItems.length === 0) return null;
+                return (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {socialItems.map((item) => (
+                      <a
+                        key={item.key}
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200/80 text-[11px] font-semibold text-slate-800 hover:text-emerald-700 hover:border-emerald-300"
+                      >
+                        {item.icon}
+                        <span>{item.label}</span>
+                      </a>
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
 
             <button

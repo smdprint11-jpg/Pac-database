@@ -3565,14 +3565,28 @@ async function startServer() {
 
       const sortedPac = sortListByDisplayOrder(nextOfficers.filter((o: any) => !getRecordScopeId(o)));
       if (sortedPac.length > 0) {
-        nextSettings.pacOfficersSlider = sortedPac.map((o: any) => ({
-          id: `slide-${o.id}`,
-          name: o.fullName,
-          position: o.position,
-          organization: o.organization === 'IPPNU' ? 'IPPNU' : 'IPNU',
-          photo: o.photoUrl || o.avatar || '/images/avatar-default.svg',
-          quote: o.bio || o.description || `Pengurus Harian PAC ${o.organization} Kecamatan Dukun`,
-        }));
+        nextSettings.pacOfficersSlider = sortedPac.map((o: any) => {
+          const rawOrg = String(o.organization || '').trim().toUpperCase();
+          const org =
+            rawOrg === 'IPPNU'
+              ? 'IPPNU'
+              : rawOrg === 'IPNU'
+              ? 'IPNU'
+              : /\bippnu\b/i.test(String(o.position || ''))
+              ? 'IPPNU'
+              : 'IPNU';
+          return {
+            id: `slide-${o.id}`,
+            name: o.fullName,
+            position: o.position,
+            organization: org,
+            photo:
+              o.photoUrl ||
+              o.avatar ||
+              (org === 'IPPNU' ? '/images/avatar-ippnu.svg' : '/images/avatar-ipnu.svg'),
+            quote: o.bio || o.description || `Pengurus Harian PAC ${org} Kecamatan Dukun`,
+          };
+        });
       }
 
       let nextUnits = Array.isArray(currentUnits) ? [...currentUnits] : [];
@@ -3586,10 +3600,26 @@ async function startServer() {
           const order = Number.isFinite(n) && n >= 1 ? Math.round(n) : idx + 1;
           patchMap.set(id, { ...entry, order });
         });
+        const inferUnitTypeServer = (u: any): 'RANTING' | 'KOMISARIAT' => {
+          const t = String(u?.type || '').trim().toUpperCase();
+          if (t === 'KOMISARIAT' || t === 'PK' || t.includes('KOMISARIAT')) return 'KOMISARIAT';
+          if (t === 'RANTING' || t === 'PR' || t.includes('RANTING')) return 'RANTING';
+          const idLow = String(u?.id || '').trim().toLowerCase();
+          if (idLow.startsWith('pk-') || idLow.startsWith('komisariat-')) return 'KOMISARIAT';
+          const nameLow = `${u?.name || ''} ${u?.villageOrSchool || ''}`.toLowerCase();
+          if (
+            /^pk[\s.-]/i.test(String(u?.name || '').trim()) ||
+            /\b(komisariat|smk|sma|ma\s|mts|smp|sekolah|madrasah|pesantren|ponpes)\b/i.test(nameLow)
+          ) {
+            return 'KOMISARIAT';
+          }
+          return 'RANTING';
+        };
         nextUnits = nextUnits.map((u: any) => {
           const uid = String(u?.id || '').trim();
+          const safeType = inferUnitTypeServer(u);
           const patch = patchMap.get(uid);
-          if (!patch) return u;
+          if (!patch) return { ...u, type: safeType };
           const nextName = cleanDisplayText(patch.name, 140) || u.name;
           const nextVillage =
             patch.villageOrSchool !== undefined
@@ -3600,6 +3630,7 @@ async function startServer() {
           if (nextName !== u.name) renamedUnits.set(uid, nextName);
           return {
             ...u,
+            type: safeType,
             name: nextName,
             villageOrSchool: nextVillage,
             activeStatus: nextStatus,

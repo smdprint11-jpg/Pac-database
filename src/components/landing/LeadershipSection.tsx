@@ -18,18 +18,24 @@ import {
   ShieldCheck,
   FileText,
   Eye,
+  Instagram,
+  Facebook,
+  Youtube,
+  Music2,
 } from 'lucide-react';
 import { Officer, SpDocument } from '../../types';
 import {
   findOfficerByIdentifier,
   getOfficerFallbackAvatar,
   handleImageError,
+  inferOfficerOrganization,
   isSafeFileUrl,
   mergeOfficerPreferRealPhoto,
   resolveImageUrl,
   resolveOfficerPhotoUrl,
   slugifyIdentifier,
 } from '../../utils/rbac';
+import { normalizeSocialUrl } from '../../utils/scoring';
 import { useSwipeGesture } from '../../hooks/useSwipeGesture';
 
 interface LeadershipSectionProps {
@@ -442,13 +448,47 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
                   className={`w-full shrink-0 grid ${gridColsClass} gap-2.5 sm:gap-5 p-0.5`}
                 >
                   {pageItems.map((officer) => {
-                    const fallback = getOfficerFallbackAvatar(officer.organization);
+                    const orgLabel = inferOfficerOrganization(officer);
+                    const fallback = getOfficerFallbackAvatar(orgLabel);
                     const photoSrc = resolveOfficerPhotoUrl(officer, fallback);
+                    const socialItems = [
+                      {
+                        key: 'instagram',
+                        label: 'Instagram',
+                        url: normalizeSocialUrl('instagram', officer.socialLinks?.instagram),
+                        icon: <Instagram className="w-3 h-3 text-pink-600" />,
+                      },
+                      {
+                        key: 'facebook',
+                        label: 'Facebook',
+                        url: normalizeSocialUrl('facebook', officer.socialLinks?.facebook),
+                        icon: <Facebook className="w-3 h-3 text-blue-600" />,
+                      },
+                      {
+                        key: 'youtube',
+                        label: 'YouTube',
+                        url: normalizeSocialUrl('youtube', officer.socialLinks?.youtube),
+                        icon: <Youtube className="w-3 h-3 text-red-600" />,
+                      },
+                      {
+                        key: 'tiktok',
+                        label: 'TikTok',
+                        url: normalizeSocialUrl('tiktok', officer.socialLinks?.tiktok),
+                        icon: <Music2 className="w-3 h-3 text-slate-800" />,
+                      },
+                    ].filter((item) => item.url && isSafeFileUrl(item.url));
                     return (
-                      <button
+                      <div
                         key={officer.id}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => openOfficerDetail(officer)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openOfficerDetail(officer);
+                          }
+                        }}
                         className="text-left glass-card glass-hover-emerald rounded-2xl sm:rounded-3xl p-2.5 sm:p-5 hover:-translate-y-1 flex flex-col justify-between gap-2 sm:gap-4 cursor-pointer group transition-all duration-300"
                       >
                         <div className="space-y-2 sm:space-y-4">
@@ -467,7 +507,7 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
                           </div>
                           <div className="space-y-0.5 sm:space-y-1">
                             <p className="text-[9.5px] sm:text-[11px] font-semibold text-[#0F6B43] truncate">
-                              {officer.organization} · {officer.department || 'BPH'}
+                              {orgLabel} · {officer.department || 'BPH'}
                             </p>
                             <h3 className="text-xs sm:text-[17px] font-bold text-[#12211A] group-hover:text-[#0F6B43] transition-colors line-clamp-1">
                               {officer.fullName}
@@ -478,18 +518,39 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
                           </div>
                         </div>
 
-                        <div className="pt-2 sm:pt-3 border-t border-white/65 flex items-center justify-between gap-1 text-[10px] sm:text-xs">
-                          <span className="text-[#465950] nia-font text-[9.5px] sm:text-[11px] truncate">
-                            {officer.nia ? `NIA ${officer.nia}` : formattedPeriod}
-                          </span>
-                          <span className="inline-flex items-center gap-0.5 sm:gap-1 font-semibold text-[#0F6B43] shrink-0">
-                            <span>Detail</span>
-                            <span className="glass-icon w-4 h-4 sm:w-5 sm:h-5 rounded-md">
-                              <ChevronRight className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+                        <div className="space-y-2">
+                          {socialItems.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {socialItems.map((item) => (
+                                <a
+                                  key={item.key}
+                                  href={item.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
+                                  aria-label={`${item.label} ${officer.fullName}`}
+                                  title={`${item.label} ${officer.fullName}`}
+                                  className="inline-flex items-center justify-center w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-white/85 hover:bg-white border border-white/90 shadow-2xs transition hover:scale-105"
+                                >
+                                  {item.icon}
+                                </a>
+                              ))}
+                            </div>
+                          )}
+
+                          <div className="pt-2 sm:pt-3 border-t border-white/65 flex items-center justify-between gap-1 text-[10px] sm:text-xs">
+                            <span className="text-[#465950] nia-font text-[9.5px] sm:text-[11px] truncate">
+                              {officer.nia ? `NIA ${officer.nia}` : formattedPeriod}
                             </span>
-                          </span>
+                            <span className="inline-flex items-center gap-0.5 sm:gap-1 font-semibold text-[#0F6B43] shrink-0">
+                              <span>Detail</span>
+                              <span className="glass-icon w-4 h-4 sm:w-5 sm:h-5 rounded-md">
+                                <ChevronRight className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+                              </span>
+                            </span>
+                          </div>
                         </div>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -586,7 +647,8 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
 
               <div className="flex items-center gap-4 p-4 rounded-2xl glass-tint">
                 {(() => {
-                  const modalFallback = getOfficerFallbackAvatar(liveSelectedOfficer.organization);
+                  const modalOrg = inferOfficerOrganization(liveSelectedOfficer);
+                  const modalFallback = getOfficerFallbackAvatar(modalOrg);
                   const modalPhotoSrc = resolveOfficerPhotoUrl(liveSelectedOfficer, modalFallback);
                   return (
                     <img
@@ -602,7 +664,7 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
 
                 <div className="min-w-0 flex-1 space-y-1">
                   <p className="text-[11px] font-semibold text-[#0F6B43] uppercase tracking-wider">
-                    {liveSelectedOfficer.organization} · {liveSelectedOfficer.status || 'Aktif'}
+                    {inferOfficerOrganization(liveSelectedOfficer)} · {liveSelectedOfficer.status || 'Aktif'}
                   </p>
                   <h3 className="font-bold text-[#12211A] text-base leading-snug">
                     {liveSelectedOfficer.fullName}
@@ -773,6 +835,51 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
                 {!liveSelectedOfficer.phone && !liveSelectedOfficer.email && (
                   <p className="text-[11px] text-[#465950] italic">Kontak pengurus belum ditambahkan.</p>
                 )}
+                {(() => {
+                  const socialItems = [
+                    {
+                      key: 'instagram',
+                      label: 'Instagram',
+                      url: normalizeSocialUrl('instagram', liveSelectedOfficer.socialLinks?.instagram),
+                      icon: <Instagram className="w-3.5 h-3.5 text-pink-600" />,
+                    },
+                    {
+                      key: 'facebook',
+                      label: 'Facebook',
+                      url: normalizeSocialUrl('facebook', liveSelectedOfficer.socialLinks?.facebook),
+                      icon: <Facebook className="w-3.5 h-3.5 text-blue-600" />,
+                    },
+                    {
+                      key: 'youtube',
+                      label: 'YouTube',
+                      url: normalizeSocialUrl('youtube', liveSelectedOfficer.socialLinks?.youtube),
+                      icon: <Youtube className="w-3.5 h-3.5 text-red-600" />,
+                    },
+                    {
+                      key: 'tiktok',
+                      label: 'TikTok',
+                      url: normalizeSocialUrl('tiktok', liveSelectedOfficer.socialLinks?.tiktok),
+                      icon: <Music2 className="w-3.5 h-3.5 text-slate-800" />,
+                    },
+                  ].filter((item) => item.url && isSafeFileUrl(item.url));
+                  if (socialItems.length === 0) return null;
+                  return (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {socialItems.map((item) => (
+                        <a
+                          key={item.key}
+                          href={item.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl glass-card text-[11px] font-semibold text-[#12211A] hover:text-[#0F6B43]"
+                        >
+                          {item.icon}
+                          <span>{item.label}</span>
+                        </a>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
 
               <button

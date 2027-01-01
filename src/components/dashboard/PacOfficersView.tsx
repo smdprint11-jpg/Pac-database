@@ -20,6 +20,7 @@ import {
   formatFileSize,
   uploadMediaFile,
 } from '../../lib/mediaUpload';
+import { normalizeSocialUrl } from '../../utils/scoring';
 import {
   Users,
   UserPlus,
@@ -43,6 +44,10 @@ import {
   Loader2,
   ShieldCheck,
   Eye,
+  Instagram,
+  Facebook,
+  Youtube,
+  Share2,
 } from 'lucide-react';
 import { exportOfficersToPdf } from '../../utils/pdfExport';
 
@@ -168,6 +173,12 @@ export const PacOfficersView: React.FC = () => {
     cvFileId: '',
     cvName: '',
     cvMimeType: '',
+    socialLinks: {
+      instagram: '',
+      facebook: '',
+      youtube: '',
+      tiktok: '',
+    },
     orderIndex: 1,
   });
 
@@ -263,6 +274,12 @@ export const PacOfficersView: React.FC = () => {
       cvFileId: '',
       cvName: '',
       cvMimeType: '',
+      socialLinks: {
+        instagram: '',
+        facebook: '',
+        youtube: '',
+        tiktok: '',
+      },
       orderIndex: scopedOfficers.length + 1,
     });
     setIsModalOpen(true);
@@ -305,6 +322,12 @@ export const PacOfficersView: React.FC = () => {
       cvFileId: officer.cvFileId || '',
       cvName: officer.cvName || '',
       cvMimeType: officer.cvMimeType || '',
+      socialLinks: {
+        instagram: officer.socialLinks?.instagram || '',
+        facebook: officer.socialLinks?.facebook || '',
+        youtube: officer.socialLinks?.youtube || '',
+        tiktok: officer.socialLinks?.tiktok || '',
+      },
       orderIndex: officer.orderIndex ?? officer.displayOrder ?? 1,
     });
     setIsModalOpen(true);
@@ -447,6 +470,12 @@ export const PacOfficersView: React.FC = () => {
       cvFileId: formData.cvFileId || undefined,
       cvName: formData.cvName || undefined,
       cvMimeType: formData.cvMimeType || undefined,
+      socialLinks: {
+        instagram: normalizeSocialUrl('instagram', formData.socialLinks.instagram),
+        facebook: normalizeSocialUrl('facebook', formData.socialLinks.facebook),
+        youtube: normalizeSocialUrl('youtube', formData.socialLinks.youtube),
+        tiktok: normalizeSocialUrl('tiktok', formData.socialLinks.tiktok),
+      },
       avatar: formData.photoUrl,
       photoFileId: formData.photoFileId || undefined,
       photoViewUrl: formData.photoViewUrl || undefined,
@@ -1346,6 +1375,95 @@ export const PacOfficersView: React.FC = () => {
                     </div>
                   );
                 })}
+              </div>
+            </div>
+          )}
+
+          {/* Media Sosial Pengurus PAC (Opsional) */}
+          {!isBranchUser && !formData.unitId && (
+            <div className="p-3.5 rounded-2xl bg-emerald-50/60 border border-emerald-200/80 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
+                  <Share2 className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Media Sosial Pengurus PAC (Opsional)</span>
+                </div>
+                <span className="text-[10px] font-semibold text-emerald-700">
+                  Tampil di kartu profil publik
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-700 mb-1">
+                    <Instagram className="w-3 h-3 text-pink-600" />
+                    <span>Instagram (IG)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.socialLinks.instagram}
+                    onChange={(e) =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        socialLinks: { ...prev.socialLinks, instagram: e.target.value },
+                      }))
+                    }
+                    placeholder="@username atau https://instagram.com/..."
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs bg-white focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-700 mb-1">
+                    <Facebook className="w-3 h-3 text-blue-600" />
+                    <span>Facebook (FB)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.socialLinks.facebook}
+                    onChange={(e) =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        socialLinks: { ...prev.socialLinks, facebook: e.target.value },
+                      }))
+                    }
+                    placeholder="username atau https://facebook.com/..."
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs bg-white focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-700 mb-1">
+                    <Youtube className="w-3 h-3 text-red-600" />
+                    <span>YouTube (YT)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.socialLinks.youtube}
+                    onChange={(e) =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        socialLinks: { ...prev.socialLinks, youtube: e.target.value },
+                      }))
+                    }
+                    placeholder="@channel atau https://youtube.com/..."
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs bg-white focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-700 mb-1">
+                    <Share2 className="w-3 h-3 text-slate-800" />
+                    <span>TikTok</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.socialLinks.tiktok}
+                    onChange={(e) =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        socialLinks: { ...prev.socialLinks, tiktok: e.target.value },
+                      }))
+                    }
+                    placeholder="@akun atau https://tiktok.com/@..."
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs bg-white focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
               </div>
             </div>
           )}

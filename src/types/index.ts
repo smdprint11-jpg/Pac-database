@@ -208,6 +208,7 @@ export interface Officer {
   cvFileId?: string;
   cvName?: string;
   cvMimeType?: string;
+  socialLinks?: UnitSocialLinks;
   status?: 'Aktif' | 'Demisioner' | 'Nonaktif' | string;
 }
 

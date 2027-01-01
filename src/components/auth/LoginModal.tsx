@@ -12,7 +12,13 @@ import {
   X,
 } from 'lucide-react';
 import { appendVersionQuery, resolveBrandingLogo } from '../../lib/syncClient';
-import { LOCAL_FALLBACK_IMAGES, resolveImageUrl } from '../../utils/rbac';
+import {
+  LOCAL_FALLBACK_IMAGES,
+  normalizeUnitType,
+  resolveImageUrl,
+  sortByDisplayOrder,
+} from '../../utils/rbac';
+import { UnitOrganization } from '../../types';
 
 interface LoginModalProps {
   isOpen: boolean;
@@ -30,6 +36,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
   const [errorMsg, setErrorMsg] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [unitUsernameHints, setUnitUsernameHints] = useState<Record<string, string>>({});
+  const [livePublicUnits, setLivePublicUnits] = useState<UnitOrganization[] | null>(null);
 
   const appLogo = resolveBrandingLogo(settings);
 
@@ -86,6 +93,36 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, loginType]);
 
+  // Sinkronkan daftar Pangkalan Ranting/PK terbaru dari server saat modal login dibuka
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/state', {
+          cache: 'no-store',
+          credentials: 'omit',
+        });
+        if (!res.ok || cancelled) return;
+        const payload = await res.json().catch(() => null);
+        const cols = payload?.collections || payload?.state || {};
+        if (!Array.isArray(cols.units) || cancelled) return;
+        const normalized: UnitOrganization[] = sortByDisplayOrder(
+          (cols.units as UnitOrganization[]).map((u) => ({
+            ...u,
+            type: normalizeUnitType(u),
+          }))
+        );
+        setLivePublicUnits(normalized);
+      } catch {
+        // Fallback ke daftar units dari context
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, loginType]);
+
   if (!isOpen) return null;
 
   const handleSelectUnit = (unitId: string) => {
@@ -107,7 +144,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
       setUsername(matchedUser.username);
       return;
     }
-    const unit = units.find((u) => u.id === unitId);
+    const activeUnitsPool =
+      livePublicUnits && livePublicUnits.length > 0 ? livePublicUnits : units;
+    const unit = activeUnitsPool.find((u) => u.id === unitId);
     if (unit?.loginUsername) {
       setUsername(unit.loginUsername);
       return;
@@ -158,8 +197,14 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
     }
   };
 
-  const rantingUnits = units.filter((u) => u.type === 'RANTING');
-  const pkUnits = units.filter((u) => u.type === 'KOMISARIAT');
+  const dropdownUnits = sortByDisplayOrder(
+    (livePublicUnits && livePublicUnits.length > 0 ? livePublicUnits : units).map((u) => ({
+      ...u,
+      type: normalizeUnitType(u),
+    }))
+  );
+  const rantingUnits = dropdownUnits.filter((u) => normalizeUnitType(u) === 'RANTING');
+  const pkUnits = dropdownUnits.filter((u) => normalizeUnitType(u) === 'KOMISARIAT');
 
   return (
     <div

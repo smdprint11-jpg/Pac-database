@@ -420,6 +420,45 @@ export function isSafeFileUrl(url?: string | null): boolean {
   return /^https?:\/\//i.test(trimmed);
 }
 
+export function normalizeUnitType(unit?: {
+  type?: string | null;
+  id?: string | null;
+  name?: string | null;
+  villageOrSchool?: string | null;
+} | null): 'RANTING' | 'KOMISARIAT' {
+  const rawType = String(unit?.type || '').trim().toUpperCase();
+  if (rawType === 'KOMISARIAT' || rawType === 'PK' || rawType.includes('KOMISARIAT')) {
+    return 'KOMISARIAT';
+  }
+  if (rawType === 'RANTING' || rawType === 'PR' || rawType.includes('RANTING')) {
+    return 'RANTING';
+  }
+  const idLow = String(unit?.id || '').trim().toLowerCase();
+  if (idLow.startsWith('pk-') || idLow.startsWith('komisariat-')) return 'KOMISARIAT';
+  if (idLow.startsWith('pr-') || idLow.startsWith('ranting-')) return 'RANTING';
+  const nameLow = `${unit?.name || ''} ${unit?.villageOrSchool || ''}`.trim().toLowerCase();
+  if (
+    /^pk[\s.-]/i.test(String(unit?.name || '').trim()) ||
+    /\b(komisariat|smk|sma|ma\s|mts|smp|sekolah|madrasah|pesantren|ponpes)\b/i.test(nameLow)
+  ) {
+    return 'KOMISARIAT';
+  }
+  return 'RANTING';
+}
+
+export function inferOfficerOrganization(
+  officer?: { organization?: string | null; position?: string | null; gender?: string | null } | null
+): 'IPNU' | 'IPPNU' {
+  const rawOrg = String(officer?.organization || '').trim().toUpperCase();
+  if (rawOrg === 'IPPNU') return 'IPPNU';
+  if (rawOrg === 'IPNU') return 'IPNU';
+  const pos = String(officer?.position || '');
+  if (/\bippnu\b/i.test(pos)) return 'IPPNU';
+  if (/\bipnu\b/i.test(pos)) return 'IPNU';
+  if (String(officer?.gender || '').trim().toUpperCase() === 'P') return 'IPPNU';
+  return 'IPNU';
+}
+
 export function getOfficerFallbackAvatar(organization?: string | null): string {
   const org = String(organization || '').trim().toUpperCase();
   if (org === 'IPPNU') return LOCAL_FALLBACK_IMAGES.avatarIppnu;
@@ -543,6 +582,12 @@ export function mergeOfficerPreferRealPhoto(
   }
   if (!merged.photoViewUrl && localOfficer.photoViewUrl) {
     merged.photoViewUrl = localOfficer.photoViewUrl;
+  }
+  if (localOfficer.socialLinks || remoteOfficer.socialLinks) {
+    merged.socialLinks = {
+      ...(localOfficer.socialLinks || {}),
+      ...(remoteOfficer.socialLinks || {}),
+    };
   }
   return merged;
 }

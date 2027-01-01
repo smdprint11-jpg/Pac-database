@@ -21,6 +21,7 @@ import {
   isSafeFileUrl,
   LOCAL_FALLBACK_IMAGES,
   matchesUnitScope,
+  normalizeUnitType,
   resolveImageUrl,
 } from '../../utils/rbac';
 import {
@@ -140,11 +141,12 @@ export const BranchesDirectoryView: React.FC = () => {
   const filteredUnits = availableUnits
     .filter((u) => {
       const matchesSearch =
-        u.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        u.villageOrSchool.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        u.leaderIpnu.toLowerCase().includes(searchQuery.toLowerCase());
+        (u.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (u.villageOrSchool || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (u.leaderIpnu || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (u.leaderIppnu || '').toLowerCase().includes(searchQuery.toLowerCase());
 
-      const matchesType = typeFilter === 'ALL' || u.type === typeFilter;
+      const matchesType = typeFilter === 'ALL' || normalizeUnitType(u) === typeFilter;
       const matchesStatus = statusFilter === 'ALL' || u.activeStatus === statusFilter;
 
       return matchesSearch && matchesType && matchesStatus;
@@ -210,7 +212,7 @@ export const BranchesDirectoryView: React.FC = () => {
     setFormUnit({
       name: unit.name,
       villageOrSchool: unit.villageOrSchool,
-      type: unit.type,
+      type: normalizeUnitType(unit),
       logo: unit.logo || '',
       leaderIpnu: syncedIpnu,
       leaderIppnu: syncedIppnu,
@@ -364,7 +366,7 @@ export const BranchesDirectoryView: React.FC = () => {
             }`}
           >
             <Building2 className="w-3.5 h-3.5" />
-            <span>Ranting Desa PR ({availableUnits.filter((u) => u.type === 'RANTING').length})</span>
+            <span>Ranting Desa PR ({availableUnits.filter((u) => normalizeUnitType(u) === 'RANTING').length})</span>
           </button>
           <button
             onClick={() => setTypeFilter('KOMISARIAT')}
@@ -375,7 +377,7 @@ export const BranchesDirectoryView: React.FC = () => {
             }`}
           >
             <School className="w-3.5 h-3.5" />
-            <span>Komisariat Sekolah/Madrasah PK ({availableUnits.filter((u) => u.type === 'KOMISARIAT').length})</span>
+            <span>Komisariat Sekolah/Madrasah PK ({availableUnits.filter((u) => normalizeUnitType(u) === 'KOMISARIAT').length})</span>
           </button>
         </div>
 
@@ -448,7 +450,7 @@ export const BranchesDirectoryView: React.FC = () => {
                             onError={(e) => handleImageError(e, LOCAL_FALLBACK_IMAGES.logo)}
                             className="w-6 h-6 rounded-md object-cover border border-slate-200 shrink-0"
                           />
-                        ) : unit.type === 'RANTING' ? (
+                        ) : normalizeUnitType(unit) === 'RANTING' ? (
                           <Building2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                         ) : (
                           <School className="w-3.5 h-3.5 text-teal-600 shrink-0" />

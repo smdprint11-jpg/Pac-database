@@ -36,8 +36,6 @@ const BRANCH_SCOPED_KEYS = new Set([
 const LAYOUT_PATHS = new Set([
   "/api/state/layout",
   "/api/layout",
-  "/api/display-order",
-  "/api/state/display-order",
 ]);
 
 const META_STATE_KEY = "__meta_state_version";
@@ -2231,6 +2229,46 @@ async function buildStatePayload(env, session, preloadedTombstones = null) {
       const raw = await readCol(env, key);
       const cleanRaw = Array.isArray(raw) ? filterOutTombstones(key, raw, tombstones) : raw;
       const filtered = filterCollection(key, cleanRaw, session);
+      if (key === "units" && Array.isArray(filtered)) {
+        return [
+          key,
+          filtered.map((u) => {
+            if (!u || typeof u !== "object") return u;
+            const t = String(u.type || "").trim().toUpperCase();
+            if (t === "RANTING" || t === "KOMISARIAT") return u;
+            const idLow = String(u.id || "").trim().toLowerCase();
+            const nameLow = `${u.name || ""} ${u.villageOrSchool || ""}`.toLowerCase();
+            const inferred =
+              t === "PK" ||
+              t.includes("KOMISARIAT") ||
+              idLow.startsWith("pk-") ||
+              /^pk[\s.-]/i.test(String(u.name || "").trim()) ||
+              /\b(komisariat|smk|sma|ma\s|mts|smp|sekolah|madrasah|pesantren|ponpes)\b/i.test(nameLow)
+                ? "KOMISARIAT"
+                : "RANTING";
+            return { ...u, type: inferred };
+          }),
+        ];
+      }
+      if (key === "officers" && Array.isArray(filtered)) {
+        return [
+          key,
+          filtered.map((o) => {
+            if (!o || typeof o !== "object") return o;
+            const orgRaw = String(o.organization || "").trim().toUpperCase();
+            if (orgRaw === "IPNU" || orgRaw === "IPPNU") return o;
+            const pos = String(o.position || "");
+            const inferredOrg = /\bippnu\b/i.test(pos)
+              ? "IPPNU"
+              : /\bipnu\b/i.test(pos)
+              ? "IPNU"
+              : String(o.gender || "").toUpperCase() === "P"
+              ? "IPPNU"
+              : "IPNU";
+            return { ...o, organization: inferredOrg };
+          }),
+        ];
+      }
       return [key, filtered === undefined ? [] : filtered];
     })
   );
@@ -3573,6 +3611,286 @@ export default {
           item: updatedItem,
           notification: notifItem,
         });
+      }
+
+      // 4c-4. Dedicated Display Order API (merge by ID — NEVER wipe officer/unit fields!)
+      const isDisplayOrderPath =
+        pathname === "/api/display-order" || pathname === "/api/state/display-order";
+
+      if (isDisplayOrderPath && request.method === "GET") {
+        const settingsObj = (await readCol(env, "settings")) || {};
+        const offRaw = (await readCol(env, "officers")) || [];
+        const unitsRaw = (await readCol(env, "units")) || [];
+        const sortByOrder = (arr) =>
+          (Array.isArray(arr) ? arr : [])
+            .map((item, idx) => ({ item, idx }))
+            .sort((a, b) => {
+              const oa = Number(a.item?.displayOrder ?? a.item?.orderIndex ?? 9999);
+              const ob = Number(b.item?.displayOrder ?? b.item?.orderIndex ?? 9999);
+              return oa !== ob ? oa - ob : a.idx - b.idx;
+            })
+            .map((e) => e.item);
+
+        const pacOfficers = sortByOrder(
+          (Array.isArray(offRaw) ? offRaw : []).filter((o) => !getRecordScopeId(o))
+        );
+        const unitsSorted = sortByOrder(Array.isArray(unitsRaw) ? unitsRaw : []);
+
+        return json(
+          request,
+          env,
+          {
+            ok: true,
+            sectionOrder: Array.isArray(settingsObj.sectionOrder) ? settingsObj.sectionOrder : [],
+            navMenuLabels: settingsObj.navMenuLabels || {},
+            sectionTitles: settingsObj.sectionTitles || {},
+            landingLayout: settingsObj.landingLayout || {},
+            officers: pacOfficers,
+            units: unitsSorted,
+            updatedAt: settingsObj.displayConfigUpdatedAt || null,
+            updatedBy: settingsObj.displayConfigUpdatedBy || null,
+          },
+          200,
+          { "Cache-Control": "no-store" }
+        );
+      }
+
+      if (isDisplayOrderPath && (request.method === "POST" || request.method === "PUT")) {
+        const session = await getSession(request, env);
+        if (!session) {
+          return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
+        }
+        if (!isAdmin(session)) {
+          return json(
+            request,
+            env,
+            {
+              ok: false,
+              error:
+                "Akses ditolak (403): Hanya super_admin atau admin_pac yang diizinkan mengubah urutan tampil.",
+            },
+            403
+          );
+        }
+        if (
+          !canSessionAccessTab(session, "display-order") ||
+          isSessionReadOnly(session) ||
+          session.permissions?.canEdit === false
+        ) {
+          return json(
+            request,
+            env,
+            { ok: false, error: "Akses ditolak (403): Akun Anda dibatasi mengubah tata letak." },
+            403
+          );
+        }
+
+        const body = await request.json().catch(() => null);
+        if (!body || typeof body !== "object") {
+          return json(request, env, { ok: false, error: "Payload JSON tidak valid." }, 400);
+        }
+
+        const cleanText = (v, maxLen = 200) =>
+          String(v ?? "")
+            .trim()
+            .slice(0, maxLen);
+        const ALLOWED_STATUSES = new Set(["AKTIF", "TIDAK_AKTIF", "PERLU_PERHATIAN"]);
+        const inferType = (u) => {
+          const t = String(u?.type || "").trim().toUpperCase();
+          if (t === "KOMISARIAT" || t === "PK" || t.includes("KOMISARIAT")) return "KOMISARIAT";
+          if (t === "RANTING" || t === "PR" || t.includes("RANTING")) return "RANTING";
+          const idLow = String(u?.id || "").trim().toLowerCase();
+          if (idLow.startsWith("pk-") || idLow.startsWith("komisariat-")) return "KOMISARIAT";
+          const nameLow = `${u?.name || ""} ${u?.villageOrSchool || ""}`.toLowerCase();
+          if (
+            /^pk[\s.-]/i.test(String(u?.name || "").trim()) ||
+            /\b(komisariat|smk|sma|ma\s|mts|smp|sekolah|madrasah|pesantren|ponpes)\b/i.test(nameLow)
+          ) {
+            return "KOMISARIAT";
+          }
+          return "RANTING";
+        };
+        const inferOrg = (o) => {
+          const rawOrg = String(o?.organization || "").trim().toUpperCase();
+          if (rawOrg === "IPPNU") return "IPPNU";
+          if (rawOrg === "IPNU") return "IPNU";
+          const pos = String(o?.position || "");
+          if (/\bippnu\b/i.test(pos)) return "IPPNU";
+          if (/\bipnu\b/i.test(pos)) return "IPNU";
+          return String(o?.gender || "").toUpperCase() === "P" ? "IPPNU" : "IPNU";
+        };
+
+        const updatedAt = new Date().toISOString();
+        const updatedBy = session.fullName || session.username || "Admin";
+        const currentSettings = (await readCol(env, "settings")) || {};
+        const offRaw = await readCol(env, "officers");
+        const unitsRaw = await readCol(env, "units");
+        let nextOfficers = Array.isArray(offRaw) ? [...offRaw] : [];
+        let nextUnits = Array.isArray(unitsRaw) ? [...unitsRaw] : [];
+
+        const nextSettings = {
+          ...currentSettings,
+          ...(Array.isArray(body.sectionOrder) ? { sectionOrder: body.sectionOrder } : {}),
+          navMenuLabels: {
+            ...(currentSettings.navMenuLabels || {}),
+            ...(body.navMenuLabels && typeof body.navMenuLabels === "object" ? body.navMenuLabels : {}),
+          },
+          sectionTitles: {
+            ...(currentSettings.sectionTitles || {}),
+            ...(body.sectionTitles && typeof body.sectionTitles === "object" ? body.sectionTitles : {}),
+          },
+          ...(body.landingLayout && typeof body.landingLayout === "object"
+            ? {
+                landingLayout: {
+                  ...(currentSettings.landingLayout || {}),
+                  ...body.landingLayout,
+                },
+              }
+            : {}),
+          displayConfigUpdatedAt: updatedAt,
+          displayConfigUpdatedBy: updatedBy,
+        };
+
+        if (Array.isArray(body.officers)) {
+          const patchMap = new Map();
+          body.officers.forEach((entry, idx) => {
+            const id = cleanText(entry?.id, 120);
+            if (!id) return;
+            const n = Number(entry?.displayOrder ?? entry?.orderIndex);
+            const order = Number.isFinite(n) && n >= 1 ? Math.round(n) : idx + 1;
+            patchMap.set(id, { ...entry, order });
+          });
+          nextOfficers = nextOfficers.map((o) => {
+            if (!o || typeof o !== "object") return o;
+            if (getRecordScopeId(o)) return o;
+            const patch = patchMap.get(String(o.id || "").trim());
+            const org = inferOrg(o);
+            if (!patch) return { ...o, organization: org };
+            return {
+              ...o,
+              organization: org,
+              fullName: cleanText(patch.fullName, 140) || o.fullName,
+              position: cleanText(patch.position, 140) || o.position,
+              nia: patch.nia !== undefined ? cleanText(patch.nia, 64) : o.nia,
+              displayOrder: patch.order,
+              orderIndex: patch.order,
+            };
+          });
+        }
+
+        const sortByOrder = (arr) =>
+          (Array.isArray(arr) ? arr : [])
+            .map((item, idx) => ({ item, idx }))
+            .sort((a, b) => {
+              const oa = Number(a.item?.displayOrder ?? a.item?.orderIndex ?? 9999);
+              const ob = Number(b.item?.displayOrder ?? b.item?.orderIndex ?? 9999);
+              return oa !== ob ? oa - ob : a.idx - b.idx;
+            })
+            .map((e) => e.item);
+
+        const sortedPac = sortByOrder(nextOfficers.filter((o) => !getRecordScopeId(o)));
+        if (sortedPac.length > 0) {
+          nextSettings.pacOfficersSlider = sortedPac.map((o) => {
+            const org = inferOrg(o);
+            const fallbackAvatar =
+              org === "IPPNU" ? "/images/avatar-ippnu.svg" : "/images/avatar-ipnu.svg";
+            return {
+              id: `slide-${o.id}`,
+              name: o.fullName,
+              position: o.position,
+              organization: org,
+              photo: o.photoUrl || o.avatar || fallbackAvatar,
+              quote: o.bio || o.description || `Pengurus Harian PAC ${org} Kecamatan Dukun`,
+            };
+          });
+        }
+
+        const renamedUnits = new Map();
+        if (Array.isArray(body.units)) {
+          const patchMap = new Map();
+          body.units.forEach((entry, idx) => {
+            const id = cleanText(entry?.id, 120);
+            if (!id) return;
+            const n = Number(entry?.displayOrder ?? entry?.orderIndex);
+            const order = Number.isFinite(n) && n >= 1 ? Math.round(n) : idx + 1;
+            patchMap.set(id, { ...entry, order });
+          });
+          nextUnits = nextUnits.map((u) => {
+            if (!u || typeof u !== "object") return u;
+            const uid = String(u.id || "").trim();
+            const safeType = inferType(u);
+            const patch = patchMap.get(uid);
+            if (!patch) return { ...u, type: safeType };
+            const nextName = cleanText(patch.name, 140) || u.name;
+            const nextVillage =
+              patch.villageOrSchool !== undefined
+                ? cleanText(patch.villageOrSchool, 140) || u.villageOrSchool
+                : u.villageOrSchool;
+            const rawStatus = cleanText(patch.activeStatus, 32).toUpperCase();
+            const nextStatus = ALLOWED_STATUSES.has(rawStatus) ? rawStatus : u.activeStatus;
+            if (nextName !== u.name) renamedUnits.set(uid, nextName);
+            return {
+              ...u,
+              type: safeType,
+              name: nextName,
+              villageOrSchool: nextVillage,
+              activeStatus: nextStatus,
+              displayOrder: patch.order,
+              orderIndex: patch.order,
+              lastUpdated: updatedAt.split("T")[0],
+            };
+          });
+        }
+
+        const sortedUnits = sortByOrder(nextUnits);
+        const writes = [
+          ["settings", nextSettings],
+          ["officers", nextOfficers],
+          ["units", sortedUnits],
+        ];
+
+        if (renamedUnits.size > 0) {
+          nextOfficers = nextOfficers.map((o) => {
+            const uid = getRecordScopeId(o);
+            return uid && renamedUnits.has(uid) ? { ...o, unitName: renamedUnits.get(uid) } : o;
+          });
+          writes[1] = ["officers", nextOfficers];
+          for (const relKey of ["members", "spDocs", "activities"]) {
+            const relData = await readCol(env, relKey);
+            if (Array.isArray(relData)) {
+              let changed = false;
+              const nextRel = relData.map((item) => {
+                const uid = getRecordScopeId(item);
+                if (uid && renamedUnits.has(uid)) {
+                  changed = true;
+                  const newUnitName = renamedUnits.get(uid);
+                  return relKey === "activities"
+                    ? { ...item, unitName: newUnitName, organizer: newUnitName }
+                    : { ...item, unitName: newUnitName };
+                }
+                return item;
+              });
+              if (changed) writes.push([relKey, nextRel]);
+            }
+          }
+        }
+
+        const result = await writeMultipleCols(env, writes);
+        return json(
+          request,
+          env,
+          {
+            ok: true,
+            version: result.version,
+            updatedAt: result.updatedAt,
+            updatedBy,
+            settings: nextSettings,
+            officers: nextOfficers,
+            units: sortedUnits,
+          },
+          200,
+          { "Cache-Control": "no-store" }
+        );
       }
 
       // 4d. Detail Pengurus by ID / NIA / Slug
