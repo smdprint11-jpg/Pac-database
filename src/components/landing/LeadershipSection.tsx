@@ -25,7 +25,9 @@ import {
   getOfficerFallbackAvatar,
   handleImageError,
   isSafeFileUrl,
+  mergeOfficerPreferRealPhoto,
   resolveImageUrl,
+  resolveOfficerPhotoUrl,
   slugifyIdentifier,
 } from '../../utils/rbac';
 import { useSwipeGesture } from '../../hooks/useSwipeGesture';
@@ -191,7 +193,15 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
       } else if (res.ok) {
         const data = await res.json();
         if (data?.officer) {
-          setFetchedOfficer(data.officer as Officer);
+          const remoteOfficer = data.officer as Officer;
+          setFetchedOfficer(
+            localMatch ? mergeOfficerPreferRealPhoto(localMatch, remoteOfficer) : remoteOfficer
+          );
+        }
+      } else if (res.status === 404) {
+        // Pertahankan data & foto pengurus lokal yang sudah termuat saat endpoint detail 404
+        if (!localMatch) {
+          setDetailError('Data pengurus tidak ditemukan atau telah diperbarui.');
         }
       } else if (!localMatch) {
         setDetailError('Data pengurus tidak ditemukan atau telah diperbarui.');
@@ -263,13 +273,16 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDetailModalOpen]);
 
-  const liveSelectedOfficer = fetchedOfficer
-    ? fetchedOfficer
-    : selectedOfficer
+  const baseLocalOfficer = selectedOfficer
     ? findOfficerByIdentifier(officers, selectedOfficer.id) ||
       findOfficerByIdentifier(officers, selectedOfficer.nia) ||
       selectedOfficer
     : null;
+  const liveSelectedOfficer = fetchedOfficer
+    ? baseLocalOfficer
+      ? mergeOfficerPreferRealPhoto(baseLocalOfficer, fetchedOfficer)
+      : fetchedOfficer
+    : baseLocalOfficer;
 
   const gridColsClass =
     itemsPerSlide === 1
@@ -429,8 +442,8 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
                   className={`w-full shrink-0 grid ${gridColsClass} gap-2.5 sm:gap-5 p-0.5`}
                 >
                   {pageItems.map((officer) => {
-                    const officerPhoto = officer.photoUrl || officer.avatar;
                     const fallback = getOfficerFallbackAvatar(officer.organization);
+                    const photoSrc = resolveOfficerPhotoUrl(officer, fallback);
                     return (
                       <button
                         key={officer.id}
@@ -442,7 +455,8 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
                           {/* Portrait frame: compact on mobile 2-col, larger on desktop */}
                           <div className="aspect-[3/4] max-h-[155px] sm:max-h-[340px] w-full rounded-xl sm:rounded-2xl overflow-hidden bg-white/55 border border-white/80 shadow-xs">
                             <img
-                              src={resolveImageUrl(officerPhoto, fallback)}
+                              key={photoSrc}
+                              src={photoSrc}
                               alt={officer.fullName}
                               loading="lazy"
                               decoding="async"
@@ -571,18 +585,20 @@ export const LeadershipSection: React.FC<LeadershipSectionProps> = ({
               )}
 
               <div className="flex items-center gap-4 p-4 rounded-2xl glass-tint">
-                <img
-                  src={resolveImageUrl(
-                    liveSelectedOfficer.photoUrl || liveSelectedOfficer.avatar,
-                    getOfficerFallbackAvatar(liveSelectedOfficer.organization)
-                  )}
-                  alt={liveSelectedOfficer.fullName}
-                  referrerPolicy="no-referrer"
-                  onError={(e) =>
-                    handleImageError(e, getOfficerFallbackAvatar(liveSelectedOfficer.organization))
-                  }
-                  className="w-16 h-20 rounded-xl object-cover object-top border border-white/80 shrink-0 bg-white/50 shadow-sm"
-                />
+                {(() => {
+                  const modalFallback = getOfficerFallbackAvatar(liveSelectedOfficer.organization);
+                  const modalPhotoSrc = resolveOfficerPhotoUrl(liveSelectedOfficer, modalFallback);
+                  return (
+                    <img
+                      key={modalPhotoSrc}
+                      src={modalPhotoSrc}
+                      alt={liveSelectedOfficer.fullName}
+                      referrerPolicy="no-referrer"
+                      onError={(e) => handleImageError(e, modalFallback)}
+                      className="w-16 h-20 rounded-xl object-cover object-top border border-white/80 shrink-0 bg-white/50 shadow-sm"
+                    />
+                  );
+                })()}
 
                 <div className="min-w-0 flex-1 space-y-1">
                   <p className="text-[11px] font-semibold text-[#0F6B43] uppercase tracking-wider">

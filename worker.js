@@ -3575,6 +3575,85 @@ export default {
         });
       }
 
+      // 4d. Detail Pengurus by ID / NIA / Slug
+      const officerDetailMatch = pathname.match(/^\/api\/officers\/([^/]+)$/);
+      if (officerDetailMatch && request.method === "GET") {
+        let rawId = officerDetailMatch[1] || "";
+        try {
+          rawId = decodeURIComponent(rawId);
+        } catch {
+          // keep raw segment
+        }
+        rawId = rawId.trim();
+        const lowerId = rawId.toLowerCase();
+        const normNia = lowerId.replace(/[^a-z0-9]/g, "");
+        const slug = slugifyId(rawId);
+        const session = await getSession(request, env);
+
+        const colOfficers = await readCol(env, "officers");
+        const pool = Array.isArray(colOfficers) ? colOfficers : [];
+
+        const matchesOfficer = (o) => {
+          const oId = String(o?.id || "").trim();
+          const oName = String(o?.fullName || o?.full_name || "").trim();
+          const oNia = String(o?.nia || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+          return (
+            oId.toLowerCase() === lowerId ||
+            (slug && slugifyId(oId) === slug) ||
+            (normNia && oNia && oNia === normNia) ||
+            oName.toLowerCase() === lowerId ||
+            (slug && oName && slugifyId(oName) === slug)
+          );
+        };
+
+        let matched = pool.find(matchesOfficer) || null;
+
+        if (!matched) {
+          const settingsObj = await readCol(env, "settings");
+          const slider = Array.isArray(settingsObj?.pacOfficersSlider)
+            ? settingsObj.pacOfficersSlider
+            : [];
+          const matchedSlide = slider.find((slide) => {
+            const rawSlideId = String(slide?.id || "").trim();
+            const cleanSlideId = rawSlideId.replace(/^slide-/i, "");
+            const sName = String(slide?.name || "").trim();
+            return (
+              rawSlideId.toLowerCase() === lowerId ||
+              cleanSlideId.toLowerCase() === lowerId ||
+              (slug && slugifyId(cleanSlideId) === slug) ||
+              sName.toLowerCase() === lowerId ||
+              (slug && sName && slugifyId(sName) === slug)
+            );
+          });
+          if (matchedSlide) {
+            matched = {
+              id: String(matchedSlide.id || "").replace(/^slide-/i, ""),
+              fullName: matchedSlide.name || "",
+              position: matchedSlide.position || "",
+              organization: matchedSlide.organization || "",
+              photoUrl: matchedSlide.photo || "",
+              avatar: matchedSlide.photo || "",
+              bio: matchedSlide.quote || "",
+              description: matchedSlide.quote || "",
+              status: "Aktif",
+            };
+          }
+        }
+
+        if (!matched) {
+          return json(request, env, { ok: false, error: "Pengurus tidak ditemukan" }, 404);
+        }
+
+        const unitScope = getRecordScopeId(matched);
+        if (unitScope && session && !isAdmin(session) && !scopesMatch(unitScope, session.scopeId)) {
+          return json(request, env, { ok: false, error: "Akses ditolak (403)" }, 403);
+        }
+
+        return json(request, env, { ok: true, officer: matched }, 200, {
+          "Cache-Control": "no-store",
+        });
+      }
+
       // 5. Fallback API 404 (jangan pernah kembalikan HTML SPA untuk /api/*)
       if (pathname.startsWith("/api/")) {
         return json(

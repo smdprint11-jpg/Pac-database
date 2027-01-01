@@ -47,10 +47,12 @@ import {
   getUserScopeId,
   isAdminRole,
   isBranchRole,
+  isPlaceholderAvatarUrl,
   isSuperAdmin,
   isUserReadOnly,
   matchesUnitScope,
   resolveImageUrl,
+  resolveOfficerPhotoUrl,
   sortByDisplayOrder,
 } from '../utils/rbac';
 import {
@@ -555,13 +557,32 @@ function persistToApiBackend<T>(key: string, data: T, shouldSyncRemote = true): 
 
 function normalizeOfficer(o: Officer): Officer {
   const initialMatch = INITIAL_OFFICERS.find((init) => init.id === o.id);
-  const fallback = getOfficerFallbackAvatar(o.organization);
-  const rawPhoto = o.photoUrl || o.avatar || initialMatch?.photoUrl || (!o.unitId ? fallback : '');
-  const photo = rawPhoto ? resolveImageUrl(rawPhoto, fallback) : !o.unitId ? fallback : '';
+  const rawOrg = String(o.organization || initialMatch?.organization || '').trim().toUpperCase();
+  const normalizedOrg: Officer['organization'] =
+    rawOrg === 'IPPNU'
+      ? 'IPPNU'
+      : rawOrg === 'IPNU'
+      ? 'IPNU'
+      : /\bippnu\b/i.test(String(o.position || ''))
+      ? 'IPPNU'
+      : /\bipnu\b/i.test(String(o.position || ''))
+      ? 'IPNU'
+      : o.organization;
+  const fallback = getOfficerFallbackAvatar(normalizedOrg);
+  const resolvedCandidate = resolveOfficerPhotoUrl(o, '');
+  const initialCandidate = initialMatch ? resolveOfficerPhotoUrl(initialMatch, '') : '';
+  const photo = !isPlaceholderAvatarUrl(resolvedCandidate)
+    ? resolvedCandidate
+    : !isPlaceholderAvatarUrl(initialCandidate)
+    ? initialCandidate
+    : !o.unitId
+    ? fallback
+    : '';
   const bioText = o.bio || o.description || initialMatch?.bio || '';
   const order = o.orderIndex ?? o.displayOrder ?? initialMatch?.orderIndex ?? 1;
   return {
     ...o,
+    organization: normalizedOrg,
     photoUrl: photo,
     avatar: photo,
     bio: bioText,
@@ -2441,22 +2462,26 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         prevOfficers.map((o) => {
           if (!o.unitId && o.position.toLowerCase().includes('ketua') && !o.position.toLowerCase().includes('wakil')) {
             if (o.organization === 'IPNU' && activeIpnu) {
+              const leaderPhoto = !isPlaceholderAvatarUrl(activeIpnu.photo) ? activeIpnu.photo : '';
+              const nextPhoto = leaderPhoto || resolveOfficerPhotoUrl(o, '');
               return normalizeOfficer({
                 ...o,
                 fullName: activeIpnu.name,
-                photoUrl: activeIpnu.photo || o.photoUrl,
-                avatar: activeIpnu.photo || o.avatar,
+                photoUrl: nextPhoto,
+                avatar: nextPhoto,
                 period: activeIpnu.period || o.period,
                 bio: activeIpnu.visionOrQuote || o.bio,
                 description: activeIpnu.visionOrQuote || o.description,
               });
             }
             if (o.organization === 'IPPNU' && activeIppnu) {
+              const leaderPhoto = !isPlaceholderAvatarUrl(activeIppnu.photo) ? activeIppnu.photo : '';
+              const nextPhoto = leaderPhoto || resolveOfficerPhotoUrl(o, '');
               return normalizeOfficer({
                 ...o,
                 fullName: activeIppnu.name,
-                photoUrl: activeIppnu.photo || o.photoUrl,
-                avatar: activeIppnu.photo || o.avatar,
+                photoUrl: nextPhoto,
+                avatar: nextPhoto,
                 period: activeIppnu.period || o.period,
                 bio: activeIppnu.visionOrQuote || o.bio,
                 description: activeIppnu.visionOrQuote || o.description,
@@ -2486,13 +2511,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           );
 
           if (match) {
+            const slidePhoto = !isPlaceholderAvatarUrl(slide.photo) ? slide.photo : '';
+            const nextPhoto = slidePhoto || resolveOfficerPhotoUrl(match, '');
             return normalizeOfficer({
               ...match,
               fullName: slide.name,
               position: slide.position,
               organization: slide.organization,
-              photoUrl: slide.photo || match.photoUrl,
-              avatar: slide.photo || match.avatar,
+              photoUrl: nextPhoto,
+              avatar: nextPhoto,
               bio: slide.quote || match.bio,
               description: slide.quote || match.description,
               orderIndex: idx + 1,
@@ -2827,12 +2854,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       name: o.fullName,
       position: o.position,
       organization: (o.organization === 'IPPNU' ? 'IPPNU' : 'IPNU') as 'IPNU' | 'IPPNU',
-      photo:
-        o.photoUrl ||
-        o.avatar ||
-        (o.organization === 'IPPNU'
-          ? 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=400&q=80'
-          : 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80'),
+      photo: resolveOfficerPhotoUrl(o, getOfficerFallbackAvatar(o.organization)),
       quote:
         o.bio ||
         o.description ||
@@ -2958,6 +2980,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             ...updated,
             photoUrl: updated.photoUrl !== undefined ? updated.photoUrl : updated.avatar !== undefined ? updated.avatar : o.photoUrl || o.avatar,
             avatar: updated.avatar !== undefined ? updated.avatar : updated.photoUrl !== undefined ? updated.photoUrl : o.avatar || o.photoUrl,
+            photoFileId: updated.photoFileId !== undefined ? updated.photoFileId : o.photoFileId,
+            photoViewUrl: updated.photoViewUrl !== undefined ? updated.photoViewUrl : o.photoViewUrl,
             bio: updated.bio !== undefined ? updated.bio : updated.description !== undefined ? updated.description : o.bio || o.description,
             description: updated.description !== undefined ? updated.description : updated.bio !== undefined ? updated.bio : o.description || o.bio,
             orderIndex: updated.orderIndex ?? updated.displayOrder ?? o.orderIndex ?? o.displayOrder,

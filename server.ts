@@ -3101,7 +3101,7 @@ async function startServer() {
       const sqlOfficers = await getAllOfficersFromSql();
       const pool = Array.isArray(colOfficers) && colOfficers.length > 0 ? colOfficers : sqlOfficers;
 
-      const matched = pool.find((o: any) => {
+      let matched = pool.find((o: any) => {
         const oId = String(o?.id || '').trim();
         const oName = String(o?.fullName || o?.full_name || '').trim();
         return (
@@ -3112,12 +3112,44 @@ async function startServer() {
           (slug && oName && slugifyId(oName) === slug)
         );
       });
-      if (!matched) return res.status(404).json({ error: 'Pengurus tidak ditemukan' });
+      if (!matched) {
+        const settingsRow = await getCollectionByKey('settings');
+        const settingsObj = settingsRow?.dataJson ? JSON.parse(settingsRow.dataJson) : null;
+        const slider = Array.isArray(settingsObj?.pacOfficersSlider)
+          ? settingsObj.pacOfficersSlider
+          : [];
+        const matchedSlide = slider.find((slide: any) => {
+          const rawSlideId = String(slide?.id || '').trim();
+          const cleanSlideId = rawSlideId.replace(/^slide-/i, '');
+          const sName = String(slide?.name || '').trim();
+          return (
+            rawSlideId.toLowerCase() === lowerId ||
+            cleanSlideId.toLowerCase() === lowerId ||
+            (slug && slugifyId(cleanSlideId) === slug) ||
+            sName.toLowerCase() === lowerId ||
+            (slug && sName && slugifyId(sName) === slug)
+          );
+        });
+        if (matchedSlide) {
+          matched = {
+            id: String(matchedSlide.id || '').replace(/^slide-/i, ''),
+            fullName: matchedSlide.name || '',
+            position: matchedSlide.position || '',
+            organization: matchedSlide.organization || '',
+            photoUrl: matchedSlide.photo || '',
+            avatar: matchedSlide.photo || '',
+            bio: matchedSlide.quote || '',
+            description: matchedSlide.quote || '',
+            status: 'Aktif',
+          };
+        }
+      }
+      if (!matched) return res.status(404).json({ ok: false, error: 'Pengurus tidak ditemukan' });
       const unitScope = getRecordScopeId(matched);
       if (unitScope && session && !isAdminSession(session) && unitScope !== session.scopeId) {
-        return res.status(403).json({ error: 'Akses ditolak (403)' });
+        return res.status(403).json({ ok: false, error: 'Akses ditolak (403)' });
       }
-      res.json({ officer: matched });
+      res.json({ ok: true, officer: matched });
     } catch (error: any) {
       res.status(500).json({ error: error.message || 'Gagal memuat detail pengurus' });
     }

@@ -421,9 +421,21 @@ export function isSafeFileUrl(url?: string | null): boolean {
 }
 
 export function getOfficerFallbackAvatar(organization?: string | null): string {
-  if (organization === 'IPPNU') return LOCAL_FALLBACK_IMAGES.avatarIppnu;
-  if (organization === 'IPNU') return LOCAL_FALLBACK_IMAGES.avatarIpnu;
+  const org = String(organization || '').trim().toUpperCase();
+  if (org === 'IPPNU') return LOCAL_FALLBACK_IMAGES.avatarIppnu;
+  if (org === 'IPNU') return LOCAL_FALLBACK_IMAGES.avatarIpnu;
   return LOCAL_FALLBACK_IMAGES.avatarDefault;
+}
+
+export function isPlaceholderAvatarUrl(url?: string | null): boolean {
+  const trimmed = String(url || '').trim().toLowerCase();
+  if (!trimmed) return true;
+  return (
+    trimmed.includes('/images/avatar-ipnu.svg') ||
+    trimmed.includes('/images/avatar-ippnu.svg') ||
+    trimmed.includes('/images/avatar-default.svg') ||
+    trimmed.includes('images.unsplash.com')
+  );
 }
 
 export function extractGoogleDriveFileId(url?: string | null): string | null {
@@ -472,6 +484,69 @@ export function resolveImageUrl(
   return fallback;
 }
 
+export function resolveOfficerPhotoUrl(
+  officer?: Partial<Officer> & Record<string, any> | null,
+  fallback?: string
+): string {
+  const safeFallback =
+    fallback !== undefined ? fallback : getOfficerFallbackAvatar(officer?.organization);
+  if (!officer) return safeFallback;
+
+  const candidates = [
+    officer.photoUrl,
+    officer.avatar,
+    officer.photoViewUrl,
+    officer.photo_url,
+    officer.photo_view_url,
+  ]
+    .map((v) => String(v || '').trim())
+    .filter(Boolean);
+
+  for (const raw of candidates) {
+    if (!isPlaceholderAvatarUrl(raw)) {
+      const resolved = resolveImageUrl(raw, '');
+      if (resolved) return resolved;
+    }
+  }
+
+  const rawFileId = String(officer.photoFileId || officer.photo_file_id || '').trim();
+  if (rawFileId) {
+    return `https://lh3.googleusercontent.com/d/${encodeURIComponent(rawFileId)}`;
+  }
+
+  return safeFallback;
+}
+
+export function mergeOfficerPreferRealPhoto(
+  localOfficer: Officer,
+  remoteOfficer: Partial<Officer>
+): Officer {
+  const merged = { ...localOfficer, ...remoteOfficer } as Officer;
+  const localOrg = String(localOfficer.organization || '').trim();
+  const remoteOrg = String(remoteOfficer.organization || '').trim();
+  if (!remoteOrg && localOrg) {
+    merged.organization = localOfficer.organization;
+  }
+
+  const localPhoto = resolveOfficerPhotoUrl(localOfficer, '');
+  const remotePhoto = resolveOfficerPhotoUrl(remoteOfficer, '');
+  const chosenPhoto = !isPlaceholderAvatarUrl(remotePhoto)
+    ? remotePhoto
+    : !isPlaceholderAvatarUrl(localPhoto)
+    ? localPhoto
+    : getOfficerFallbackAvatar(merged.organization);
+
+  merged.photoUrl = chosenPhoto;
+  merged.avatar = chosenPhoto;
+  if (!merged.photoFileId && localOfficer.photoFileId) {
+    merged.photoFileId = localOfficer.photoFileId;
+  }
+  if (!merged.photoViewUrl && localOfficer.photoViewUrl) {
+    merged.photoViewUrl = localOfficer.photoViewUrl;
+  }
+  return merged;
+}
+
 export function handleImageError(
   event: { currentTarget: HTMLImageElement },
   fallback: string = LOCAL_FALLBACK_IMAGES.activity
@@ -481,18 +556,23 @@ export function handleImageError(
   if (!currentSrc || currentSrc === fallback) return;
 
   const driveFileId = extractGoogleDriveFileId(currentSrc);
-  if (
-    driveFileId &&
-    img.dataset.driveFallbackTried !== driveFileId &&
-    !/drive\.google\.com\/uc\?/i.test(currentSrc)
-  ) {
-    img.dataset.driveFallbackTried = driveFileId;
-    img.src = `https://drive.google.com/uc?export=view&id=${encodeURIComponent(driveFileId)}`;
-    return;
+  if (driveFileId) {
+    const triedStep = img.dataset.driveFallbackStep || '';
+    if (triedStep !== 'uc' && triedStep !== 'thumb' && !/drive\.google\.com\/uc\?/i.test(currentSrc)) {
+      img.dataset.driveFallbackStep = 'uc';
+      img.src = `https://drive.google.com/uc?export=view&id=${encodeURIComponent(driveFileId)}`;
+      return;
+    }
+    if (triedStep !== 'thumb' && !/drive\.google\.com\/thumbnail\?/i.test(currentSrc)) {
+      img.dataset.driveFallbackStep = 'thumb';
+      img.src = `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveFileId)}&sz=w800`;
+      return;
+    }
   }
 
   if (img.dataset.fallbackApplied === currentSrc) return;
   img.dataset.fallbackApplied = currentSrc;
   img.src = fallback;
 }
+
 

@@ -39,7 +39,9 @@ import {
   handleImageError,
   isSafeFileUrl,
   LOCAL_FALLBACK_IMAGES,
+  mergeOfficerPreferRealPhoto,
   resolveImageUrl,
+  resolveOfficerPhotoUrl,
   slugifyIdentifier,
   sortByDisplayOrder,
 } from '../../utils/rbac';
@@ -1004,7 +1006,15 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
       } else if (res.ok) {
         const data = await res.json();
         if (data?.officer) {
-          setFetchedOfficer(data.officer as Officer);
+          const remoteOfficer = data.officer as Officer;
+          setFetchedOfficer(
+            localMatch ? mergeOfficerPreferRealPhoto(localMatch, remoteOfficer) : remoteOfficer
+          );
+        }
+      } else if (res.status === 404) {
+        // Pertahankan data & foto pengurus lokal yang sudah termuat saat endpoint detail 404
+        if (!localMatch) {
+          setDetailError('Data pengurus tidak ditemukan atau telah diperbarui.');
         }
       } else if (!localMatch) {
         setDetailError('Data pengurus tidak ditemukan atau telah diperbarui.');
@@ -1074,7 +1084,16 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDetailOpen]);
 
-  const liveOfficer = fetchedOfficer || selectedOfficer;
+  const baseLocalOfficer = selectedOfficer
+    ? findOfficerByIdentifier(officers, selectedOfficer.id) ||
+      findOfficerByIdentifier(officers, selectedOfficer.nia) ||
+      selectedOfficer
+    : null;
+  const liveOfficer = fetchedOfficer
+    ? baseLocalOfficer
+      ? mergeOfficerPreferRealPhoto(baseLocalOfficer, fetchedOfficer)
+      : fetchedOfficer
+    : baseLocalOfficer;
   const pageTitle =
     settings.navMenuLabels?.pengurus || 'Kepengurusan PAC';
 
@@ -1184,6 +1203,8 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
         {filteredOfficers.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {filteredOfficers.map((officer) => {
+              const fallback = getOfficerFallbackAvatar(officer.organization);
+              const photoSrc = resolveOfficerPhotoUrl(officer, fallback);
               return (
                 <div
                   key={officer.id}
@@ -1193,15 +1214,11 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
                   <div className="space-y-3">
                     <div className="flex items-start gap-3">
                       <img
-                        src={resolveImageUrl(
-                          officer.photoUrl || officer.avatar,
-                          getOfficerFallbackAvatar(officer.organization)
-                        )}
+                        key={photoSrc}
+                        src={photoSrc}
                         alt={officer.fullName}
                         referrerPolicy="no-referrer"
-                        onError={(e) =>
-                          handleImageError(e, getOfficerFallbackAvatar(officer.organization))
-                        }
+                        onError={(e) => handleImageError(e, fallback)}
                         className="w-20 h-24 sm:w-24 sm:h-28 rounded-xl object-cover object-top border border-white/80 bg-white/40 shrink-0"
                       />
                       <div className="min-w-0 flex-1 space-y-0.5">
@@ -1284,18 +1301,20 @@ export const PengurusDedicatedPage: React.FC<PengurusDedicatedPageProps> = ({
         ) : liveOfficer ? (
           <div className="space-y-4">
             <div className="flex items-center gap-4 p-4 rounded-2xl bg-emerald-50/70 border border-emerald-100">
-              <img
-                src={resolveImageUrl(
-                  liveOfficer.photoUrl || liveOfficer.avatar,
-                  getOfficerFallbackAvatar(liveOfficer.organization)
-                )}
-                alt={liveOfficer.fullName}
-                referrerPolicy="no-referrer"
-                onError={(e) =>
-                  handleImageError(e, getOfficerFallbackAvatar(liveOfficer.organization))
-                }
-                className="w-16 h-20 rounded-2xl object-cover border-2 border-emerald-600 shadow-md shrink-0 bg-white"
-              />
+              {(() => {
+                const modalFallback = getOfficerFallbackAvatar(liveOfficer.organization);
+                const modalPhotoSrc = resolveOfficerPhotoUrl(liveOfficer, modalFallback);
+                return (
+                  <img
+                    key={modalPhotoSrc}
+                    src={modalPhotoSrc}
+                    alt={liveOfficer.fullName}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => handleImageError(e, modalFallback)}
+                    className="w-16 h-20 rounded-2xl object-cover border-2 border-emerald-600 shadow-md shrink-0 bg-white"
+                  />
+                );
+              })()}
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5 mb-1">
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-200 text-emerald-900 uppercase">
