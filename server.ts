@@ -1,3 +1,4 @@
+import { visibleNotifications, mergeNotificationUpdates, dismissNotifications } from './src/utils/notificationPolicy.js';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -342,9 +343,7 @@ const ADMIN_ONLY_KEYS = new Set([
   'supervisors',
   'alumni',
   'users',
-  'logs',
   'weights',
-  'notifications',
 ]);
 
 const BRANCH_SCOPED_KEYS = new Set([
@@ -1156,6 +1155,7 @@ function getSessionFromReq(req: express.Request): ServerSession | null {
   if (!token) return null;
   const session = sessionsMap.get(token);
   if (!session) return null;
+  if(req.headers['x-session-user'] && req.headers['x-session-user'] !== String(session.userId))return null;
   if (new Date(session.expiresAt).getTime() <= Date.now()) {
     sessionsMap.delete(token);
     return null;
@@ -1206,6 +1206,7 @@ function createSessionForUser(user: any, impersonatedBy?: string): ServerSession
 }
 
 function filterCollectionBySession(key: string, data: any, session: ServerSession | null): any {
+  if(key==='notifications') return visibleNotifications(data,session);
   if (key === 'users') {
     if (!isAdminSession(session)) return undefined;
     return Array.isArray(data) ? data.map(toSafePublicUser).filter(Boolean) : [];
@@ -1289,7 +1290,11 @@ function mergeBranchScopedCollection(
       unitName: session.unitName || item?.unitName,
     };
   });
-  return { ok: true, merged: [...otherUnits, ...ownUnits] };
+  const otherIds=new Set(otherUnits.map(x=>String(x.id)));
+  if(ownUnits.some(x=>!x.id||otherIds.has(String(x.id)))) return {ok:false,error:'ID milik unit lain.'};
+  const map = new Map(prevList.map((x:any)=>[String(x.id),x]));
+  for(const x of ownUnits) map.set(String(x.id),{...map.get(String(x.id)),...x});
+  return {ok:true,merged:[...map.values()]};
 }
 
 function hashIncomingUsers(incoming: unknown, existing: unknown): any[] {
@@ -2400,12 +2405,7 @@ async function startServer() {
 
       const session = getSessionFromReq(req);
       const existingUsers = await readUsersFromSql();
-      const isInitialBootstrap =
-        !forceAuth &&
-        existingUsers.length === 0 &&
-        batchCollections &&
-        typeof batchCollections === 'object' &&
-        !session;
+      const isInitialBootstrap = false;
 
       if (!session && !isInitialBootstrap) {
         return res.status(401).json({ error: 'Autentikasi diperlukan (401)' });
@@ -2456,6 +2456,11 @@ async function startServer() {
             status: 403,
             error: writeCheck.error || 'Akses ditolak (403)',
           };
+        }
+        if (key === 'notifications' || key === 'logs') {
+          const row=await getCollectionByKey(key);const old=row?.dataJson?JSON.parse(row.dataJson):[];
+          const merged=key==='notifications'?mergeNotificationUpdates(old,cleanVal,session):[...(Array.isArray(cleanVal)?cleanVal:[]).filter(x=>!old.some((y:any)=>y.id===x.id)).map(x=>({...x,userName:session.fullName||session.username,userRole:session.role})),...old].slice(0,1000);
+          await upsertCollection(key,merged);return {ok:true};
         }
         if (key === 'users') {
           if (!Array.isArray(cleanVal)) {
@@ -2577,12 +2582,19 @@ async function startServer() {
             }
             return item;
           });
-          await upsertCollection(key, mergedArr);
-          if (key === 'officers') await syncOfficersArrayToRelational(mergedArr);
+          const byId = new Map(existingArr.map(x=>[String(x.id),x]));
+          for(const x of mergedArr) byId.set(String(x.id),x);
+          const mergedFull=[...byId.values()];
+          await upsertCollection(key, mergedFull);
+          if (key === 'officers') await syncOfficersArrayToRelational(mergedFull);
           return { ok: true };
         }
-        await upsertCollection(key, cleanVal);
-        if (key === 'officers') await syncOfficersArrayToRelational(cleanVal);
+        if(Array.isArray(cleanVal)) {
+          const row=await getCollectionByKey(key); const old=row?.dataJson?JSON.parse(row.dataJson):[];
+          const map=new Map((Array.isArray(old)?old:[]).map((x:any)=>[String(x.id),x]));
+          for(const x of cleanVal) map.set(String(x.id),x);
+          await upsertCollection(key,[...map.values()]);
+        } else await upsertCollection(key,cleanVal);
         return { ok: true };
       };
 
@@ -2639,7 +2651,7 @@ async function startServer() {
     const cleanedMap: Record<string, string[]> = {};
     for (const [rawCol, rawIds] of Object.entries(deletionsMap)) {
       const colKey = resolveCollectionKeyServer(rawCol);
-      if (!colKey || colKey === 'settings' || colKey === 'weights') {
+      if (!colKey || ['settings','weights','notifications','logs'].includes(colKey)) {
         throw Object.assign(new Error(`Koleksi "${rawCol}" tidak mendukung penghapusan per item.`), { status: 400 });
       }
       const writeCheck = canSessionWriteCollection(session, colKey);
@@ -2732,6 +2744,16 @@ async function startServer() {
     }
   });
 
+  app.post('/api/notifications/dismiss',async(req,res)=>{
+    const session=getSessionFromReq(req);
+    if(!session)return res.status(401).json({ok:false,error:'Sesi tidak valid.'});
+    if(!Array.isArray(req.body?.ids))return res.status(400).json({ok:false,error:'ID tidak valid.'});
+    try{
+      const row=await getCollectionByKey('notifications');
+      await upsertCollection('notifications',dismissNotifications(row?.dataJson?JSON.parse(row.dataJson):[],req.body.ids,session));
+      invalidatePublicStateCache();return res.json({ok:true,version:String(stateRevision),updatedAt:stateUpdatedAt});
+    }catch(e:any){return res.status(500).json({ok:false,error:e.message});}
+  });
   app.post('/api/state/delete', async (req, res) => {
     const session = getSessionFromReq(req);
     if (!session) return res.status(401).json({ ok: false, error: 'Autentikasi diperlukan (401).' });
@@ -2885,7 +2907,7 @@ async function startServer() {
           ? `${entityLabel} telah ${parsed.label.toLowerCase()} oleh ${session.fullName || session.username}. Catatan: ${note}`
           : `${entityLabel} telah ${parsed.label.toLowerCase()} oleh ${session.fullName || session.username}.`,
         note,
-        targetRole: isPacScopedSp ? 'admin_pac' : scopeId ? 'operator_ranting' : 'all',
+        targetRole: isPacScopedSp || !scopeId ? 'admin_pac' : 'operator_ranting',
         targetUnitId: isPacScopedSp ? undefined : scopeId || undefined,
         scopeId: isPacScopedSp ? undefined : scopeId || undefined,
         timestamp: nowIso.replace('T', ' ').substring(0, 16),
@@ -3008,6 +3030,7 @@ async function startServer() {
             : allSqlOfficers;
       }
 
+      payload.sessionUserId = session?.userId || null;
       const jsonStr = JSON.stringify(payload);
       res.setHeader('X-State-Version', version);
       res.setHeader('X-State-Updated-At', stateUpdatedAt);

@@ -1,3 +1,4 @@
+import { visibleNotifications, mergeNotificationUpdates, dismissNotifications, canReceiveNotification } from "./src/utils/notificationPolicy.js";
 const SESSION_TTL_SECONDS = 60 * 60 * 12; // 12 hours
 
 const STATE_KEYS = [
@@ -11,6 +12,7 @@ const STATE_KEYS = [
   "spDocs",
   "activities",
   "users",
+  "logs",
   "notifications",
   "weights",
 ];
@@ -21,7 +23,6 @@ const ADMIN_ONLY_KEYS = new Set([
   "supervisors",
   "alumni",
   "users",
-  "notifications",
   "weights",
 ]);
 
@@ -756,7 +757,7 @@ function buildCorsHeaders(request, env, cacheControl = "no-store") {
     "Content-Type": "application/json; charset=utf-8",
     "Access-Control-Allow-Origin": allowOrigin,
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With, X-Admin-Reset-Token, If-None-Match, If-Match",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With, X-Session-User, X-Admin-Reset-Token, If-None-Match, If-Match",
     "Access-Control-Expose-Headers": "ETag, X-State-Version, X-State-Updated-At, X-Cache",
     "Access-Control-Allow-Credentials": "true",
     "X-Content-Type-Options": "nosniff",
@@ -1095,6 +1096,7 @@ function extractBearerCandidates(request) {
       seen.add(token);
       candidates.push(token);
     }
+    return candidates; // an explicit bearer must never fall back to another account cookie
   }
   const cookieTokens = parseAllCookieValues(request.headers.get("Cookie"), SESSION_COOKIE_NAME);
   for (const cookieToken of cookieTokens) {
@@ -1368,9 +1370,7 @@ function scopesMatch(a, b) {
   const sb = String(b || "").trim();
   if (!sa || !sb) return false;
   if (sa === sb) return true;
-  const slugA = slugifyId(sa);
-  const slugB = slugifyId(sb);
-  return Boolean(slugA && slugB && slugA === slugB);
+  return sa.toLowerCase() === sb.toLowerCase();
 }
 
 function isSafeHttpUrl(raw, allowDataImage = false) {
@@ -1513,9 +1513,12 @@ function createHttpError(status, message) {
   return err;
 }
 
+const tableInitByDb = new WeakMap();
 async function ensureD1Tables(env) {
   const d1 = getD1(env);
   if (!d1) return;
+  if(tableInitByDb.has(d1))return tableInitByDb.get(d1);
+  const init=(async()=>{
   await d1
     .prepare(
       `CREATE TABLE IF NOT EXISTS app_state_collections (
@@ -1534,19 +1537,23 @@ async function ensureD1Tables(env) {
       )`
     )
     .run();
+  })();
+  tableInitByDb.set(d1,init);
+  try {await init;}catch(e){tableInitByDb.delete(d1);throw e;}
 }
 
 async function readCol(env, key) {
   const d1 = getD1(env);
   if (d1) {
     try {
+      await ensureD1Tables(env);
       const row = await d1
         .prepare("SELECT data_json FROM app_state_collections WHERE collection_key = ?")
         .bind(key)
         .first();
       if (row?.data_json) return JSON.parse(row.data_json);
     } catch {
-      // fallback ke KV
+      throw createHttpError(503,"Database utama tidak tersedia. Coba lagi.");
     }
   }
   const kv = getKv(env);
@@ -1571,6 +1578,7 @@ async function getStateMeta(env) {
     d1
       ? (async () => {
           try {
+            await ensureD1Tables(env);
             const row = await d1
               .prepare("SELECT data_json, updated_at FROM app_state_collections WHERE collection_key = ?")
               .bind(META_STATE_KEY)
@@ -1582,7 +1590,7 @@ async function getStateMeta(env) {
               updatedAt: String(parsed?.updatedAt || row.updated_at || ""),
             };
           } catch {
-            return null;
+            throw createHttpError(503,"Metadata database utama tidak tersedia.");
           }
         })()
       : Promise.resolve(null),
@@ -1593,7 +1601,7 @@ async function getStateMeta(env) {
   const d1VerNum = parseNumericVersion(d1Meta?.version);
   const kvVerNum = parseNumericVersion(kvVersion);
 
-  if (d1Meta && d1VerNum >= kvVerNum) {
+  if (d1Meta) {
     return {
       version: d1Meta.version || "0",
       updatedAt: d1Meta.updatedAt || kvUpdatedAt || new Date(0).toISOString(),
@@ -1645,7 +1653,8 @@ async function bumpStateVersion(env) {
     tasks.push(kv.put("state_updated_at", updatedAt));
   }
 
-  await Promise.allSettled(tasks);
+  const results = await Promise.allSettled(tasks);
+  if (results.length === 0 || results[0].status !== "fulfilled") throw createHttpError(503,"Gagal menyimpan versi database utama.");
   return { version, updatedAt };
 }
 
@@ -1685,6 +1694,7 @@ async function writeCol(env, key, value, options = {}) {
     }
   }
 
+  if (d1 && !wroteD1) throw createHttpError(503,"Gagal menyimpan ke database utama D1.");
   if (kv) {
     try {
       await kv.put(`col:${key}`, serialized);
@@ -1707,18 +1717,32 @@ async function writeCol(env, key, value, options = {}) {
   return null;
 }
 
-async function writeMultipleCols(env, entries) {
-  const savedKeys = [];
-  for (const [key, value] of entries) {
-    await writeCol(env, key, value, { skipVersionBump: true });
-    savedKeys.push(key);
+async function writeMultipleCols(env, entries, expectedVersion) {
+  const savedKeys = entries.map(([key])=>key);
+  if (!savedKeys.length) return {...await getStateMeta(env),savedKeys};
+  const serialized = entries.map(([key,value])=>{
+    const data = JSON.stringify(value);
+    if (new TextEncoder().encode(data).length > MAX_COLLECTION_BYTES) throw createHttpError(413,"Ukuran koleksi melebihi batas.");
+    return [key,data];
+  });
+  const d1 = getD1(env), kv = getKv(env);
+  if (d1) {
+    await ensureD1Tables(env);
+    const current = await getStateMeta(env);
+    const expected = String(expectedVersion ?? current.version);
+    if (String(current.version) !== expected) throw createHttpError(409,"Konflik versi database.");
+    const version = String(Math.max(Date.now(),parseNumericVersion(expected)+1));
+    const updatedAt = new Date().toISOString();
+    const guard = "(NOT EXISTS(SELECT 1 FROM app_state_collections WHERE collection_key = ?) OR EXISTS(SELECT 1 FROM app_state_collections WHERE collection_key = ? AND CAST(json_extract(data_json,'$.version') AS TEXT) = ?))";
+    const sql = `INSERT INTO app_state_collections(collection_key,data_json,updated_at) SELECT ?,?,? WHERE ${guard} ON CONFLICT(collection_key) DO UPDATE SET data_json=excluded.data_json, updated_at=excluded.updated_at`;
+    const rows = [...serialized,[META_STATE_KEY,JSON.stringify({version,updatedAt})]];
+    const result = await d1.batch(rows.map(([key,data])=>d1.prepare(sql).bind(key,data,updatedAt,META_STATE_KEY,META_STATE_KEY,expected)));
+    if (!result.at(-1)?.meta?.changes) throw createHttpError(409,"Konflik versi database.");
+    if (kv) await Promise.allSettled([...serialized.map(([key,data])=>kv.put(`col:${key}`,data)),kv.put("state_version",version),kv.put("state_updated_at",updatedAt)]);
+    return {version,updatedAt,savedKeys};
   }
-  if (savedKeys.length === 0) {
-    const meta = await getStateMeta(env);
-    return { ...meta, savedKeys };
-  }
-  const meta = await bumpStateVersion(env);
-  return { ...meta, savedKeys };
+  for (const [key,value] of entries) await writeCol(env,key,value,{skipVersionBump:true});
+  return {...await bumpStateVersion(env),savedKeys};
 }
 
 function mergeSettings(existing, incoming, options = {}) {
@@ -1832,7 +1856,7 @@ function mergeArrayById(existingList, incomingList, normalizer) {
     const id = String(item.id || "").trim();
     if (id) {
       byId.set(id, item);
-      order.push(id);
+      if (!order.includes(id)) order.push(id);
     }
   }
 
@@ -2042,7 +2066,7 @@ function mergeBranchScopedCollection(key, existing, incoming, session, method, o
   const prevArr = Array.isArray(existing) ? existing : [];
   const nextArr = Array.isArray(incoming) ? incoming : [];
   const admin = isAdmin(session);
-  const isPatch = method === "PATCH";
+  const isPatch = true; // Collection updates are upserts; deletion uses dedicated endpoint.
   const isPhotoCollection = key === "officers" || key === "members" || key === "units";
 
   if (admin) {
@@ -2098,8 +2122,16 @@ function mergeBranchScopedCollection(key, existing, incoming, session, method, o
     throw createHttpError(403, "Akses ditolak (403): Akun Ranting/PK belum memiliki scopeId unit.");
   }
 
-  const others = prevArr.filter((item) => !scopesMatch(getRecordScopeId(item), scopeId));
-  const prevMine = prevArr.filter((item) => scopesMatch(getRecordScopeId(item), scopeId));
+  const scopedId = item => key === "units" ? String(item?.id || "") : getRecordScopeId(item);
+  const others = prevArr.filter((item) => !scopesMatch(scopedId(item), scopeId));
+  const prevMine = prevArr.filter((item) => scopesMatch(scopedId(item), scopeId));
+  const otherIds = new Set(others.map(item=>String(item?.id || "")));
+  for (const item of nextArr) {
+    const id = String(item?.id || "").trim();
+    const fields = key === "units" ? [id] : [item?.scopeId,item?.unitId,item?.targetUnitId,item?.ranting_id,item?.unit_id];
+    if (!id || otherIds.has(id) || fields.some(x=>x && !scopesMatch(x,scopeId))) throw createHttpError(403,"Data unit lain tidak dapat diubah.");
+    if (key === "units" && !scopesMatch(id,scopeId)) throw createHttpError(403,"Data unit lain tidak dapat diubah.");
+  }
   const prevMineById = new Map();
   for (const p of prevMine) {
     if (p && p.id) prevMineById.set(String(p.id), p);
@@ -2108,7 +2140,7 @@ function mergeBranchScopedCollection(key, existing, incoming, session, method, o
   const incomingMine = nextArr
     .filter((item) => item && typeof item === "object")
     .filter((item) => {
-      const recScope = getRecordScopeId(item);
+      const recScope = scopedId(item);
       return !recScope || scopesMatch(recScope, scopeId);
     })
     .map((item) => {
@@ -2127,8 +2159,10 @@ function mergeBranchScopedCollection(key, existing, incoming, session, method, o
             }
           : {}),
         scopeId,
-        unitId: item.unitId || scopeId,
-        targetUnitId: item.targetUnitId || scopeId,
+        unitId: scopeId,
+        targetUnitId: scopeId,
+        ranting_id: scopeId,
+        unit_id: scopeId,
       };
       return isPhotoCollection
         ? mergeRecordPreserveRealPhoto(key, baseMerged, prev)
@@ -2285,23 +2319,16 @@ async function createSession(env, user, impersonatedBy) {
     expiresAt,
   };
   const kv = getKv(env);
-  if (kv) {
-    await kv.put(`session:${token}`, JSON.stringify(session), {
-      expirationTtl: SESSION_TTL_SECONDS,
-    });
-  }
   const d1 = getD1(env);
-  if (d1) {
-    try {
-      await ensureD1Tables(env);
-      await d1
-        .prepare("INSERT OR REPLACE INTO app_sessions (token, session_json, expires_at) VALUES (?, ?, ?)")
-        .bind(token, JSON.stringify(session), expiresAt)
-        .run();
-    } catch {
-      // KV session remains active
-    }
+  if(d1){
+    await ensureD1Tables(env);
+    await d1.prepare("INSERT OR REPLACE INTO app_sessions (token, session_json, expires_at) VALUES (?, ?, ?)").bind(token,JSON.stringify(session),expiresAt).run();
   }
+  if(kv) {
+    try{await kv.put(`session:${token}`,JSON.stringify(session),{expirationTtl:SESSION_TTL_SECONDS});}
+    catch(e){if(!d1)throw e;}
+  }
+  if(!kv&&!d1)throw createHttpError(503,"Penyimpanan sesi tidak tersedia.");
   return session;
 }
 
@@ -2328,29 +2355,14 @@ async function destroySession(token, env) {
 async function readSessionByToken(token, env) {
   if (!token) return null;
   let session = null;
-  const kv = getKv(env);
-  if (kv) {
-    try {
-      const raw = await kv.get(`session:${token}`);
-      if (raw) session = JSON.parse(raw);
-    } catch {
-      session = null;
-    }
-  }
-  if (!session) {
-    const d1 = getD1(env);
-    if (d1) {
-      try {
-        await ensureD1Tables(env);
-        const row = await d1
-          .prepare("SELECT session_json FROM app_sessions WHERE token = ?")
-          .bind(token)
-          .first();
-        if (row?.session_json) session = JSON.parse(row.session_json);
-      } catch {
-        session = null;
-      }
-    }
+  const d1=getD1(env),kv=getKv(env);
+  if(d1){
+    await ensureD1Tables(env);
+    const row=await d1.prepare("SELECT session_json FROM app_sessions WHERE token = ?").bind(token).first();
+    if(row?.session_json)session=JSON.parse(row.session_json);
+  }else if(kv){
+    const raw=await kv.get(`session:${token}`);
+    if(raw)session=JSON.parse(raw);
   }
   if (!session) return null;
   if (!session?.expiresAt || new Date(session.expiresAt).getTime() <= Date.now()) {
@@ -2365,12 +2377,23 @@ async function getSession(request, env) {
   if (candidates.length === 0) return null;
   for (const token of candidates) {
     const session = await readSessionByToken(token, env);
-    if (session) return session;
+    if (session) {
+      const expectedUser = request.headers.get("X-Session-User");
+      if (expectedUser && expectedUser !== String(session.userId)) return null;
+      const users = await readCol(env,"users");
+      if (Array.isArray(users)) {
+        const user=users.find(u=>String(u.id)===String(session.userId));
+        if (!user || isUserAccountDisabled(user)) {await destroySession(token,env);continue;}
+        return {...session,role:user.role,canonicalRole:normalizeCanonicalRole(user.role),scopeId:String(user.scopeId||user.targetUnitId||""),permissions:user.permissions,allowedTabs:user.allowedTabs,restrictedTabs:user.restrictedTabs};
+      }
+      return null;
+    }
   }
   return null;
 }
 
 function filterCollection(key, data, session) {
+  if (key === "notifications") return visibleNotifications(data, session);
   if (key === "users") {
     if (!isAdmin(session)) return undefined;
     return Array.isArray(data) ? data.map(toSafeUser).filter(Boolean) : [];
@@ -2398,7 +2421,7 @@ function filterCollection(key, data, session) {
     case "members":
     case "spDocs":
     case "activities":
-      return data.filter((r) => scopesMatch(getRecordScopeId(r), scopeId));
+      return data.filter((r) => scopesMatch(getRecordScopeId(r), scopeId) && [r.scopeId,r.unitId,r.targetUnitId,r.ranting_id,r.unit_id].every(x=>!x||scopesMatch(x,scopeId)));
     case "notifications":
       return data.filter(
         (n) =>
@@ -2999,6 +3022,48 @@ export default {
         });
       }
 
+      if (pathname === "/api/auth/account" && request.method === "POST") {
+        const session = await getSession(request,env);
+        if (!session) return json(request,env,{ok:false,error:"Sesi tidak valid."},401);
+        if (session.impersonatedBy) return json(request,env,{ok:false,error:"Kembali ke akun asli untuk mengubah kredensial."},403);
+        const body = await request.json().catch(()=>null);
+        const users = await readCol(env,"users");
+        const i = Array.isArray(users)?users.findIndex(u=>String(u.id)===String(session.userId)):-1;
+        if (i<0) return json(request,env,{ok:false,error:"Akun tidak ditemukan."},404);
+        const old=users[i];
+        if (isUserAccountDisabled(old) || !body?.currentPassword || !await verifyPassword(String(body.currentPassword),getStoredPassword(old))) return json(request,env,{ok:false,error:"Kata sandi saat ini tidak sesuai."},401);
+        const next={...old};
+        if (body.newUsername !== undefined) {
+          const name=normalizeLoginIdentifier(body.newUsername);
+          if (!/^[a-z0-9._-]{3,40}$/.test(name)) return json(request,env,{ok:false,error:"Username tidak valid."},400);
+          if (users.some((u,j)=>j!==i&&normalizeLoginIdentifier(u.username)===name)) return json(request,env,{ok:false,error:"Username sudah digunakan."},409);
+          next.username=name;
+        }
+        if (body.newFullName !== undefined) {const v=String(body.newFullName).trim();if(v.length<2||v.length>120)return json(request,env,{ok:false,error:"Nama tidak valid."},400);next.fullName=v;}
+        if (body.newEmail !== undefined) {const v=String(body.newEmail).trim();if(v&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v))return json(request,env,{ok:false,error:"Email tidak valid."},400);next.email=v;}
+        if (body.newPassword) {if(String(body.newPassword).length<6)return json(request,env,{ok:false,error:"Kata sandi minimal 6 karakter."},400);next.passwordHash=await hashPassword(String(body.newPassword));delete next.password;delete next.password_hash;next.passwordUpdatedAt=new Date().toISOString();}
+        next.updatedAt=new Date().toISOString();
+        const updated=[...users];updated[i]=next;
+        const meta=await writeCol(env,"users",updated);
+        await revokeUserSessions(env,old.id);
+        const current=await createSession(env,next);
+        return withSessionCookie(request,json(request,env,{ok:true,user:toSafeUser(next),token:current.token,...meta}),current.token,env);
+      }
+      if (pathname === "/api/auth/switch-role" && request.method === "POST") {
+        const session=await getSession(request,env);
+        if (!session) return json(request,env,{ok:false,error:"Sesi tidak valid."},401);
+        const body=await request.json().catch(()=>null);
+        const users=await readCol(env,"users");
+        const rootId=session.impersonatedBy||session.userId;
+        const root=Array.isArray(users)&&users.find(u=>String(u.id)===String(rootId));
+        if (!root || isUserAccountDisabled(root) || normalizeCanonicalRole(root.role)!=="super_admin") return json(request,env,{ok:false,error:"Hanya Super Admin."},403);
+        const target=users.find(u=>String(u.id)===String(body?.targetUserId));
+        if (!target || isUserAccountDisabled(target)) return json(request,env,{ok:false,error:"Akun tujuan tidak aktif atau tidak ditemukan."},404);
+        const next=await createSession(env,target,String(target.id)===String(rootId)?undefined:rootId);
+        await destroySession(session.token,env);
+        return withSessionCookie(request,json(request,env,{ok:true,user:toSafeUser(target),token:next.token,role:next.canonicalRole,scopeId:next.scopeId,impersonatedBy:next.impersonatedBy||null}),next.token,env);
+      }
+
       // 3. Auth: Logout
       if (pathname === "/api/auth/logout" && request.method === "POST") {
         const tokens = extractBearerCandidates(request);
@@ -3008,6 +3073,10 @@ export default {
         return withClearSessionCookie(request, json(request, env, { ok: true }), env, {
           includeClearSiteData: true,
         });
+      }
+
+      if (pathname === "/api/state/reset" && request.method === "POST") {
+        return json(request,env,{ok:false,error:"Reset produksi dinonaktifkan. Buat cadangan dan gunakan prosedur pemulihan terkontrol."},403);
       }
 
       // 3b. Media Upload -> GAS Drive
@@ -3216,8 +3285,8 @@ export default {
         const meta = await getStateMeta(env);
         const roleTag = session
           ? isAdmin(session)
-            ? "admin"
-            : `scope-${slugifyId(session.scopeId || "none")}`
+            ? `admin-${encodeURIComponent(session.userId)}`
+            : `scope-${encodeURIComponent(session.scopeId || "none")}-${encodeURIComponent(session.userId)}`
           : "public";
         const etag = `W/"state-${meta.version}-${roleTag}"`;
         if (parseEtagMatches(request.headers.get("If-None-Match"), etag)) {
@@ -3241,18 +3310,30 @@ export default {
             version: meta.version,
             updatedAt: meta.updatedAt,
             state,
+            sessionUserId: session?.userId || null,
             deletedIds: tombstones,
           },
           200,
           {
             ETag: etag,
-            "Cache-Control": "private, no-cache",
+            "Cache-Control": "private, no-store",
             "X-State-Version": meta.version,
             "X-State-Updated-At": meta.updatedAt,
           }
         );
       }
 
+      if (pathname === "/api/notifications/dismiss" && request.method === "POST") {
+        const session = await getSession(request,env);
+        if (!session) return json(request,env,{ok:false,error:"Autentikasi diperlukan."},401);
+        const body = await request.json().catch(()=>null);
+        if (!Array.isArray(body?.ids)) return json(request,env,{ok:false,error:"ID notifikasi tidak valid."},400);
+        const current = await getStateMeta(env);
+        const data = await readCol(env,"notifications");
+        const next = dismissNotifications(data,body.ids,session);
+        const meta = await writeMultipleCols(env,[["notifications",next]],current.version);
+        return json(request,env,{ok:true,...meta});
+      }
       // 4c. Write State (POST / PUT / PATCH) & Layout Aliases
       const isStateWrite =
         (pathname === "/api/state" || LAYOUT_PATHS.has(pathname)) &&
@@ -3305,7 +3386,8 @@ export default {
           }
         }
 
-        const incomingState = body.state && typeof body.state === "object" ? body.state : body;
+        const incomingState = body.state ?? body.collections ?? body;
+        if (!incomingState || typeof incomingState !== "object" || Array.isArray(incomingState) || !STATE_KEYS.some(k => Object.hasOwn(incomingState,k))) return json(request,env,{ok:false,error:"Tidak ada koleksi valid."},400);
         const allowEmpty = Boolean(body.allowEmpty || body.deleteEmpty);
         const isSeedRequest = Boolean(body.isSeed);
         const clearFields = Array.isArray(body.clearFields) ? body.clearFields : [];
@@ -3333,8 +3415,28 @@ export default {
             continue;
           }
           let nextVal = incomingState[key];
+          if (key !== "settings" && key !== "weights" && !Array.isArray(nextVal)) throw createHttpError(400,"Koleksi harus berupa array.");
+          if (!isSuperAdmin(session) && !["logs","notifications"].includes(key)) {
+            const old = Array.isArray(existing) ? existing : [];
+            const incoming = Array.isArray(nextVal) ? nextVal : [];
+            const oldIds = new Set(old.map(x=>String(x?.id)));
+            if (Array.isArray(nextVal) && session.permissions?.canCreate === false && incoming.some(x=>!oldIds.has(String(x?.id)))) throw createHttpError(403,"Izin tambah dibatasi.");
+            if (session.permissions?.canEdit === false && (!Array.isArray(nextVal) || incoming.some(x=>oldIds.has(String(x?.id))))) throw createHttpError(403,"Izin edit dibatasi.");
+            if (Array.isArray(nextVal) && request.method !== "PATCH" && session.permissions?.canDelete === false && old.some(x=>!incoming.some(n=>String(n?.id)===String(x?.id)))) throw createHttpError(403,"Izin hapus dibatasi.");
+          }
 
-          if (key === "users") {
+
+          if (key === "notifications") {
+            const previousIds = new Set((Array.isArray(existing)?existing:[]).map(n=>String(n.id)));
+            const units = await readCol(env,"units");
+            for(const n of nextVal) if(!previousIds.has(String(n?.id)) && n?.targetUnitId && !(Array.isArray(units)&&units.some(u=>scopesMatch(u.id,n.targetUnitId)))) throw createHttpError(400,"Unit tujuan notifikasi tidak ditemukan.");
+            nextVal = mergeNotificationUpdates(existing,nextVal,session);
+          } else if (key === "logs") {
+            if (!Array.isArray(nextVal)) throw createHttpError(400,"Format log tidak valid.");
+            const old = Array.isArray(existing) ? existing : [];
+            const ids = new Set(old.map(x=>String(x.id)));
+            nextVal = [...nextVal.filter(x=>x?.id && !ids.has(String(x.id))).map(x=>({...x,userName:session.fullName||session.username,userRole:session.role})),...old].slice(0,1000);
+          } else if (key === "users") {
             if (!Array.isArray(nextVal)) {
               return json(request, env, { ok: false, error: "Format koleksi users tidak valid." }, 400);
             }
@@ -3378,9 +3480,9 @@ export default {
               clearFields,
             });
           } else if (BRANCH_SCOPED_KEYS.has(key)) {
-            nextVal = mergeBranchScopedCollection(key, existing, nextVal, session, request.method, {
-              allowEmpty,
-            });
+            nextVal = mergeBranchScopedCollection(key, existing, nextVal, session, request.method, { allowEmpty });
+          } else if (Array.isArray(nextVal)) {
+            nextVal = mergeArrayById(existing,nextVal);
           }
 
           if (Array.isArray(nextVal) && key !== "users") {
@@ -3390,7 +3492,7 @@ export default {
           toWrite.push([key, nextVal]);
         }
 
-        const result = await writeMultipleCols(env, toWrite);
+        const result = await writeMultipleCols(env, toWrite, currentMeta.version);
         return json(request, env, {
           ok: true,
           version: result.version,
@@ -3665,33 +3767,38 @@ export default {
         if (!session) {
           return json(request, env, { ok: false, error: "Autentikasi diperlukan (401)." }, 401);
         }
+        if (!isSuperAdmin(session) && (session.permissions?.readOnly || session.permissions?.canDelete === false)) return json(request,env,{ok:false,error:"Izin hapus dibatasi."},403);
         const rawCol = safeDecodeParam(delMatch[1]).toLowerCase();
         const collectionKey = VERIFICATION_TYPE_MAP[rawCol] || safeDecodeParam(delMatch[1]);
         const targetId = safeDecodeParam(delMatch[2]);
-        if (!STATE_KEYS.includes(collectionKey) || collectionKey === "settings") {
+        if (!STATE_KEYS.includes(collectionKey) || ["settings","weights","logs","notifications"].includes(collectionKey)) {
           return json(request, env, { ok: false, error: "Koleksi tidak valid." }, 400);
         }
         if (ADMIN_ONLY_KEYS.has(collectionKey) && !isAdmin(session)) {
           return json(request, env, { ok: false, error: "Hanya Admin yang dapat menghapus data ini." }, 403);
         }
-        const writeCheck = canSessionWriteCollection(session, collectionKey);
+        const writeCheck = canSessionWriteCollection({...session,permissions:{...session.permissions,canEdit:true}}, collectionKey);
         if (!writeCheck.ok) {
           return json(request, env, { ok: false, error: writeCheck.error }, 403);
         }
 
-        const list = Array.isArray(await readCol(env, collectionKey)) ? await readCol(env, collectionKey) : [];
+        const base = await getStateMeta(env);
+        const raw = await readCol(env,collectionKey);
+        const list = Array.isArray(raw)?raw:[];
         const target = list.find((item) => String(item?.id || "") === targetId);
         if (!target) {
           return json(request, env, { ok: false, error: "Data tidak ditemukan." }, 404);
         }
-        if (!isAdmin(session) && !scopesMatch(getRecordScopeId(target), session.scopeId)) {
+        if (!isAdmin(session) && !scopesMatch(collectionKey === "units" ? target.id : getRecordScopeId(target), session.scopeId)) {
           return json(request, env, { ok: false, error: "Akses ditolak (403): Bukan milik unit Anda." }, 403);
         }
 
+        if (collectionKey === "users" && (!isSuperAdmin(session) || normalizeCanonicalRole(target.role) === "super_admin" || String(target.id) === String(session.userId))) return json(request,env,{ok:false,error:"Akun dilindungi."},403);
         const nextList = list.filter((item) => String(item?.id || "") !== targetId);
-        await writeCol(env, collectionKey, nextList, { skipVersionBump: true });
-        await addTombstone(env, collectionKey, targetId);
-        const meta = await bumpStateVersion(env);
+        const tombstones=await readTombstones(env);
+        const nextTombstones=[{collection:collectionKey,id:targetId,deletedAt:new Date().toISOString()},...tombstones.filter(t=>!(t.collection===collectionKey&&String(t.id)===targetId))].slice(0,MAX_TOMBSTONES);
+        const meta=await writeMultipleCols(env,[[collectionKey,nextList],[TOMBSTONE_KEY,nextTombstones]],base.version);
+        if(collectionKey==="users")await revokeUserSessions(env,targetId);
 
         return json(request, env, {
           ok: true,
@@ -3740,7 +3847,12 @@ export default {
           return json(request, env, { ok: false, error: "Status/aksi verifikasi tidak valid." }, 400);
         }
 
-        const list = Array.isArray(await readCol(env, collectionKey)) ? await readCol(env, collectionKey) : [];
+        if(!isSuperAdmin(session)&&session.permissions?.canEdit===false)return json(request,env,{ok:false,error:"Izin edit dibatasi."},403);
+        const access=canSessionWriteCollection(session,collectionKey);
+        if(!access.ok)return json(request,env,{ok:false,error:access.error},403);
+        const base = await getStateMeta(env);
+        const raw=await readCol(env,collectionKey);
+        const list = Array.isArray(raw)?raw:[];
         const idx = list.findIndex((item) => String(item?.id || "") === targetId);
         if (idx === -1) {
           return json(
@@ -3786,9 +3898,7 @@ export default {
               };
         const nextList = [...list];
         nextList[idx] = updatedItem;
-        await writeCol(env, collectionKey, nextList, { skipVersionBump: true });
-
-        const targetUnitId = getRecordScopeId(updatedItem);
+        const targetUnitId = collectionKey === "units" ? String(updatedItem.id||"") : getRecordScopeId(updatedItem);
         const isPacSp =
           collectionKey === "spDocs" &&
           (updatedItem.scopeLevel === "PAC" || updatedItem.unitId === "pac-dukun");
@@ -3802,7 +3912,7 @@ export default {
           recordId: targetId,
           status: parsedAction.status,
           targetUnitId: !isPacSp && targetUnitId ? targetUnitId : undefined,
-          targetRole: isPacSp || !targetUnitId ? "all" : undefined,
+          targetRole: isPacSp || !targetUnitId ? "admin_pac" : "operator_ranting",
           title:
             collectionKey === "spDocs"
               ? `Status SP: ${parsedAction.label}`
@@ -3816,11 +3926,7 @@ export default {
           isRead: false,
           actionLink: collectionKey === "spDocs" ? "sp" : undefined,
         };
-        await writeCol(env, "notifications", [notifItem, ...prevNotifs].slice(0, 200), {
-          skipVersionBump: true,
-        });
-
-        const meta = await bumpStateVersion(env);
+        const meta=await writeMultipleCols(env,[[collectionKey,nextList],["notifications",[notifItem,...prevNotifs]]],base.version);
 
         // Mirror non-blocking ke Google Sheets via GAS (data pac)
         if (ctx && typeof ctx.waitUntil === "function") {
